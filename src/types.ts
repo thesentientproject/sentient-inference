@@ -38,6 +38,9 @@ export interface ToolTraceItem {
   status?: "running" | "done" | "error" | "blocked" | "awaiting_approval" | "denied";
   risk?: "L1" | "L2" | "L3";
   outputPreview?: string;
+  diff?: string;
+  snapshotId?: string;
+  undone?: boolean;
   durationMs?: number;
 }
 
@@ -69,6 +72,13 @@ export interface TerminalEntry {
 export interface BrowserLogEntry {
   level: "log" | "warn" | "error";
   text: string;
+  at: number;
+}
+
+export interface BrowserNetworkEntry {
+  method: string;
+  url: string;
+  status?: number;
   at: number;
 }
 

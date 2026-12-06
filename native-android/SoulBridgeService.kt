@@ -28,6 +28,9 @@ class SoulBridgeService : Service() {
     companion object {
         const val CHANNEL_ID = "soul_rn_bridge_ch"
         const val NOTIF_ID = 4102
+        const val EXTRA_AGENT_TITLE = "agent_title"
+        const val EXTRA_AGENT_TEXT = "agent_text"
+        const val EXTRA_AGENT_ONLY = "agent_only"
         @Volatile var isRunning = false
         @Volatile var lastStatus = "Stopped"
     }
@@ -37,25 +40,40 @@ class SoulBridgeService : Service() {
     override fun onCreate() {
         super.onCreate()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(CHANNEL_ID, "SOUL Local Bridge", NotificationManager.IMPORTANCE_LOW)
+            val ch = NotificationChannel(CHANNEL_ID, "Sentinel AI Agent & Bridge", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java)?.createNotificationChannel(ch)
         }
     }
 
     @SuppressLint("HardwareIds")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val agentTitle = intent?.getStringExtra(EXTRA_AGENT_TITLE) ?: "Sentinel AI Active"
+        val agentText = intent?.getStringExtra(EXTRA_AGENT_TEXT) ?: "Agent & Bluetooth Bridge running"
+        val agentOnly = intent?.getBooleanExtra(EXTRA_AGENT_ONLY, false) == true
+
         val notif: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Sentient SOUL Bridge")
-            .setContentText("Bluetooth & Local Bridge active")
+            .setContentTitle(agentTitle)
+            .setContentText(agentText)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setOngoing(true)
             .build()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val fType = if (agentOnly) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            }
+            startForeground(NOTIF_ID, notif, fType)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         } else {
             startForeground(NOTIF_ID, notif)
         }
         isRunning = true
+        if (agentOnly) {
+            lastStatus = agentText
+            return START_NOT_STICKY
+        }
 
         val bridgeId = "android-rn-${Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "phone"}"
         exec?.shutdownNow()

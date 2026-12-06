@@ -1,16 +1,17 @@
-import { BrowserLogEntry } from "../types";
+import { BrowserLogEntry, BrowserNetworkEntry } from "../types";
 
 export interface BrowserSnapshot {
   url: string;
   title: string;
   text: string;
+  interactive: Array<{ ref: string; tag: string; label: string; selector: string; value?: string }>;
   links: Array<{ text: string; href: string }>;
-  inputs: Array<{ selector: string; type: string; placeholder: string; value: string }>;
 }
 
 interface BrowserController {
   getUrl: () => string;
   getLogs: () => BrowserLogEntry[];
+  getNetworkLogs: () => BrowserNetworkEntry[];
   navigate: (url: string) => Promise<{ url: string; title: string }>;
   runScript: (reqId: string, script: string) => Promise<unknown>;
 }
@@ -58,6 +59,7 @@ export async function browserOpenUrl(url: string) {
   return requireCtrl().navigate(clean);
 }
 
+/** Extracts text, links, and browser-use style indexed interactive elements (@e1, @e2...). */
 export async function browserReadPage(): Promise<BrowserSnapshot> {
   const ctrl = requireCtrl();
   const reqId = `br_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -67,21 +69,31 @@ export async function browserReadPage(): Promise<BrowserSnapshot> {
         var links = Array.from(document.querySelectorAll('a[href]')).slice(0, 25).map(function(a) {
           return { text: (a.innerText || a.textContent || '').trim().slice(0, 60), href: a.href };
         });
-        var inputs = Array.from(document.querySelectorAll('input,textarea,select,button,[role="button"]')).slice(0, 30).map(function(el, i) {
-          var idSel = el.id ? '#' + el.id : (el.name ? '[name="' + el.name + '"]' : el.tagName.toLowerCase());
-          return {
+        var interactive = [];
+        var nodes = document.querySelectorAll('a[href],button,input,textarea,select,[role="button"],[role="link"]');
+        var idx = 1;
+        for (var i = 0; i < nodes.length && interactive.length < 40; i++) {
+          var el = nodes[i];
+          var rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 1, height: 1 };
+          if (rect.width === 0 && rect.height === 0) continue;
+          var ref = 'e' + (idx++);
+          el.setAttribute('data-sentinel-ref', ref);
+          var idSel = el.id ? '#' + el.id : '[data-sentinel-ref="' + ref + '"]';
+          var label = (el.placeholder || el.innerText || el.value || el.getAttribute('aria-label') || el.name || '').replace(/\\s+/g, ' ').trim().slice(0, 60);
+          interactive.push({
+            ref: '@' + ref,
+            tag: (el.type ? el.tagName.toLowerCase() + ':' + el.type : el.tagName.toLowerCase()),
+            label: label,
             selector: idSel,
-            type: el.type || el.tagName.toLowerCase(),
-            placeholder: (el.placeholder || el.innerText || el.getAttribute('aria-label') || '').trim().slice(0, 60),
-            value: typeof el.value === 'string' ? el.value.slice(0, 60) : ''
-          };
-        });
+            value: typeof el.value === 'string' && el.value ? el.value.slice(0, 50) : undefined
+          });
+        }
         var text = (document.body && document.body.innerText ? document.body.innerText : '').trim().slice(0, 8000);
         window.ReactNativeWebView.postMessage(JSON.stringify({
           type: 'tool_result',
           reqId: '${reqId}',
           ok: true,
-          result: { url: location.href, title: document.title || '', text: text, links: links, inputs: inputs }
+          result: { url: location.href, title: document.title || '', text: text, interactive: interactive, links: links }
         }));
       } catch (e) {
         window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'tool_result', reqId: '${reqId}', ok: false, error: String(e) }));
@@ -91,16 +103,19 @@ export async function browserReadPage(): Promise<BrowserSnapshot> {
   return (await ctrl.runScript(reqId, js)) as BrowserSnapshot;
 }
 
-export async function browserClickElement(selectorOrText: string) {
+export async function browserClickElement(selectorOrRefOrText: string) {
   const ctrl = requireCtrl();
   const reqId = `br_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  const q = JSON.stringify(selectorOrText);
+  const q = JSON.stringify(selectorOrRefOrText);
   const js = `
     (function() {
       try {
         var q = ${q};
         var el = null;
-        try { el = document.querySelector(q); } catch (_) {}
+        if (/^@?e\\d+$/i.test(q.trim())) {
+          el = document.querySelector('[data-sentinel-ref="' + q.trim().replace(/^@/, '').toLowerCase() + '"]');
+        }
+        if (!el) { try { el = document.querySelector(q); } catch (_) {} }
         if (!el) {
           var low = q.toLowerCase();
           var candidates = Array.from(document.querySelectorAll('a,button,[role="button"],input[type="submit"],input[type="button"],label'));
@@ -123,17 +138,20 @@ export async function browserClickElement(selectorOrText: string) {
   return ctrl.runScript(reqId, js);
 }
 
-export async function browserFillElement(selectorOrLabel: string, value: string) {
+export async function browserFillElement(selectorOrRefOrLabel: string, value: string) {
   const ctrl = requireCtrl();
   const reqId = `br_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  const q = JSON.stringify(selectorOrLabel);
+  const q = JSON.stringify(selectorOrRefOrLabel);
   const v = JSON.stringify(value);
   const js = `
     (function() {
       try {
         var q = ${q}, v = ${v};
         var el = null;
-        try { el = document.querySelector(q); } catch (_) {}
+        if (/^@?e\\d+$/i.test(q.trim())) {
+          el = document.querySelector('[data-sentinel-ref="' + q.trim().replace(/^@/, '').toLowerCase() + '"]');
+        }
+        if (!el) { try { el = document.querySelector(q); } catch (_) {} }
         if (!el) {
           var low = q.toLowerCase();
           el = Array.from(document.querySelectorAll('input,textarea')).find(function(i) {
@@ -180,4 +198,8 @@ export async function browserEvalJs(code: string) {
 
 export function browserGetLogs(): BrowserLogEntry[] {
   return activeController ? activeController.getLogs() : [];
+}
+
+export function browserGetNetworkLogs(): BrowserNetworkEntry[] {
+  return activeController ? activeController.getNetworkLogs() : [];
 }

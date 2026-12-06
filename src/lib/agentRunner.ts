@@ -10,6 +10,7 @@ import {
   browserEvalJs,
   browserFillElement,
   browserGetLogs,
+  browserGetNetworkLogs,
   browserOpenUrl,
   browserReadPage,
 } from "./browserBridge";
@@ -17,12 +18,17 @@ import {
   classifyShellRisk,
   deleteWorkspaceFile,
   editWorkspaceFile,
+  killRunningCommand,
   listWorkspaceFiles,
   readWorkspaceFile,
-  runShellCommand,
+  runShellCommandStream,
   searchWorkspaceCode,
+  sendShellInput,
+  setAgentNotification,
+  undoCheckpoint,
   writeWorkspaceFile,
 } from "./terminal";
+import { inbuiltFetchUrl, inbuiltWebSearch } from "./webSearch";
 
 interface OpenAiToolDef {
   type: "function";
@@ -39,17 +45,19 @@ interface ParsedToolCall {
   argumentsJson: string;
 }
 
+const MEMORY_PATH = ".sentinel/MEMORY.md";
+
 const READONLY_TOOLS: OpenAiToolDef[] = [
   {
     type: "function",
     function: {
       name: "list_files",
-      description: "List files and folders inside the Sentinel workspace or /sdcard.",
+      description: "List files and folders inside the Sentinel workspace, saf:// external folder, or /sdcard.",
       parameters: {
         type: "object",
         properties: {
-          dir: { type: "string", description: "Relative workspace dir or /sdcard path. Omit for workspace root." },
-          maxDepth: { type: "number", description: "Directory recursion depth (1-6, default 3)." },
+          dir: { type: "string", description: "Relative workspace dir, saf:// path, or /sdcard path." },
+          maxDepth: { type: "number", description: "Depth 1-6 (default 3)." },
         },
       },
     },
@@ -58,13 +66,13 @@ const READONLY_TOOLS: OpenAiToolDef[] = [
     type: "function",
     function: {
       name: "read_file",
-      description: "Read numbered lines from a file in Sentinel workspace or /sdcard.",
+      description: "Read numbered lines from a file in workspace, saf:// external folder, or /sdcard.",
       parameters: {
         type: "object",
         properties: {
-          path: { type: "string", description: "File path to read." },
-          startLine: { type: "number", description: "1-based start line (optional)." },
-          endLine: { type: "number", description: "1-based end line (optional)." },
+          path: { type: "string" },
+          startLine: { type: "number" },
+          endLine: { type: "number" },
         },
         required: ["path"],
       },
@@ -78,8 +86,8 @@ const READONLY_TOOLS: OpenAiToolDef[] = [
       parameters: {
         type: "object",
         properties: {
-          query: { type: "string", description: "Text or regex pattern." },
-          dir: { type: "string", description: "Optional subfolder path." },
+          query: { type: "string" },
+          dir: { type: "string" },
         },
         required: ["query"],
       },
@@ -88,14 +96,22 @@ const READONLY_TOOLS: OpenAiToolDef[] = [
   {
     type: "function",
     function: {
+      name: "memory_read",
+      description: "Read persistent workspace memory notes from .sentinel/MEMORY.md.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "run_shell",
       description:
-        "Run a shell command in Sentinel Android terminal (/system/bin/sh). In Plan mode only read-only inspection commands (ls, cat, pwd, grep, find, env, ps, df, uname) are permitted.",
+        "Execute a command in Sentinel AI's streaming built-in Android shell. In Plan Mode only read-only commands (ls, cat, pwd, grep, find, env, ps, df, uname) are permitted.",
       parameters: {
         type: "object",
         properties: {
-          command: { type: "string", description: "Shell command line to run." },
-          cwd: { type: "string", description: "Optional working directory." },
+          command: { type: "string" },
+          cwd: { type: "string" },
         },
         required: ["command"],
       },
@@ -105,12 +121,10 @@ const READONLY_TOOLS: OpenAiToolDef[] = [
     type: "function",
     function: {
       name: "browser_open",
-      description: "Open a URL in Sentinel AI's built-in interactive browser.",
+      description: "Navigate Sentinel AI's built-in interactive browser (supports external URLs and http://127.0.0.1:<port> localhost previews).",
       parameters: {
         type: "object",
-        properties: {
-          url: { type: "string", description: "HTTP/HTTPS URL to navigate to." },
-        },
+        properties: { url: { type: "string" } },
         required: ["url"],
       },
     },
@@ -119,7 +133,7 @@ const READONLY_TOOLS: OpenAiToolDef[] = [
     type: "function",
     function: {
       name: "browser_read_page",
-      description: "Read text content, title, URL, links, and interactive inputs/buttons from the active browser page.",
+      description: "Read active browser page text, links, and @e1/@e2 indexed interactive buttons/inputs.",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -127,7 +141,15 @@ const READONLY_TOOLS: OpenAiToolDef[] = [
     type: "function",
     function: {
       name: "browser_console_logs",
-      description: "Read console.log/warn/error logs captured from the built-in browser.",
+      description: "Read JS console.log/warn/error entries from the built-in browser.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "browser_network_logs",
+      description: "Read captured fetch/XHR requests and HTTP statuses from the built-in browser.",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -135,13 +157,23 @@ const READONLY_TOOLS: OpenAiToolDef[] = [
     type: "function",
     function: {
       name: "web_search",
-      description: "Fetch search/web summary through the Sentinel cloud gateway.",
+      description: "Inbuilt keyless web search across DuckDuckGo, Wikipedia, GitHub repos, and arXiv papers.",
       parameters: {
         type: "object",
-        properties: {
-          query: { type: "string", description: "Web search query or URL to inspect." },
-        },
+        properties: { query: { type: "string" } },
         required: ["query"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "fetch_url",
+      description: "Fetch and extract clean readable text or JSON directly from any HTTP/HTTPS URL.",
+      parameters: {
+        type: "object",
+        properties: { url: { type: "string" } },
+        required: ["url"],
       },
     },
   },
@@ -151,13 +183,12 @@ const PLAN_ONLY_TOOL: OpenAiToolDef = {
   type: "function",
   function: {
     name: "submit_plan",
-    description:
-      "Finalize Plan Mode by presenting an interactive structured execution plan card to the user with concrete steps and risk ratings.",
+    description: "Present a structured execution plan card to the user with steps and risk ratings.",
     parameters: {
       type: "object",
       properties: {
-        title: { type: "string", description: "Short plan title." },
-        summary: { type: "string", description: "Concise architecture summary." },
+        title: { type: "string" },
+        summary: { type: "string" },
         steps: {
           type: "array",
           items: {
@@ -181,13 +212,13 @@ const BUILD_WRITE_TOOLS: OpenAiToolDef[] = [
     type: "function",
     function: {
       name: "write_file",
-      description: "Create or overwrite a file in Sentinel workspace or /sdcard.",
+      description: "Create or overwrite a file (automatically records unified diff + undo checkpoint).",
       parameters: {
         type: "object",
         properties: {
-          path: { type: "string", description: "Target file path." },
-          content: { type: "string", description: "Full file contents." },
-          append: { type: "boolean", description: "Append instead of overwriting." },
+          path: { type: "string" },
+          content: { type: "string" },
+          append: { type: "boolean" },
         },
         required: ["path", "content"],
       },
@@ -197,13 +228,13 @@ const BUILD_WRITE_TOOLS: OpenAiToolDef[] = [
     type: "function",
     function: {
       name: "edit_file",
-      description: "Replace an exact target snippet inside an existing file.",
+      description: "Replace exact text inside an existing file (records diff + undo checkpoint).",
       parameters: {
         type: "object",
         properties: {
           path: { type: "string" },
-          target: { type: "string", description: "Exact existing text to replace." },
-          replacement: { type: "string", description: "Replacement text." },
+          target: { type: "string" },
+          replacement: { type: "string" },
         },
         required: ["path", "target", "replacement"],
       },
@@ -212,8 +243,20 @@ const BUILD_WRITE_TOOLS: OpenAiToolDef[] = [
   {
     type: "function",
     function: {
+      name: "undo_edit",
+      description: "Restore a file to its pre-edit snapshot by snapshotId.",
+      parameters: {
+        type: "object",
+        properties: { snapshotId: { type: "string" } },
+        required: ["snapshotId"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "delete_file",
-      description: "Delete a file or folder in Sentinel workspace (requires user L3 approval).",
+      description: "Delete a file or directory (requires L3 approval).",
       parameters: {
         type: "object",
         properties: { path: { type: "string" } },
@@ -224,13 +267,43 @@ const BUILD_WRITE_TOOLS: OpenAiToolDef[] = [
   {
     type: "function",
     function: {
-      name: "browser_click",
-      description: "Click a button, link, or CSS selector inside the built-in browser.",
+      name: "memory_write",
+      description: "Append a concise project note to persistent .sentinel/MEMORY.md.",
       parameters: {
         type: "object",
-        properties: {
-          target: { type: "string", description: "CSS selector or visible button/link text." },
-        },
+        properties: { note: { type: "string" } },
+        required: ["note"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "terminal_send_input",
+      description: "Send stdin text (append \\n for Enter) to a currently running shell command.",
+      parameters: {
+        type: "object",
+        properties: { input: { type: "string" } },
+        required: ["input"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "terminal_kill",
+      description: "Terminate a currently running shell command (^C).",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "browser_click",
+      description: "Click an element by @eN ref from browser_read_page, CSS selector, or visible text.",
+      parameters: {
+        type: "object",
+        properties: { target: { type: "string" } },
         required: ["target"],
       },
     },
@@ -239,12 +312,12 @@ const BUILD_WRITE_TOOLS: OpenAiToolDef[] = [
     type: "function",
     function: {
       name: "browser_fill",
-      description: "Type a value into an input or textarea inside the built-in browser.",
+      description: "Fill an input/textarea by @eN ref, CSS selector, name, or placeholder.",
       parameters: {
         type: "object",
         properties: {
-          target: { type: "string", description: "CSS selector, placeholder, name, or aria-label." },
-          value: { type: "string", description: "Text value to enter." },
+          target: { type: "string" },
+          value: { type: "string" },
         },
         required: ["target", "value"],
       },
@@ -254,13 +327,26 @@ const BUILD_WRITE_TOOLS: OpenAiToolDef[] = [
     type: "function",
     function: {
       name: "browser_eval_js",
-      description: "Execute JavaScript in the active built-in browser page and return its JSON-serializable result.",
+      description: "Run JavaScript inside the visible built-in browser page and return its serialized value.",
+      parameters: {
+        type: "object",
+        properties: { code: { type: "string" } },
+        required: ["code"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "spawn_subagent",
+      description: "Delegate an independent read-only research, code audit, or web-search subtask to a worker subagent and return its report.",
       parameters: {
         type: "object",
         properties: {
-          code: { type: "string", description: "JavaScript expression or IIFE body to run." },
+          role: { type: "string", description: "E.g. Researcher, Code Reviewer, Docs Analyst" },
+          goal: { type: "string" },
         },
-        required: ["code"],
+        required: ["role", "goal"],
       },
     },
   },
@@ -271,13 +357,13 @@ export function getToolsForMode(mode: AgentMode): OpenAiToolDef[] {
 }
 
 function summarizeArgs(args: Record<string, unknown>): string {
-  const entries = Object.entries(args || {})
+  return Object.entries(args || {})
     .slice(0, 3)
     .map(([k, v]) => {
       const str = typeof v === "string" ? v : JSON.stringify(v);
       return `${k}=${String(str).slice(0, 48)}`;
-    });
-  return entries.join(", ");
+    })
+    .join(", ");
 }
 
 function streamStepCompletionXhr(
@@ -336,9 +422,7 @@ function streamStepCompletionXhr(
                 tcMap.set(idx, prev);
               }
             }
-          } catch {
-            // ignore partial SSE JSON frames
-          }
+          } catch {}
         }
       }
 
@@ -415,10 +499,17 @@ export async function runToolAgentTurn(
   },
   cb: AgentTurnCallbacks,
 ): Promise<{ text: string; reasoning: string; meta?: string }> {
+  let memoryNotes = "";
+  try {
+    const m = await readWorkspaceFile(MEMORY_PATH, 1, 80);
+    if (m.content) memoryNotes = `\n[Workspace Memory (.sentinel/MEMORY.md)]\n${m.content}`;
+  } catch {}
+
   const modeNote =
-    params.mode === "plan"
-      ? "[PLAN MODE ACTIVE — READ-ONLY] Inspect files, browser, or read-only shell state. Do NOT mutate files or run destructive commands. When ready, call `submit_plan` with a clear step-by-step plan."
-      : "[BUILD MODE ACTIVE] You can inspect and modify workspace files (`write_file`, `edit_file`), run commands in the built-in Android shell (`run_shell`), and drive Sentinel's built-in browser (`browser_open`, `browser_read_page`, `browser_click`, `browser_fill`, `browser_eval_js`). Verify changes with tools before summarizing.";
+    (params.mode === "plan"
+      ? "[PLAN MODE ACTIVE — READ-ONLY] Inspect files, browser, web_search, or read-only shell state. Do NOT mutate files or run destructive commands. Call `submit_plan` when ready."
+      : "[BUILD MODE ACTIVE] You have live Android shell (`run_shell`), workspace/saf:// file tools (`write_file`, `edit_file` with diff+undo), built-in browser (`browser_open`, `browser_read_page`, `browser_click`, `browser_fill`, `browser_network_logs`), `web_search`, `fetch_url`, `memory_write`, and `spawn_subagent`.") +
+    memoryNotes;
 
   const conversation: Array<Record<string, unknown>> = [
     { role: "system", content: modeNote },
@@ -438,259 +529,349 @@ export async function runToolAgentTurn(
   let combinedReasoning = "";
   let finalMeta: string | undefined;
 
-  for (let step = 0; step < 10; step++) {
-    if (aborted) break;
-    let stepText = "";
-    let stepReason = "";
+  if (params.agentic) {
+    setAgentNotification(true, `Sentinel AI (${params.mode.toUpperCase()})`, "Running agent tool loop...");
+  }
 
-    const job = streamStepCompletionXhr(
-      params.baseUrl,
-      params.token,
-      {
-        model: params.model || "auto",
-        stream: true,
-        persona: params.persona,
-        ...(params.skill && params.skill !== "auto" ? { skill: params.skill } : {}),
-        ...(tools ? { tools, tool_choice: "auto" } : {}),
-        messages: conversation,
-      },
-      (c, r, meta) => {
-        stepText += c;
-        stepReason += r;
-        if (meta) finalMeta = meta;
-        cb.onDelta(
-          combinedText + (combinedText && stepText ? "\n\n" : "") + stepText,
-          combinedReasoning + stepReason,
-          meta,
-        );
-      },
-    );
-    stepAbort = job.abort;
-    const res = await job.promise;
-    if (res.meta) finalMeta = res.meta;
-    if (res.text) combinedText = combinedText ? `${combinedText}\n\n${res.text}` : res.text;
-    if (res.reasoning) combinedReasoning += res.reasoning;
-
-    if (aborted || !res.toolCalls.length) {
-      return { text: combinedText, reasoning: combinedReasoning, meta: finalMeta };
-    }
-
-    conversation.push({
-      role: "assistant",
-      content: res.text || null,
-      tool_calls: res.toolCalls.map((tc) => ({
-        id: tc.id,
-        type: "function",
-        function: { name: tc.name, arguments: tc.argumentsJson || "{}" },
-      })),
-    });
-
-    let planSubmitted = false;
-
-    for (const tc of res.toolCalls) {
+  try {
+    for (let step = 0; step < 10; step++) {
       if (aborted) break;
-      let args: Record<string, any> = {};
-      try {
-        args = tc.argumentsJson ? JSON.parse(tc.argumentsJson) : {};
-      } catch {
-        args = {};
+
+      // OPENDEV-inspired anti-drift reminder on multi-step tool runs
+      if (step === 3 || step === 7) {
+        conversation.push({
+          role: "system",
+          content: "[Reminder] Stay focused on the user's goal, verify modified files/pages directly with tools, and avoid redundant calls.",
+        });
       }
 
-      const traceIdx = traces.length;
-      const risk: "L1" | "L2" | "L3" =
-        tc.name === "delete_file" ||
-        (tc.name === "run_shell" && classifyShellRisk(String(args.command || "")) === "destructive") ||
-        (tc.name === "browser_click" && SENSITIVE_CLICK_RE.test(String(args.target || "")))
-          ? "L3"
-          : tc.name === "write_file" || tc.name === "edit_file" || tc.name === "run_shell" || tc.name === "browser_fill"
-            ? "L2"
-            : "L1";
+      let stepText = "";
+      let stepReason = "";
 
-      traces.push({
-        id: tc.id,
-        tool: tc.name,
-        argsSummary: summarizeArgs(args),
-        status: "running",
-        risk,
+      const job = streamStepCompletionXhr(
+        params.baseUrl,
+        params.token,
+        {
+          model: params.model || "auto",
+          stream: true,
+          persona: params.persona,
+          ...(params.skill && params.skill !== "auto" ? { skill: params.skill } : {}),
+          ...(tools ? { tools, tool_choice: "auto" } : {}),
+          messages: conversation,
+        },
+        (c, r, meta) => {
+          stepText += c;
+          stepReason += r;
+          if (meta) finalMeta = meta;
+          cb.onDelta(
+            combinedText + (combinedText && stepText ? "\n\n" : "") + stepText,
+            combinedReasoning + stepReason,
+            meta,
+          );
+        },
+      );
+      stepAbort = job.abort;
+      const res = await job.promise;
+      if (res.meta) finalMeta = res.meta;
+      if (res.text) combinedText = combinedText ? `${combinedText}\n\n${res.text}` : res.text;
+      if (res.reasoning) combinedReasoning += res.reasoning;
+
+      if (aborted || !res.toolCalls.length) {
+        return { text: combinedText, reasoning: combinedReasoning, meta: finalMeta };
+      }
+
+      conversation.push({
+        role: "assistant",
+        content: res.text || null,
+        tool_calls: res.toolCalls.map((tc) => ({
+          id: tc.id,
+          type: "function",
+          function: { name: tc.name, arguments: tc.argumentsJson || "{}" },
+        })),
       });
-      cb.onToolTrace([...traces]);
 
-      const t0 = Date.now();
-      let toolResult: unknown;
-      let blockedErr: string | null = null;
+      let planSubmitted = false;
 
-      try {
-        // Hard Plan Mode read-only guard
-        if (params.mode === "plan") {
-          if (["write_file", "edit_file", "delete_file", "browser_click", "browser_fill", "browser_eval_js"].includes(tc.name)) {
-            blockedErr = `Blocked in Plan Mode: '${tc.name}' requires Build Mode.`;
-          } else if (tc.name === "run_shell" && classifyShellRisk(String(args.command || "")) !== "read") {
-            blockedErr = `Blocked in Plan Mode: command '${args.command}' is mutating. Switch to Build Mode to execute.`;
-          }
+      for (const tc of res.toolCalls) {
+        if (aborted) break;
+        let args: Record<string, any> = {};
+        try {
+          args = tc.argumentsJson ? JSON.parse(tc.argumentsJson) : {};
+        } catch {
+          args = {};
         }
 
-        // L3 Approval Gate in Build Mode
-        if (!blockedErr && risk === "L3") {
-          traces[traceIdx] = { ...traces[traceIdx], status: "awaiting_approval" };
-          cb.onToolTrace([...traces]);
-          const reason =
-            tc.name === "delete_file"
-              ? `Delete path: ${args.path}`
-              : tc.name === "run_shell"
-                ? `Run potentially destructive shell command: ${args.command}`
-                : `Perform sensitive browser click: ${args.target}`;
-          const approved = await cb.onRequestApproval({
-            id: `${tc.id}_${Date.now()}`,
-            toolName: tc.name,
-            argsSummary: summarizeArgs(args),
-            reason,
-          });
-          if (!approved) {
+        const traceIdx = traces.length;
+        const risk: "L1" | "L2" | "L3" =
+          tc.name === "delete_file" ||
+          (tc.name === "run_shell" && classifyShellRisk(String(args.command || "")) === "destructive") ||
+          (tc.name === "browser_click" && SENSITIVE_CLICK_RE.test(String(args.target || "")))
+            ? "L3"
+            : ["write_file", "edit_file", "run_shell", "browser_fill", "memory_write", "terminal_kill"].includes(tc.name)
+              ? "L2"
+              : "L1";
+
+        traces.push({
+          id: tc.id,
+          tool: tc.name,
+          argsSummary: summarizeArgs(args),
+          status: "running",
+          risk,
+        });
+        cb.onToolTrace([...traces]);
+
+        const t0 = Date.now();
+        let toolResult: unknown;
+        let diffText: string | undefined;
+        let snapId: string | undefined;
+        let blockedErr: string | null = null;
+
+        try {
+          if (params.mode === "plan") {
+            if (
+              [
+                "write_file",
+                "edit_file",
+                "delete_file",
+                "undo_edit",
+                "memory_write",
+                "terminal_send_input",
+                "terminal_kill",
+                "browser_click",
+                "browser_fill",
+                "browser_eval_js",
+                "spawn_subagent",
+              ].includes(tc.name)
+            ) {
+              blockedErr = `Blocked in Plan Mode: '${tc.name}' requires Build Mode.`;
+            } else if (tc.name === "run_shell" && classifyShellRisk(String(args.command || "")) !== "read") {
+              blockedErr = `Blocked in Plan Mode: command '${args.command}' is mutating. Switch to Build Mode.`;
+            }
+          }
+
+          if (!blockedErr && risk === "L3") {
+            traces[traceIdx] = { ...traces[traceIdx], status: "awaiting_approval" };
+            cb.onToolTrace([...traces]);
+            const reason =
+              tc.name === "delete_file"
+                ? `Delete path: ${args.path}`
+                : tc.name === "run_shell"
+                  ? `Run potentially destructive command: ${args.command}`
+                  : `Perform sensitive browser click: ${args.target}`;
+            const approved = await cb.onRequestApproval({
+              id: `${tc.id}_${Date.now()}`,
+              toolName: tc.name,
+              argsSummary: summarizeArgs(args),
+              reason,
+            });
+            if (!approved) {
+              traces[traceIdx] = {
+                ...traces[traceIdx],
+                status: "denied",
+                outputPreview: "User denied L3 tool execution",
+                durationMs: Date.now() - t0,
+              };
+              cb.onToolTrace([...traces]);
+              conversation.push({
+                role: "tool",
+                tool_call_id: tc.id,
+                content: JSON.stringify({ error: "Denied by user approval gate" }),
+              });
+              continue;
+            }
+            traces[traceIdx] = { ...traces[traceIdx], status: "running" };
+            cb.onToolTrace([...traces]);
+          }
+
+          if (blockedErr) {
             traces[traceIdx] = {
               ...traces[traceIdx],
-              status: "denied",
-              outputPreview: "User denied L3 tool execution",
+              status: "blocked",
+              outputPreview: blockedErr,
               durationMs: Date.now() - t0,
             };
             cb.onToolTrace([...traces]);
-            conversation.push({
-              role: "tool",
-              tool_call_id: tc.id,
-              content: JSON.stringify({ error: "Denied by user approval gate" }),
-            });
+            conversation.push({ role: "tool", tool_call_id: tc.id, content: JSON.stringify({ error: blockedErr }) });
             continue;
           }
-          traces[traceIdx] = { ...traces[traceIdx], status: "running" };
-          cb.onToolTrace([...traces]);
-        }
 
-        if (blockedErr) {
+          switch (tc.name) {
+            case "list_files":
+              toolResult = await listWorkspaceFiles(args.dir, Number(args.maxDepth || 3));
+              break;
+            case "read_file":
+              toolResult = await readWorkspaceFile(String(args.path || ""), Number(args.startLine || 1), Number(args.endLine || 250));
+              break;
+            case "search_code":
+              toolResult = await searchWorkspaceCode(String(args.query || ""), args.dir);
+              break;
+            case "memory_read":
+              try {
+                toolResult = await readWorkspaceFile(MEMORY_PATH, 1, 150);
+              } catch {
+                toolResult = { path: MEMORY_PATH, content: "(empty memory)" };
+              }
+              break;
+            case "memory_write": {
+              const line = `\n- [${new Date().toISOString().slice(0, 10)}] ${String(args.note || "").trim()}\n`;
+              const wr = await writeWorkspaceFile(MEMORY_PATH, line, true);
+              toolResult = wr;
+              break;
+            }
+            case "write_file": {
+              const wr = await writeWorkspaceFile(String(args.path || ""), String(args.content ?? ""), Boolean(args.append));
+              diffText = wr.diff;
+              snapId = wr.snapshotId;
+              toolResult = wr;
+              break;
+            }
+            case "edit_file": {
+              const ed = await editWorkspaceFile(String(args.path || ""), String(args.target ?? ""), String(args.replacement ?? ""));
+              diffText = ed.diff;
+              snapId = ed.snapshotId;
+              toolResult = ed;
+              break;
+            }
+            case "undo_edit":
+              toolResult = await undoCheckpoint(String(args.snapshotId || ""));
+              break;
+            case "delete_file":
+              toolResult = { deleted: await deleteWorkspaceFile(String(args.path || "")) };
+              break;
+            case "run_shell": {
+              const r = await runShellCommandStream(String(args.command || ""), args.cwd, () => {});
+              cb.onTerminalLog({
+                id: `term_${Date.now()}`,
+                cmd: String(args.command || ""),
+                cwd: r.cwd,
+                stdout: r.stdout,
+                stderr: r.stderr,
+                exitCode: r.exitCode,
+                durationMs: r.durationMs,
+                at: Date.now(),
+              });
+              toolResult = r;
+              break;
+            }
+            case "terminal_send_input":
+              toolResult = { sent: await sendShellInput(String(args.input ?? "")) };
+              break;
+            case "terminal_kill":
+              toolResult = { killed: await killRunningCommand() };
+              break;
+            case "browser_open":
+              toolResult = await browserOpenUrl(String(args.url || ""));
+              break;
+            case "browser_read_page":
+              toolResult = await browserReadPage();
+              break;
+            case "browser_click":
+              toolResult = await browserClickElement(String(args.target || ""));
+              break;
+            case "browser_fill":
+              toolResult = await browserFillElement(String(args.target || ""), String(args.value ?? ""));
+              break;
+            case "browser_eval_js":
+              toolResult = await browserEvalJs(String(args.code || ""));
+              break;
+            case "browser_console_logs":
+              toolResult = browserGetLogs();
+              break;
+            case "browser_network_logs":
+              toolResult = browserGetNetworkLogs();
+              break;
+            case "web_search": {
+              const hits = await inbuiltWebSearch(String(args.query || ""));
+              toolResult = { query: args.query, count: hits.length, results: hits };
+              break;
+            }
+            case "fetch_url":
+              toolResult = await inbuiltFetchUrl(String(args.url || ""));
+              break;
+            case "spawn_subagent": {
+              const role = String(args.role || "Researcher");
+              const subGoal = String(args.goal || "");
+              const subRes = await runToolAgentTurn(
+                {
+                  baseUrl: params.baseUrl,
+                  token: params.token,
+                  model: params.model,
+                  persona: "off",
+                  mode: "plan", // read-only worker safety
+                  messages: [{ role: "user", content: `[Subagent Role: ${role}]\nTask: ${subGoal}\nReturn concise verified findings.` }],
+                  agentic: true,
+                },
+                {
+                  onDelta: () => {},
+                  onToolTrace: () => {},
+                  onPlan: () => {},
+                  onTerminalLog: cb.onTerminalLog,
+                  onRequestApproval: async () => false,
+                  registerAbort: () => {},
+                },
+              );
+              toolResult = { role, summary: subRes.text.slice(0, 4000) };
+              break;
+            }
+            case "submit_plan": {
+              const planData: ExecutionPlanData = {
+                title: String(args.title || "Execution Plan"),
+                summary: String(args.summary || ""),
+                steps: Array.isArray(args.steps)
+                  ? args.steps.map((s: any) => ({
+                      title: String(s?.title || "Step"),
+                      detail: s?.detail ? String(s.detail) : undefined,
+                      risk: s?.risk === "L3" || s?.risk === "L2" ? s.risk : "L1",
+                    }))
+                  : [],
+              };
+              cb.onPlan(planData);
+              planSubmitted = true;
+              toolResult = { ok: true, planPresented: true };
+              break;
+            }
+            default:
+              throw new Error(`Unknown tool: ${tc.name}`);
+          }
+
+          const serialized = JSON.stringify(toolResult ?? {});
           traces[traceIdx] = {
             ...traces[traceIdx],
-            status: "blocked",
-            outputPreview: blockedErr,
+            status: "done",
+            outputPreview: serialized.slice(0, 600),
+            ...(diffText ? { diff: diffText } : {}),
+            ...(snapId ? { snapshotId: snapId } : {}),
             durationMs: Date.now() - t0,
           };
           cb.onToolTrace([...traces]);
-          conversation.push({ role: "tool", tool_call_id: tc.id, content: JSON.stringify({ error: blockedErr }) });
-          continue;
+          conversation.push({
+            role: "tool",
+            tool_call_id: tc.id,
+            content: serialized.slice(0, 12000),
+          });
+        } catch (e) {
+          const msg = (e as Error).message || "Tool execution failed";
+          traces[traceIdx] = {
+            ...traces[traceIdx],
+            status: "error",
+            outputPreview: msg,
+            durationMs: Date.now() - t0,
+          };
+          cb.onToolTrace([...traces]);
+          conversation.push({
+            role: "tool",
+            tool_call_id: tc.id,
+            content: JSON.stringify({ error: msg }),
+          });
         }
+      }
 
-        switch (tc.name) {
-          case "list_files":
-            toolResult = await listWorkspaceFiles(args.dir, Number(args.maxDepth || 3));
-            break;
-          case "read_file":
-            toolResult = await readWorkspaceFile(String(args.path || ""), Number(args.startLine || 1), Number(args.endLine || 250));
-            break;
-          case "search_code":
-            toolResult = await searchWorkspaceCode(String(args.query || ""), args.dir);
-            break;
-          case "write_file":
-            toolResult = await writeWorkspaceFile(String(args.path || ""), String(args.content ?? ""), Boolean(args.append));
-            break;
-          case "edit_file":
-            toolResult = await editWorkspaceFile(String(args.path || ""), String(args.target ?? ""), String(args.replacement ?? ""));
-            break;
-          case "delete_file":
-            toolResult = { deleted: await deleteWorkspaceFile(String(args.path || "")) };
-            break;
-          case "run_shell": {
-            const r = await runShellCommand(String(args.command || ""), args.cwd);
-            cb.onTerminalLog({
-              id: `term_${Date.now()}`,
-              cmd: String(args.command || ""),
-              cwd: r.cwd,
-              stdout: r.stdout,
-              stderr: r.stderr,
-              exitCode: r.exitCode,
-              durationMs: r.durationMs,
-              at: Date.now(),
-            });
-            toolResult = r;
-            break;
-          }
-          case "browser_open":
-            toolResult = await browserOpenUrl(String(args.url || ""));
-            break;
-          case "browser_read_page":
-            toolResult = await browserReadPage();
-            break;
-          case "browser_click":
-            toolResult = await browserClickElement(String(args.target || ""));
-            break;
-          case "browser_fill":
-            toolResult = await browserFillElement(String(args.target || ""), String(args.value ?? ""));
-            break;
-          case "browser_eval_js":
-            toolResult = await browserEvalJs(String(args.code || ""));
-            break;
-          case "browser_console_logs":
-            toolResult = browserGetLogs();
-            break;
-          case "web_search": {
-            const resp = await fetch(`${params.baseUrl.replace(/\/+$/, "")}/v1/agent/run`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json", ...(params.token ? { Authorization: `Bearer ${params.token}` } : {}) },
-              body: JSON.stringify({ prompt: `Search web and summarize: ${String(args.query || "")}`, group: "agent", max_steps: 2 }),
-            });
-            toolResult = await resp.json();
-            break;
-          }
-          case "submit_plan": {
-            const planData: ExecutionPlanData = {
-              title: String(args.title || "Execution Plan"),
-              summary: String(args.summary || ""),
-              steps: Array.isArray(args.steps)
-                ? args.steps.map((s: any) => ({
-                    title: String(s?.title || "Step"),
-                    detail: s?.detail ? String(s.detail) : undefined,
-                    risk: s?.risk === "L3" || s?.risk === "L2" ? s.risk : "L1",
-                  }))
-                : [],
-            };
-            cb.onPlan(planData);
-            planSubmitted = true;
-            toolResult = { ok: true, planPresented: true };
-            break;
-          }
-          default:
-            throw new Error(`Unknown tool: ${tc.name}`);
-        }
-
-        const serialized = JSON.stringify(toolResult ?? {});
-        traces[traceIdx] = {
-          ...traces[traceIdx],
-          status: "done",
-          outputPreview: serialized.slice(0, 600),
-          durationMs: Date.now() - t0,
-        };
-        cb.onToolTrace([...traces]);
-        conversation.push({
-          role: "tool",
-          tool_call_id: tc.id,
-          content: serialized.slice(0, 12000),
-        });
-      } catch (e) {
-        const msg = (e as Error).message || "Tool execution failed";
-        traces[traceIdx] = {
-          ...traces[traceIdx],
-          status: "error",
-          outputPreview: msg,
-          durationMs: Date.now() - t0,
-        };
-        cb.onToolTrace([...traces]);
-        conversation.push({
-          role: "tool",
-          tool_call_id: tc.id,
-          content: JSON.stringify({ error: msg }),
-        });
+      if (planSubmitted) {
+        return { text: combinedText, reasoning: combinedReasoning, meta: finalMeta };
       }
     }
-
-    if (planSubmitted) {
-      return { text: combinedText, reasoning: combinedReasoning, meta: finalMeta };
-    }
+  } finally {
+    if (params.agentic) setAgentNotification(false);
   }
 
   return { text: combinedText, reasoning: combinedReasoning, meta: finalMeta };

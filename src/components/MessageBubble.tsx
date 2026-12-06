@@ -1,6 +1,20 @@
 import React, { useState } from "react";
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from "react-native";
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Copy, Hammer, ShieldAlert, Volume2, Wrench, X } from "lucide-react-native";
+import { WebView } from "react-native-webview";
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Eye,
+  Hammer,
+  RotateCcw,
+  ShieldAlert,
+  Volume2,
+  Wrench,
+  X,
+} from "lucide-react-native";
 import * as Clipboard from "expo-clipboard";
 import { ChatMessage, ThemePalette, ToolTraceItem } from "../types";
 
@@ -11,10 +25,19 @@ interface MessageBubbleProps {
   onSpeak: (text: string) => void;
   onApprovePlan?: (msgId: string) => void;
   onDecideApproval?: (approvalId: string, approved: boolean) => void;
+  onUndoCheckpoint?: (msgId: string, snapshotId: string, traceIdx: number) => void;
 }
 
-function ToolTraceRow({ item, palette }: { item: ToolTraceItem; palette: ThemePalette }) {
-  const [expanded, setExpanded] = useState(false);
+function ToolTraceRow({
+  item,
+  palette,
+  onUndo,
+}: {
+  item: ToolTraceItem;
+  palette: ThemePalette;
+  onUndo?: () => void;
+}) {
+  const [expanded, setExpanded] = useState(Boolean(item.diff));
   const running = item.status === "running";
   const waiting = item.status === "awaiting_approval";
   const bad = item.status === "error" || item.status === "blocked" || item.status === "denied";
@@ -60,12 +83,47 @@ function ToolTraceRow({ item, palette }: { item: ToolTraceItem; palette: ThemePa
         {typeof item.durationMs === "number" ? (
           <Text style={{ color: palette.muted, fontSize: 10 }}>{item.durationMs}ms</Text>
         ) : null}
-        {item.outputPreview ? (
+        {item.outputPreview || item.diff ? (
           expanded ? <ChevronDown size={13} color={palette.muted} /> : <ChevronRight size={13} color={palette.muted} />
         ) : null}
       </View>
 
-      {expanded && item.outputPreview ? (
+      {expanded && item.diff ? (
+        <View style={[styles.traceBody, { backgroundColor: palette.codeBg, borderColor: palette.border, gap: 6 }]}>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+            <Text style={{ color: palette.muted, fontSize: 10, fontWeight: "700" }}>UNIFIED DIFF</Text>
+            {item.snapshotId && onUndo && !item.undone ? (
+              <Pressable
+                onPress={onUndo}
+                style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, borderWidth: 1, borderColor: palette.accent }}
+              >
+                <RotateCcw size={11} color={palette.accent} />
+                <Text style={{ color: palette.accent, fontSize: 10.5, fontWeight: "700" }}>Undo Edit</Text>
+              </Pressable>
+            ) : item.undone ? (
+              <Text style={{ color: palette.ok, fontSize: 10.5, fontWeight: "700" }}>↺ Undone</Text>
+            ) : null}
+          </View>
+          {item.diff.split("\n").map((ln, idx) => {
+            const isAdd = ln.startsWith("+") && !ln.startsWith("+++");
+            const isDel = ln.startsWith("-") && !ln.startsWith("---");
+            return (
+              <Text
+                key={idx}
+                selectable
+                style={{
+                  color: isAdd ? "#4ade80" : isDel ? "#f87171" : "#cbd5e1",
+                  fontFamily: "monospace",
+                  fontSize: 10.5,
+                  lineHeight: 15,
+                }}
+              >
+                {ln}
+              </Text>
+            );
+          })}
+        </View>
+      ) : expanded && item.outputPreview ? (
         <View style={[styles.traceBody, { backgroundColor: palette.codeBg, borderColor: palette.border }]}>
           <Text selectable style={{ color: "#e2e8f0", fontFamily: "monospace", fontSize: 11, lineHeight: 16 }}>
             {item.outputPreview}
@@ -76,6 +134,52 @@ function ToolTraceRow({ item, palette }: { item: ToolTraceItem; palette: ThemePa
   );
 }
 
+function ArtifactCodeBlock({ rawSeg, palette }: { rawSeg: string; palette: ThemePalette }) {
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const match = rawSeg.match(/^```([a-zA-Z0-9_-]*)\n([\s\S]*?)```$/);
+  const lang = (match?.[1] || "").toLowerCase();
+  const code = match ? match[2] : rawSeg.slice(3, -3);
+  const canPreview = lang === "html" || lang === "svg" || lang === "xml";
+  const htmlDoc =
+    lang === "svg"
+      ? `<html><body style="margin:0;display:flex;justify-content:center;align-items:center;background:#0f172a">${code}</body></html>`
+      : code;
+
+  return (
+    <View style={[styles.codeBlock, { backgroundColor: palette.codeBg, borderColor: palette.border, gap: 8 }]}>
+      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+        <Text style={{ color: palette.muted, fontSize: 10, fontFamily: "monospace" }}>{lang || "code"}</Text>
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          {canPreview && (
+            <Pressable
+              onPress={() => setPreviewOpen((p) => !p)}
+              style={{ flexDirection: "row", alignItems: "center", gap: 4, borderWidth: 1, borderColor: palette.accent, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 2 }}
+            >
+              <Eye size={11} color={palette.accent} />
+              <Text style={{ color: palette.accent, fontSize: 10.5, fontWeight: "700" }}>
+                {previewOpen ? "Code" : "Live Artifact"}
+              </Text>
+            </Pressable>
+          )}
+          <Pressable onPress={() => Clipboard.setStringAsync(code)}>
+            <Copy size={12} color={palette.muted} />
+          </Pressable>
+        </View>
+      </View>
+
+      {canPreview && previewOpen ? (
+        <View style={{ height: 220, borderRadius: 8, overflow: "hidden", backgroundColor: "#fff" }}>
+          <WebView source={{ html: htmlDoc }} javaScriptEnabled originWhitelist={["*"]} />
+        </View>
+      ) : (
+        <Text selectable style={{ color: "#e5e7eb", fontFamily: "monospace", fontSize: 12, lineHeight: 18 }}>
+          {code}
+        </Text>
+      )}
+    </View>
+  );
+}
+
 export function MessageBubble({
   msg,
   palette,
@@ -83,6 +187,7 @@ export function MessageBubble({
   onSpeak,
   onApprovePlan,
   onDecideApproval,
+  onUndoCheckpoint,
 }: MessageBubbleProps) {
   const [copied, setCopied] = useState(false);
   const [showReasoning, setShowReasoning] = useState(false);
@@ -108,11 +213,20 @@ export function MessageBubble({
     <View style={styles.aiRow}>
       <Image source={require("../../assets/logo.png")} style={styles.aiLogo} />
       <View style={{ flex: 1, gap: 6 }}>
-        {/* Live AntiGem-style Collapsible Tool Cards */}
+        {/* Live AntiGem-style Collapsible Tool Cards + Diffs */}
         {msg.toolTrace && msg.toolTrace.length > 0 && (
           <View style={styles.traceWrap}>
             {msg.toolTrace.map((t, i) => (
-              <ToolTraceRow key={t.id || i} item={t} palette={palette} />
+              <ToolTraceRow
+                key={t.id || i}
+                item={t}
+                palette={palette}
+                onUndo={
+                  t.snapshotId && onUndoCheckpoint
+                    ? () => onUndoCheckpoint(msg.id, t.snapshotId!, i)
+                    : undefined
+                }
+              />
             ))}
           </View>
         )}
@@ -213,14 +327,7 @@ export function MessageBubble({
 
         {segments.map((seg, i) => {
           if (seg.startsWith("```") && seg.endsWith("```")) {
-            const inner = seg.slice(3, -3).replace(/^\w+\n/, "");
-            return (
-              <View key={i} style={[styles.codeBlock, { backgroundColor: palette.codeBg, borderColor: palette.border }]}>
-                <Text selectable style={{ color: "#e5e7eb", fontFamily: "monospace", fontSize: 12, lineHeight: 18 }}>
-                  {inner}
-                </Text>
-              </View>
-            );
+            return <ArtifactCodeBlock key={i} rawSeg={seg} palette={palette} />;
           }
           return (
             <Text key={i} selectable style={{ color: palette.text, fontSize: 15, lineHeight: 23 }}>

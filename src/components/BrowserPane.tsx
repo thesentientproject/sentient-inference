@@ -15,11 +15,13 @@ import {
   ArrowRight,
   ExternalLink,
   Monitor,
+  Network,
   RefreshCw,
   Smartphone,
+  Sparkles,
   Terminal,
 } from "lucide-react-native";
-import { BrowserLogEntry, ThemePalette } from "../types";
+import { BrowserLogEntry, BrowserNetworkEntry, ThemePalette } from "../types";
 import {
   createPendingBrowserCall,
   registerBrowserController,
@@ -30,12 +32,13 @@ interface BrowserPaneProps {
   visible: boolean;
   palette: ThemePalette;
   onUrlChange?: (url: string) => void;
+  onAskAboutPage?: (url: string) => void;
 }
 
 const CONSOLE_HOOK_JS = `
   (function() {
-    if (window.__sentinelConsoleHooked) return;
-    window.__sentinelConsoleHooked = true;
+    if (window.__sentinelHooked) return;
+    window.__sentinelHooked = true;
     ['log', 'warn', 'error'].forEach(function(lvl) {
       var orig = console[lvl];
       console[lvl] = function() {
@@ -50,6 +53,28 @@ const CONSOLE_HOOK_JS = `
         if (orig) return orig.apply(console, arguments);
       };
     });
+    if (window.fetch) {
+      var origFetch = window.fetch;
+      window.fetch = function(input, init) {
+        var u = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+        var m = (init && init.method) ? init.method.toUpperCase() : 'GET';
+        return origFetch.apply(this, arguments).then(function(res) {
+          try {
+            window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({
+              type: 'network', method: m, url: String(u).slice(0, 220), status: res.status
+            }));
+          } catch (_) {}
+          return res;
+        }).catch(function(err) {
+          try {
+            window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({
+              type: 'network', method: m, url: String(u).slice(0, 220), status: 0
+            }));
+          } catch (_) {}
+          throw err;
+        });
+      };
+    }
     window.addEventListener('error', function(ev) {
       window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({
         type: 'console', level: 'error', text: String(ev.message || 'Script error')
@@ -63,14 +88,17 @@ const DESKTOP_UA =
 
 const BOOKMARKS = [
   { label: "Search", url: "https://duckduckgo.com" },
+  { label: "Local :3000", url: "http://127.0.0.1:3000" },
+  { label: "Vite :5173", url: "http://127.0.0.1:5173" },
   { label: "GitHub", url: "https://github.com/kashyap-digital" },
-  { label: "AI Gateway", url: "https://ai-gateway.shashikantkashyap900.workers.dev" },
+  { label: "Gateway", url: "https://ai-gateway.shashikantkashyap900.workers.dev" },
 ];
 
-export function BrowserPane({ visible, palette, onUrlChange }: BrowserPaneProps) {
+export function BrowserPane({ visible, palette, onUrlChange, onAskAboutPage }: BrowserPaneProps) {
   const webRef = useRef<WebView>(null);
   const navWaitRef = useRef<{ resolve: (v: { url: string; title: string }) => void; timer: ReturnType<typeof setTimeout> } | null>(null);
   const logsRef = useRef<BrowserLogEntry[]>([]);
+  const netRef = useRef<BrowserNetworkEntry[]>([]);
 
   const [currentUrl, setCurrentUrl] = useState("https://duckduckgo.com");
   const [urlInput, setUrlInput] = useState("https://duckduckgo.com");
@@ -78,13 +106,15 @@ export function BrowserPane({ visible, palette, onUrlChange }: BrowserPaneProps)
   const [canFwd, setCanFwd] = useState(false);
   const [loading, setLoading] = useState(false);
   const [desktopMode, setDesktopMode] = useState(false);
-  const [showConsole, setShowConsole] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<"none" | "console" | "network">("none");
   const [logs, setLogs] = useState<BrowserLogEntry[]>([]);
+  const [netLogs, setNetLogs] = useState<BrowserNetworkEntry[]>([]);
 
   useEffect(() => {
     registerBrowserController({
       getUrl: () => currentUrl,
       getLogs: () => logsRef.current,
+      getNetworkLogs: () => netRef.current,
       navigate: (url) =>
         new Promise((resolve) => {
           if (navWaitRef.current) {
@@ -118,7 +148,6 @@ export function BrowserPane({ visible, palette, onUrlChange }: BrowserPaneProps)
 
   return (
     <View style={[styles.wrap, { display: visible ? "flex" : "none", backgroundColor: palette.bg }]}>
-      {/* Browser Address & Controls Bar */}
       <View style={[styles.toolbar, { backgroundColor: palette.sidebar, borderColor: palette.border }]}>
         <View style={styles.navRow}>
           <Pressable
@@ -148,7 +177,7 @@ export function BrowserPane({ visible, palette, onUrlChange }: BrowserPaneProps)
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="url"
-              placeholder="Enter URL..."
+              placeholder="Enter URL or http://127.0.0.1:3000..."
               placeholderTextColor={palette.muted}
               style={{ flex: 1, color: palette.text, fontSize: 12, paddingVertical: 4 }}
             />
@@ -161,17 +190,29 @@ export function BrowserPane({ visible, palette, onUrlChange }: BrowserPaneProps)
             {desktopMode ? <Monitor size={14} color={palette.accent} /> : <Smartphone size={14} color={palette.textSoft} />}
           </Pressable>
           <Pressable
-            onPress={() => setShowConsole((s) => !s)}
+            onPress={() => setInspectorTab((t) => (t === "console" ? "none" : "console"))}
             style={[
               styles.pillIcon,
               {
-                backgroundColor: showConsole ? palette.accentSoft : palette.surface,
-                borderColor: showConsole ? palette.accent : palette.border,
+                backgroundColor: inspectorTab === "console" ? palette.accentSoft : palette.surface,
+                borderColor: inspectorTab === "console" ? palette.accent : palette.border,
               },
             ]}
           >
-            <Terminal size={13} color={showConsole ? palette.accent : palette.textSoft} />
+            <Terminal size={13} color={inspectorTab === "console" ? palette.accent : palette.textSoft} />
             {logs.length > 0 && <Text style={{ color: palette.accent, fontSize: 10, fontWeight: "700" }}>{logs.length}</Text>}
+          </Pressable>
+          <Pressable
+            onPress={() => setInspectorTab((t) => (t === "network" ? "none" : "network"))}
+            style={[
+              styles.pillIcon,
+              {
+                backgroundColor: inspectorTab === "network" ? palette.accentSoft : palette.surface,
+                borderColor: inspectorTab === "network" ? palette.accent : palette.border,
+              },
+            ]}
+          >
+            <Network size={13} color={inspectorTab === "network" ? palette.accent : palette.textSoft} />
           </Pressable>
           <Pressable onPress={() => Linking.openURL(currentUrl)} style={styles.iconBtn}>
             <ExternalLink size={14} color={palette.muted} />
@@ -180,6 +221,17 @@ export function BrowserPane({ visible, palette, onUrlChange }: BrowserPaneProps)
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 6 }}>
           <View style={{ flexDirection: "row", gap: 6 }}>
+            {onAskAboutPage && (
+              <Pressable
+                onPress={() => onAskAboutPage(urlInput || currentUrl)}
+                style={[styles.bmChip, { backgroundColor: palette.accentSoft, borderColor: palette.accent }]}
+              >
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                  <Sparkles size={11} color={palette.accent} />
+                  <Text style={{ color: palette.accent, fontSize: 11, fontWeight: "700" }}>Ask AI</Text>
+                </View>
+              </Pressable>
+            )}
             {BOOKMARKS.map((b) => (
               <Pressable
                 key={b.label}
@@ -193,7 +245,6 @@ export function BrowserPane({ visible, palette, onUrlChange }: BrowserPaneProps)
         </ScrollView>
       </View>
 
-      {/* Live Chromium WebView */}
       <View style={{ flex: 1 }}>
         <WebView
           ref={webRef}
@@ -238,46 +289,76 @@ export function BrowserPane({ visible, palette, onUrlChange }: BrowserPaneProps)
                 };
                 logsRef.current = [...logsRef.current.slice(-49), entry];
                 setLogs(logsRef.current);
+              } else if (data.type === "network") {
+                const entry: BrowserNetworkEntry = {
+                  method: String(data.method || "GET"),
+                  url: String(data.url || ""),
+                  status: typeof data.status === "number" ? data.status : undefined,
+                  at: Date.now(),
+                };
+                netRef.current = [...netRef.current.slice(-49), entry];
+                setNetLogs(netRef.current);
               }
-            } catch {
-              // ignore non-JSON messages
-            }
+            } catch {}
           }}
         />
       </View>
 
-      {/* Collapsible JS Console Drawer */}
-      {showConsole && (
+      {inspectorTab !== "none" && (
         <View style={[styles.consoleDrawer, { backgroundColor: palette.codeBg, borderColor: palette.border }]}>
           <View style={styles.consoleHeader}>
             <Text style={{ color: palette.textSoft, fontSize: 11, fontWeight: "700" }}>
-              Browser Console ({logs.length})
+              {inspectorTab === "console" ? `Browser Console (${logs.length})` : `Network Requests (${netLogs.length})`}
             </Text>
             <Pressable
               onPress={() => {
-                logsRef.current = [];
-                setLogs([]);
+                if (inspectorTab === "console") {
+                  logsRef.current = [];
+                  setLogs([]);
+                } else {
+                  netRef.current = [];
+                  setNetLogs([]);
+                }
               }}
             >
               <Text style={{ color: palette.accent, fontSize: 11 }}>Clear</Text>
             </Pressable>
           </View>
-          <ScrollView style={{ maxHeight: 130 }}>
-            {logs.length === 0 ? (
-              <Text style={{ color: palette.muted, fontSize: 11 }}>No console messages yet.</Text>
+          <ScrollView style={{ maxHeight: 135 }}>
+            {inspectorTab === "console" ? (
+              logs.length === 0 ? (
+                <Text style={{ color: palette.muted, fontSize: 11 }}>No console messages yet.</Text>
+              ) : (
+                logs.map((l, i) => (
+                  <Text
+                    key={i}
+                    selectable
+                    style={{
+                      color: l.level === "error" ? palette.bad : l.level === "warn" ? "#fbbf24" : "#cbd5e1",
+                      fontFamily: "monospace",
+                      fontSize: 11,
+                      marginBottom: 2,
+                    }}
+                  >
+                    [{l.level}] {l.text}
+                  </Text>
+                ))
+              )
+            ) : netLogs.length === 0 ? (
+              <Text style={{ color: palette.muted, fontSize: 11 }}>No fetch requests captured yet.</Text>
             ) : (
-              logs.map((l, i) => (
+              netLogs.map((n, i) => (
                 <Text
                   key={i}
                   selectable
                   style={{
-                    color: l.level === "error" ? palette.bad : l.level === "warn" ? "#fbbf24" : "#cbd5e1",
+                    color: (n.status ?? 0) >= 400 || n.status === 0 ? palette.bad : palette.ok,
                     fontFamily: "monospace",
                     fontSize: 11,
                     marginBottom: 2,
                   }}
                 >
-                  [{l.level}] {l.text}
+                  [{n.status ?? "?"}] {n.method} {n.url}
                 </Text>
               ))
             )}
@@ -291,7 +372,7 @@ export function BrowserPane({ visible, palette, onUrlChange }: BrowserPaneProps)
 const styles = StyleSheet.create({
   wrap: { flex: 1 },
   toolbar: { paddingHorizontal: 10, paddingVertical: 8, borderBottomWidth: 1 },
-  navRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  navRow: { flexDirection: "row", alignItems: "center", gap: 5 },
   iconBtn: { padding: 5 },
   urlBox: { flex: 1, borderWidth: 1, borderRadius: 12, paddingHorizontal: 10 },
   pillIcon: {
@@ -300,7 +381,7 @@ const styles = StyleSheet.create({
     gap: 3,
     borderWidth: 1,
     borderRadius: 10,
-    paddingHorizontal: 8,
+    paddingHorizontal: 7,
     paddingVertical: 6,
   },
   bmChip: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4 },

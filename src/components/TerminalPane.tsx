@@ -9,14 +9,17 @@ import {
   View,
 } from "react-native";
 import * as Clipboard from "expo-clipboard";
-import { Copy, FolderOpen, Play, Square, Terminal as TerminalIcon, Trash2 } from "lucide-react-native";
+import { Copy, FolderOpen, FolderPlus, Play, Send, Square, Terminal as TerminalIcon, Trash2 } from "lucide-react-native";
 import { TerminalEntry, ThemePalette } from "../types";
 import {
   FsEntry,
   getWorkspaceInfo,
   killRunningCommand,
+  launchTermuxCommand,
   listWorkspaceFiles,
-  runShellCommand,
+  pickExternalFolder,
+  runShellCommandStream,
+  sendShellInput,
 } from "../lib/terminal";
 
 interface TerminalPaneProps {
@@ -28,19 +31,25 @@ interface TerminalPaneProps {
 }
 
 const QUICK_CMDS = ["ls -la", "pwd", "uname -a", "df -h", "which sh", "env | sort"];
+const ANSI_RE = /\x1b\[[0-9;]*[a-zA-Z]/g;
 
 export function TerminalPane({ visible, palette, entries, onAddEntry, onClear }: TerminalPaneProps) {
   const scrollRef = useRef<ScrollView>(null);
   const [cwd, setCwd] = useState("/sentinel-workspace");
+  const [safUri, setSafUri] = useState("");
   const [cmdInput, setCmdInput] = useState("");
   const [running, setRunning] = useState(false);
+  const [liveCmd, setLiveCmd] = useState("");
+  const [liveLines, setLiveLines] = useState<string[]>([]);
   const [showFiles, setShowFiles] = useState(false);
   const [files, setFiles] = useState<FsEntry[]>([]);
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     getWorkspaceInfo()
       .then((info) => {
         if (info.workspaceDir) setCwd(info.workspaceDir);
+        if (info.safUri) setSafUri(info.safUri);
       })
       .catch(() => {});
   }, []);
@@ -54,17 +63,44 @@ export function TerminalPane({ visible, palette, entries, onAddEntry, onClear }:
     }
   }
 
+  async function handlePickFolder() {
+    try {
+      const uri = await pickExternalFolder();
+      if (uri) {
+        setSafUri(uri);
+        setCwd("saf://");
+        setShowFiles(true);
+        refreshFiles("saf://");
+        setNotice("✓ Mounted external Android folder (saf://)");
+      }
+    } catch (e) {
+      setNotice(`✗ ${(e as Error).message}`);
+    }
+  }
+
   async function execCommand(raw?: string) {
-    const command = (raw ?? cmdInput).trim();
-    if (!command || running) return;
+    const inputTxt = raw ?? cmdInput;
+    if (!inputTxt.trim()) return;
     if (!raw) setCmdInput("");
 
-    // Handle `cd <dir>` directly so cwd persists across commands
+    // If a streaming process is currently active, pipe directly to stdin!
+    if (running) {
+      await sendShellInput(`${inputTxt}\n`);
+      setLiveLines((prev) => [...prev.slice(-150), `> ${inputTxt}`]);
+      return;
+    }
+
+    const command = inputTxt.trim();
     if (/^cd(\s+.*)?$/.test(command)) {
       const target = command.slice(2).trim() || ".";
+      if (target.startsWith("saf://")) {
+        setCwd(target);
+        refreshFiles(target);
+        return;
+      }
       setRunning(true);
       try {
-        const res = await runShellCommand(`cd ${JSON.stringify(target)} && pwd`, cwd);
+        const res = await runShellCommandStream(`cd ${JSON.stringify(target)} && pwd`, cwd.startsWith("saf://") ? undefined : cwd, () => {});
         if (res.exitCode === 0 && res.stdout.trim()) {
           setCwd(res.stdout.trim().split("\n").pop() || cwd);
         }
@@ -72,8 +108,8 @@ export function TerminalPane({ visible, palette, entries, onAddEntry, onClear }:
           id: `t_${Date.now()}`,
           cmd: command,
           cwd,
-          stdout: res.stdout,
-          stderr: res.stderr,
+          stdout: res.stdout.replace(ANSI_RE, ""),
+          stderr: res.stderr.replace(ANSI_RE, ""),
           exitCode: res.exitCode,
           durationMs: res.durationMs,
           at: Date.now(),
@@ -85,15 +121,22 @@ export function TerminalPane({ visible, palette, entries, onAddEntry, onClear }:
     }
 
     setRunning(true);
+    setLiveCmd(command);
+    setLiveLines([]);
     try {
-      const res = await runShellCommand(command, cwd);
-      if (res.cwd) setCwd(res.cwd);
+      const runDir = cwd.startsWith("saf://") ? undefined : cwd;
+      const res = await runShellCommandStream(command, runDir, (stream, line) => {
+        const clean = line.replace(ANSI_RE, "");
+        setLiveLines((prev) => [...prev.slice(-150), stream === "stderr" ? `[err] ${clean}` : clean]);
+        setTimeout(() => scrollRef.current?.scrollToEnd({ animated: false }), 40);
+      });
+      if (res.cwd && !cwd.startsWith("saf://")) setCwd(res.cwd);
       onAddEntry({
         id: `t_${Date.now()}`,
         cmd: command,
         cwd: res.cwd || cwd,
-        stdout: res.stdout,
-        stderr: res.stderr,
+        stdout: res.stdout.replace(ANSI_RE, ""),
+        stderr: res.stderr.replace(ANSI_RE, ""),
         exitCode: res.exitCode,
         durationMs: res.durationMs,
         at: Date.now(),
@@ -112,20 +155,34 @@ export function TerminalPane({ visible, palette, entries, onAddEntry, onClear }:
       });
     } finally {
       setRunning(false);
+      setLiveCmd("");
+      setLiveLines([]);
     }
   }
 
   return (
     <View style={[styles.wrap, { display: visible ? "flex" : "none", backgroundColor: palette.codeBg }]}>
-      {/* Terminal Header */}
       <View style={[styles.header, { backgroundColor: palette.sidebar, borderColor: palette.border }]}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
           <TerminalIcon size={14} color={palette.accent} />
-          <Text numberOfLines={1} style={{ color: palette.text, fontSize: 12, fontFamily: "monospace", flex: 1 }}>
+          <Text numberOfLines={1} style={{ color: palette.text, fontSize: 11.5, fontFamily: "monospace", flex: 1 }}>
             {cwd}
           </Text>
         </View>
         <View style={{ flexDirection: "row", gap: 6 }}>
+          <Pressable
+            onPress={handlePickFolder}
+            style={[
+              styles.hdBtn,
+              {
+                backgroundColor: safUri ? palette.accentSoft : palette.surface,
+                borderColor: safUri ? palette.accent : palette.border,
+              },
+            ]}
+          >
+            <FolderPlus size={13} color={safUri ? palette.accent : palette.textSoft} />
+            <Text style={{ color: safUri ? palette.accent : palette.textSoft, fontSize: 11 }}>SAF</Text>
+          </Pressable>
           <Pressable
             onPress={() => {
               const next = !showFiles;
@@ -152,21 +209,28 @@ export function TerminalPane({ visible, palette, entries, onAddEntry, onClear }:
         </View>
       </View>
 
-      {/* Workspace Files Drawer */}
+      {notice ? (
+        <View style={{ paddingHorizontal: 12, paddingVertical: 5, backgroundColor: palette.surface, borderBottomWidth: 1, borderColor: palette.border }}>
+          <Text style={{ color: notice.startsWith("✗") ? palette.bad : palette.ok, fontSize: 11 }}>{notice}</Text>
+        </View>
+      ) : null}
+
       {showFiles && (
         <View style={[styles.filesBox, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-          <ScrollView style={{ maxHeight: 120 }}>
+          <ScrollView style={{ maxHeight: 130 }}>
             {files.length === 0 ? (
-              <Text style={{ color: palette.muted, fontSize: 11 }}>Workspace is empty. Use Build Mode or `touch`/`mkdir`.</Text>
+              <Text style={{ color: palette.muted, fontSize: 11 }}>
+                Directory empty. Use Build Mode or tap SAF to mount any Android folder.
+              </Text>
             ) : (
               files.map((f) => (
                 <Pressable
                   key={f.path}
                   onPress={() => {
                     if (f.isDirectory) {
-                      execCommand(`cd ${JSON.stringify(f.path)}`);
+                      setCwd(f.path);
                       refreshFiles(f.path);
-                    } else {
+                    } else if (!f.path.startsWith("saf://")) {
                       execCommand(`head -n 80 ${JSON.stringify(f.path)}`);
                     }
                   }}
@@ -182,20 +246,19 @@ export function TerminalPane({ visible, palette, entries, onAddEntry, onClear }:
         </View>
       )}
 
-      {/* Output Log */}
       <ScrollView
         ref={scrollRef}
         style={{ flex: 1 }}
         contentContainerStyle={{ padding: 12, gap: 10 }}
         keyboardShouldPersistTaps="handled"
       >
-        {entries.length === 0 ? (
+        {entries.length === 0 && !running ? (
           <View style={{ paddingVertical: 20 }}>
             <Text style={{ color: palette.accent, fontFamily: "monospace", fontSize: 12, fontWeight: "700" }}>
-              Sentinel AI Built-In Android Shell (/system/bin/sh + POSIX toybox)
+              Sentinel AI Streaming Shell (/system/bin/sh + POSIX toybox + SAF)
             </Text>
             <Text style={{ color: "#94a3b8", fontFamily: "monospace", fontSize: 11, marginTop: 6, lineHeight: 17 }}>
-              Commands typed here or executed by Build Mode agents stream below. Workspace files live in {cwd}.
+              Commands executed by you or Build Mode agents stream live below. Tap SAF to mount external Android storage folders.
             </Text>
           </View>
         ) : (
@@ -222,22 +285,29 @@ export function TerminalPane({ visible, palette, entries, onAddEntry, onClear }:
                   <Copy size={12} color={palette.muted} />
                 </Pressable>
               </View>
-              {e.stdout ? (
-                <Text selectable style={styles.stdoutTxt}>
-                  {e.stdout}
-                </Text>
-              ) : null}
-              {e.stderr ? (
-                <Text selectable style={[styles.stdoutTxt, { color: palette.bad }]}>
-                  {e.stderr}
-                </Text>
-              ) : null}
+              {e.stdout ? <Text selectable style={styles.stdoutTxt}>{e.stdout}</Text> : null}
+              {e.stderr ? <Text selectable style={[styles.stdoutTxt, { color: palette.bad }]}>{e.stderr}</Text> : null}
             </View>
           ))
         )}
+
+        {running && (
+          <View style={[styles.entryCard, { borderColor: palette.accent }]}>
+            <View style={styles.entryTop}>
+              <ActivityIndicator size="small" color={palette.accent} />
+              <Text style={{ color: palette.accent, fontFamily: "monospace", fontSize: 12, flex: 1 }}>
+                $ {liveCmd} (streaming...)
+              </Text>
+            </View>
+            {liveLines.length > 0 && (
+              <Text selectable style={styles.stdoutTxt}>
+                {liveLines.join("\n")}
+              </Text>
+            )}
+          </View>
+        )}
       </ScrollView>
 
-      {/* Quick Command Chips + Prompt Bar */}
       <View style={[styles.bottomBar, { backgroundColor: palette.sidebar, borderColor: palette.border }]}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 8 }}>
           <View style={{ flexDirection: "row", gap: 6 }}>
@@ -250,11 +320,24 @@ export function TerminalPane({ visible, palette, entries, onAddEntry, onClear }:
                 <Text style={{ color: palette.textSoft, fontFamily: "monospace", fontSize: 11 }}>{c}</Text>
               </Pressable>
             ))}
+            <Pressable
+              onPress={async () => {
+                try {
+                  await launchTermuxCommand(cmdInput.trim() || "opencode --version");
+                  setNotice("✓ Sent command to Termux");
+                } catch (e) {
+                  setNotice(`✗ ${(e as Error).message}`);
+                }
+              }}
+              style={[styles.qChip, { backgroundColor: palette.surface, borderColor: palette.accent }]}
+            >
+              <Text style={{ color: palette.accent, fontFamily: "monospace", fontSize: 11 }}>Termux Run</Text>
+            </Pressable>
           </View>
         </ScrollView>
 
         <View style={styles.promptRow}>
-          <Text style={{ color: palette.accent, fontFamily: "monospace", fontWeight: "700" }}>$</Text>
+          <Text style={{ color: palette.accent, fontFamily: "monospace", fontWeight: "700" }}>{running ? ">" : "$"}</Text>
           <TextInput
             value={cmdInput}
             onChangeText={setCmdInput}
@@ -262,23 +345,21 @@ export function TerminalPane({ visible, palette, entries, onAddEntry, onClear }:
             returnKeyType="send"
             autoCapitalize="none"
             autoCorrect={false}
-            placeholder="Run shell command..."
+            placeholder={running ? "Send stdin input to running process..." : "Run shell command..."}
             placeholderTextColor={palette.muted}
             style={[styles.promptInput, { color: palette.text, borderColor: palette.border, backgroundColor: palette.bg }]}
           />
           {running ? (
-            <Pressable
-              onPress={() => killRunningCommand()}
-              style={[styles.execBtn, { backgroundColor: palette.bad }]}
-            >
-              <ActivityIndicator size="small" color="#fff" />
-              <Square size={12} color="#fff" />
-            </Pressable>
+            <>
+              <Pressable onPress={() => execCommand()} style={[styles.execBtn, { backgroundColor: palette.accent }]}>
+                <Send size={13} color={palette.accentInk} />
+              </Pressable>
+              <Pressable onPress={() => killRunningCommand()} style={[styles.execBtn, { backgroundColor: palette.bad }]}>
+                <Square size={12} color="#fff" />
+              </Pressable>
+            </>
           ) : (
-            <Pressable
-              onPress={() => execCommand()}
-              style={[styles.execBtn, { backgroundColor: palette.accent }]}
-            >
+            <Pressable onPress={() => execCommand()} style={[styles.execBtn, { backgroundColor: palette.accent }]}>
               <Play size={14} color={palette.accentInk} />
             </Pressable>
           )}
@@ -315,7 +396,7 @@ const styles = StyleSheet.create({
   stdoutTxt: { color: "#e2e8f0", fontFamily: "monospace", fontSize: 11.5, lineHeight: 17 },
   bottomBar: { borderTopWidth: 1, paddingHorizontal: 10, paddingVertical: 8 },
   qChip: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 5 },
-  promptRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  promptRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   promptInput: {
     flex: 1,
     borderWidth: 1,
@@ -330,7 +411,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 4,
     borderRadius: 10,
-    paddingHorizontal: 12,
+    paddingHorizontal: 11,
     paddingVertical: 9,
   },
 });

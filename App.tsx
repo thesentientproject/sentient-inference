@@ -60,6 +60,8 @@ import {
   streamChatCompletionXhr,
 } from "./src/lib/gateway";
 import { runToolAgentTurn } from "./src/lib/agentRunner";
+import { buildCompactedApiMessages, estimateMessageTokens } from "./src/lib/contextCompactor";
+import { undoCheckpoint } from "./src/lib/terminal";
 import { SidebarDrawer, StudioTabId } from "./src/components/SidebarDrawer";
 import { MessageBubble } from "./src/components/MessageBubble";
 import { StudioSheetModal } from "./src/components/StudioSheetModal";
@@ -317,9 +319,10 @@ function SentinelMobileApp() {
     };
 
     const sysCtx = buildSystemContext(activeChat, projects, personalities, globalCtx);
-    const apiMsgs = [
-      ...(sysCtx ? [{ role: "system", content: sysCtx }] : []),
-      ...activeChat.messages.map((m) => ({ role: m.role, content: m.content })),
+    const compacted = buildCompactedApiMessages(activeChat.messages, sysCtx, 12000);
+    if (compacted.compacted) notify(`ReCAP compacted history (~${compacted.estimatedTokens} tok)`);
+    const apiMsgs: Array<{ role: string; content: unknown }> = [
+      ...compacted.messages,
       imgs.length
         ? {
             role: "user",
@@ -563,6 +566,17 @@ function SentinelMobileApp() {
         <View style={styles.topRight}>
           <Pressable
             onPress={() => {
+              const est = estimateMessageTokens(activeChat.messages);
+              notify(`Context usage: ~${est} tok · ReCAP auto-compacts at 12k`);
+            }}
+            style={[styles.topSquare, { backgroundColor: palette.surface, borderColor: palette.border, paddingHorizontal: 8 }]}
+          >
+            <Text style={{ color: palette.muted, fontSize: 10.5, fontFamily: "monospace", fontWeight: "700" }}>
+              ~{Math.max(0.1, estimateMessageTokens(activeChat.messages) / 1000).toFixed(1)}k
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
               const idx = THEME_LIST.findIndex((t) => t.id === themeId);
               setThemeId(THEME_LIST[(idx + 1) % THEME_LIST.length].id);
             }}
@@ -595,7 +609,14 @@ function SentinelMobileApp() {
       <View style={[styles.wsBar, { backgroundColor: palette.sidebar, borderColor: palette.border }]}>
         {[
           { id: "chat" as const, label: "Chat", icon: MessageSquare },
-          { id: "browser" as const, label: "Browser", icon: Globe },
+          {
+            id: "browser" as const,
+            label:
+              browserUrl && browserUrl !== "https://duckduckgo.com"
+                ? browserUrl.replace(/^https?:\/\//, "").split("/")[0].slice(0, 16)
+                : "Browser",
+            icon: Globe,
+          },
           { id: "terminal" as const, label: `Terminal${terminalLogs.length ? ` (${terminalLogs.length})` : ""}`, icon: TerminalIcon },
         ].map((tabItem) => {
           const active = workspace === tabItem.id;
@@ -628,6 +649,10 @@ function SentinelMobileApp() {
         visible={workspace === "browser"}
         palette={palette}
         onUrlChange={setBrowserUrl}
+        onAskAboutPage={(url) => {
+          setWorkspace("chat");
+          setInput(`Inspect the open browser page (${url}) with browser_read_page & browser_console_logs and summarize/audit it.`);
+        }}
       />
 
       <TerminalPane
@@ -665,14 +690,21 @@ function SentinelMobileApp() {
               </Text>
               <View style={styles.suggGrid}>
                 {[
-                  { t: "Research & Web", p: "Search the web for the latest open-weight coding models today" },
-                  { t: "Coding & Audits", p: "Write a resilient TypeScript SSE parser with retry backoff" },
-                  { t: "Story & Novel", p: "Brainstorm 3 compelling chapter cliffhangers with character conflict" },
-                  { t: "SOUL Planner", p: "Open SOUL Agent", openSoul: true },
+                  { t: "Inbuilt WebSearch", p: "Use web_search to find the latest open-weight AI coding agents on GitHub & arXiv" },
+                  { t: "Browser Automation", p: "Open https://news.ycombinator.com in Browser and summarize top stories with @eN refs" },
+                  { t: "Terminal & Build", p: "Create a hello.js script in workspace and inspect files via list_files & run_shell" },
+                  { t: "Architect Plan", p: "Design a REST API microservice step-by-step", plan: true },
                 ].map((s) => (
                   <Pressable
                     key={s.t}
-                    onPress={() => (s.openSoul ? setStudioTab("planner") : submitPrompt(s.p, true))}
+                    onPress={() => {
+                      if (s.plan) {
+                        updateChat(activeChat.id, (c) => ({ ...c, mode: "plan" }));
+                        submitPrompt(s.p, true, "plan");
+                      } else {
+                        submitPrompt(s.p, true, "build");
+                      }
+                    }}
                     style={[styles.suggCard, { backgroundColor: palette.surface, borderColor: palette.border }]}
                   >
                     <Text style={{ color: palette.text, fontWeight: "600", fontSize: 13 }}>{s.t}</Text>
@@ -703,6 +735,25 @@ function SentinelMobileApp() {
                     ),
                   }));
                   submitPrompt("The plan is approved. Proceed in Build Mode to execute it step by step and verify each step.", true, "build");
+                }}
+                onUndoCheckpoint={async (msgId, snapId, tIdx) => {
+                  try {
+                    const r = await undoCheckpoint(snapId);
+                    updateChat(activeChat.id, (c) => ({
+                      ...c,
+                      messages: c.messages.map((x) =>
+                        x.id === msgId && x.toolTrace
+                          ? {
+                              ...x,
+                              toolTrace: x.toolTrace.map((tr, i) => (i === tIdx ? { ...tr, undone: true } : tr)),
+                            }
+                          : x,
+                      ),
+                    }));
+                    notify(`↺ Restored ${r.restoredPath.split("/").pop()}`);
+                  } catch (e) {
+                    notify(`✗ Undo failed: ${(e as Error).message}`);
+                  }
                 }}
                 onDecideApproval={(approvalId, approved) => {
                   const resolver = approvalResolversRef.current.get(approvalId);

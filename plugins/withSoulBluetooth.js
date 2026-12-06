@@ -5,8 +5,20 @@ const { withAndroidManifest, withDangerousMod, withMainApplication } = require("
 function withSoulBluetooth(config) {
   config = withAndroidManifest(config, (cfg) => {
     const manifest = cfg.modResults;
+    manifest.manifest["uses-permission"] = manifest.manifest["uses-permission"] || [];
+    for (const perm of [
+      "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+      "com.termux.permission.RUN_COMMAND",
+    ]) {
+      if (!manifest.manifest["uses-permission"].some((p) => p.$?.["android:name"] === perm)) {
+        manifest.manifest["uses-permission"].push({ $: { "android:name": perm } });
+      }
+    }
+
     const app = manifest.manifest.application?.[0];
     if (app) {
+      app.$ = app.$ || {};
+      app.$["android:usesCleartextTraffic"] = "true";
       app.service = app.service || [];
       const svcName = ".SoulBridgeService";
       if (!app.service.some((s) => s.$?.["android:name"] === svcName)) {
@@ -14,7 +26,7 @@ function withSoulBluetooth(config) {
           $: {
             "android:name": svcName,
             "android:exported": "false",
-            "android:foregroundServiceType": "connectedDevice",
+            "android:foregroundServiceType": "connectedDevice|dataSync",
           },
         });
       }
