@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import {
+  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -19,7 +20,6 @@ import {
   Search,
   Settings,
   ShieldCheck,
-  Sparkles,
   Trash2,
   X,
 } from "lucide-react-native";
@@ -80,10 +80,8 @@ export function SidebarDrawer({
           {/* Header */}
           <View style={styles.header}>
             <View style={styles.brandRow}>
-              <View style={[styles.brandIcon, { backgroundColor: palette.accentSoft }]}>
-                <Sparkles size={16} color={palette.accent} />
-              </View>
-              <Text style={[styles.brandTitle, { color: palette.text }]}>Sentient</Text>
+              <Image source={require("../../assets/logo.png")} style={styles.brandImg} />
+              <Text style={[styles.brandTitle, { color: palette.text }]}>Sentinel AI</Text>
             </View>
             <Pressable onPress={onClose} style={styles.iconBtn}>
               <X size={18} color={palette.muted} />
@@ -310,6 +308,7 @@ const styles = StyleSheet.create({
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 12 },
   brandRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   brandIcon: { width: 28, height: 28, borderRadius: 8, alignItems: "center", justifyContent: "center" },
+  brandImg: { width: 28, height: 28, borderRadius: 7 },
   brandTitle: { fontSize: 18, fontWeight: "700", fontFamily: "serif" },
   iconBtn: { padding: 6 },
   newChatBtn: {

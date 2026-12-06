@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
-import { Check, Copy, Sparkles, Volume2, Wrench } from "lucide-react-native";
+import { Check, Copy, Volume2, Wrench } from "lucide-react-native";
 import * as Clipboard from "expo-clipboard";
 import { ChatMessage, ThemePalette } from "../types";
 
@@ -35,9 +35,7 @@ export function MessageBubble({ msg, palette, isStreaming, onSpeak }: MessageBub
 
   return (
     <View style={styles.aiRow}>
-      <View style={[styles.aiAvatar, { backgroundColor: palette.accentSoft, borderColor: palette.border }]}>
-        <Sparkles size={14} color={palette.accent} />
-      </View>
+      <Image source={require("../../assets/logo.png")} style={styles.aiLogo} />
       <View style={{ flex: 1, gap: 6 }}>
         {msg.toolTrace && msg.toolTrace.length > 0 && (
           <View style={styles.traceWrap}>
@@ -151,6 +149,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginTop: 2,
   },
+  aiLogo: { width: 28, height: 28, borderRadius: 8, marginTop: 2 },
   traceWrap: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   traceChip: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 12, borderWidth: 1 },
   reasonBox: { borderWidth: 1, borderRadius: 10, padding: 8 },

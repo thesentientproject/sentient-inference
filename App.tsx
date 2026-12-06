@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Image,
+  ImageBackground,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -27,7 +29,6 @@ import {
   Paperclip,
   Plug,
   Settings,
-  Sparkles,
   Square,
 } from "lucide-react-native";
 import {
@@ -396,10 +397,16 @@ export default function App() {
 
   if (!hydrated) {
     return (
-      <SafeAreaView style={[styles.root, { backgroundColor: palette.bg, justifyContent: "center", alignItems: "center" }]}>
-        <StatusBar style={palette.isDark ? "light" : "dark"} />
-        <Sparkles size={26} color={palette.accent} />
-      </SafeAreaView>
+      <ImageBackground
+        source={require("./assets/splash-bg.jpg")}
+        style={styles.root}
+        resizeMode="cover"
+      >
+        <StatusBar style="light" />
+        <View style={{ flex: 1, backgroundColor: "rgba(4,8,22,0.45)", justifyContent: "center", alignItems: "center" }}>
+          <Image source={require("./assets/logo.png")} style={{ width: 96, height: 96, borderRadius: 24 }} />
+        </View>
+      </ImageBackground>
     );
   }
 
@@ -438,8 +445,8 @@ export default function App() {
             onPress={() => setPickerMode("model")}
             style={[styles.modelPill, { backgroundColor: palette.surface, borderColor: palette.border }]}
           >
-            <Text numberOfLines={1} style={{ color: palette.text, fontSize: 13, fontWeight: "600", maxWidth: 135 }}>
-              {activeChat.model === "auto" ? "Sentient Auto" : activeChat.model}
+            <Text numberOfLines={1} style={{ color: palette.text, fontSize: 13, fontWeight: "600", maxWidth: 145 }}>
+              {activeChat.model === "auto" ? "Sentinel AI Auto" : activeChat.model}
             </Text>
             <ChevronDown size={14} color={palette.muted} />
           </Pressable>
@@ -503,12 +510,13 @@ export default function App() {
         >
           {activeChat.messages.length === 0 ? (
             <View style={styles.welcomeWrap}>
-              <View style={[styles.welcomeIcon, { backgroundColor: palette.accentSoft, borderColor: palette.border }]}>
-                <Sparkles size={22} color={palette.accent} />
-              </View>
+              <Image
+                source={require("./assets/logo.png")}
+                style={{ width: 72, height: 72, borderRadius: 18, marginBottom: 14 }}
+              />
               <Text style={[styles.welcomeTitle, { color: palette.text }]}>{getGreeting()}, Creator</Text>
               <Text style={{ color: palette.muted, fontSize: 13, textAlign: "center", marginBottom: 18 }}>
-                Multi-provider cloud router, SOUL workflows &amp; Bluetooth bridge
+                Sentinel AI — Your Companion. Always.
               </Text>
               <View style={styles.suggGrid}>
                 {[

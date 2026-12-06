@@ -1,6 +1,8 @@
 import React, { useState } from "react";
 import {
   ActivityIndicator,
+  Image,
+  ImageBackground,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -22,7 +24,6 @@ import {
   Palette,
   Server,
   ShieldCheck,
-  Sparkles,
   WifiOff,
 } from "lucide-react-native";
 import { ThemePalette } from "../types";
@@ -44,7 +45,7 @@ const PRESET_ENDPOINTS = [
   { label: "Emulator", url: "http://10.0.2.2:8787" },
 ];
 
-/** Dedicated Claude + ChatGPT styled login page for gateway endpoint & Bearer token setup. */
+/** Official Sentinel AI Opening & Server Login page styled with the Claude + ChatGPT card layout. */
 export function LoginScreen({
   palette,
   initialUrl,
@@ -104,15 +105,13 @@ export function LoginScreen({
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
-        {/* Top Bar */}
+        {/* Top Bar with Official Sentinel AI Logo */}
         <View style={[styles.topbar, { borderColor: palette.border }]}>
           <View style={styles.brandRow}>
-            <View style={[styles.logoTile, { backgroundColor: palette.accentSoft, borderColor: palette.accent }]}>
-              <Sparkles size={16} color={palette.accent} />
-            </View>
+            <Image source={require("../../assets/logo.png")} style={styles.logoImg} />
             <View>
-              <Text style={[styles.brandName, { color: palette.text }]}>Sentient</Text>
-              <Text style={{ color: palette.muted, fontSize: 11 }}>SOUL Cloud &amp; Local Bridge</Text>
+              <Text style={[styles.brandName, { color: palette.text }]}>Sentinel AI</Text>
+              <Text style={{ color: palette.muted, fontSize: 11 }}>Your Companion. Always.</Text>
             </View>
           </View>
 
@@ -130,12 +129,25 @@ export function LoginScreen({
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {/* Hero Header matching Claude serif welcome */}
-          <View style={styles.heroWrap}>
-            <Text style={[styles.heroTitle, { color: palette.text }]}>Sign in to your Server</Text>
-            <Text style={[styles.heroSub, { color: palette.muted }]}>
-              Connect your Cloudflare AI Gateway or self-hosted Wrangler endpoint to unlock models, skills, and SOUL agents.
-            </Text>
+          {/* Official Opening Artwork Card (image 1/opening page) */}
+          <View style={[styles.heroCard, { borderColor: palette.border }]}>
+            <ImageBackground
+              source={require("../../assets/splash-bg.jpg")}
+              style={styles.heroArtwork}
+              imageStyle={{ borderRadius: 20 }}
+              resizeMode="cover"
+            >
+              <View style={styles.heroScrim}>
+                <View style={styles.heroBadge}>
+                  <Image source={require("../../assets/logo.png")} style={styles.heroMiniLogo} />
+                  <Text style={styles.heroBadgeText}>OFFICIAL EDITION</Text>
+                </View>
+                <Text style={styles.heroTitle}>Connect to your Server</Text>
+                <Text style={styles.heroSub}>
+                  Cloudflare AI Gateway • SOUL DAG Workflows • Native Bluetooth Bridge
+                </Text>
+              </View>
+            </ImageBackground>
           </View>
 
           {/* Login Card */}
@@ -301,18 +313,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingVertical: 10,
     borderBottomWidth: 1,
   },
   brandRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  logoTile: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
+  logoImg: { width: 36, height: 36, borderRadius: 9 },
   brandName: { fontSize: 16, fontWeight: "700" },
   themePill: {
     flexDirection: "row",
@@ -323,10 +328,24 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
-  scrollBody: { flexGrow: 1, justifyContent: "center", padding: 18 },
-  heroWrap: { marginBottom: 18, paddingHorizontal: 4 },
-  heroTitle: { fontSize: 28, fontWeight: "700", fontFamily: "serif", marginBottom: 8 },
-  heroSub: { fontSize: 13, lineHeight: 20 },
+  scrollBody: { flexGrow: 1, padding: 16, gap: 14 },
+  heroCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    overflow: "hidden",
+    height: 230,
+  },
+  heroArtwork: { flex: 1, justifyContent: "flex-end" },
+  heroScrim: {
+    backgroundColor: "rgba(4, 8, 22, 0.56)",
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+  },
+  heroBadge: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 4 },
+  heroMiniLogo: { width: 18, height: 18, borderRadius: 5 },
+  heroBadgeText: { color: "#93c5fd", fontSize: 10, fontWeight: "700", letterSpacing: 1 },
+  heroTitle: { color: "#ffffff", fontSize: 24, fontWeight: "700", fontFamily: "serif" },
+  heroSub: { color: "#dbeafe", fontSize: 11.5, marginTop: 3 },
   card: {
     borderWidth: 1,
     borderRadius: 20,
@@ -383,7 +402,7 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     marginTop: 10,
   },
-  footerWrap: { marginTop: 18, alignItems: "center", gap: 12, paddingHorizontal: 8 },
+  footerWrap: { alignItems: "center", gap: 10, paddingHorizontal: 8, paddingBottom: 12 },
   skipBtn: {
     flexDirection: "row",
     alignItems: "center",

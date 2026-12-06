@@ -82,7 +82,7 @@ export function StudioSheetModal(props: StudioSheetModalProps) {
         <View style={[styles.sheet, { backgroundColor: palette.bg, borderColor: palette.border }]}>
           <View style={[styles.header, { backgroundColor: palette.sidebar, borderColor: palette.border }]}>
             <Text style={{ color: palette.text, fontWeight: "700", fontSize: 15 }}>
-              Sentient Studio
+              Sentinel AI Studio
             </Text>
             <Pressable onPress={onClose} style={{ padding: 6 }}>
               <X size={18} color={palette.muted} />

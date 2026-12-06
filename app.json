@@ -1,12 +1,22 @@
 {
   "expo": {
-    "name": "Sentient SOUL",
+    "name": "Sentinel AI",
     "slug": "sentient-mobile",
     "version": "1.0.0",
     "orientation": "default",
     "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "cover",
+      "backgroundColor": "#040817"
+    },
     "android": {
       "package": "com.sentient.soul.rn",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#000000"
+      },
       "permissions": [
         "android.permission.INTERNET",
         "android.permission.RECORD_AUDIO",
