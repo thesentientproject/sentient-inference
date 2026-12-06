@@ -1,4 +1,5 @@
 import {
+  BridgeDeviceInfo,
   PublishPack,
   RemoteMcpInfo,
   ScheduleItem,
@@ -754,6 +755,30 @@ export async function saveSoulPolicies(baseUrl: string, token: string, next: Par
   const j = await res.json();
   if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
   return j.policies as SoulPolicyConfig;
+}
+
+export async function fetchBridgeDevices(baseUrl: string, token: string) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/bridge/devices`, {
+    headers: authHeaders(token),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return (j.devices || []) as BridgeDeviceInfo[];
+}
+
+export async function sendBridgeCommand(
+  baseUrl: string,
+  token: string,
+  input: { deviceId: string; command: string; args?: Record<string, unknown> },
+) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/bridge/command`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify(input),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j.command;
 }
 
 export async function compressImageFile(file: File): Promise<string> {

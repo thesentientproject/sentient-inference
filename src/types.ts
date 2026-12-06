@@ -219,3 +219,21 @@ export interface SoulAuditEntry {
   evidence: string;
   createdAt: string;
 }
+
+export interface BridgeDeviceInfo {
+  id: string;
+  bridgeId: string;
+  alias: string;
+  platform: string;
+  transport: string;
+  paired: boolean;
+  connected: boolean;
+  batteryPct?: number | null;
+  rssi?: number | null;
+  supportedServices?: string[];
+  supportedCommands: string[];
+  limitations?: string[];
+  permissions?: string[];
+  status: string;
+  lastSeenAt: string;
+}

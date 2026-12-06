@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, Play, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
-import { SkillInfo, SoulAuditEntry, SoulPlan, SoulPolicyConfig } from "../types";
+import { Bluetooth, Check, Play, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
+import { BridgeDeviceInfo, SkillInfo, SoulAuditEntry, SoulPlan, SoulPolicyConfig } from "../types";
 import {
   cancelSoulRun,
   decideSoulApproval,
   executeSoulPlan,
+  fetchBridgeDevices,
   fetchSoulPolicies,
   fetchSoulRuns,
   saveSoulPolicies,
+  sendBridgeCommand,
 } from "../lib/gateway";
 
 interface SoulPlannerPanelProps {
@@ -24,6 +26,7 @@ export function SoulPlannerPanel({ baseUrl, token, skills, onNotify }: SoulPlann
   const [audit, setAudit] = useState<SoulAuditEntry[]>([]);
   const [d1Bound, setD1Bound] = useState(false);
   const [policies, setPolicies] = useState<SoulPolicyConfig | null>(null);
+  const [devices, setDevices] = useState<BridgeDeviceInfo[]>([]);
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(() => {
@@ -36,6 +39,7 @@ export function SoulPlannerPanel({ baseUrl, token, skills, onNotify }: SoulPlann
       })
       .catch(() => {});
     fetchSoulPolicies(baseUrl, token).then(setPolicies).catch(() => {});
+    fetchBridgeDevices(baseUrl, token).then(setDevices).catch(() => {});
   }, [baseUrl, token]);
 
   useEffect(() => {
@@ -310,6 +314,82 @@ export function SoulPlannerPanel({ baseUrl, token, skills, onNotify }: SoulPlann
             </div>
           </div>
         ))}
+      </div>
+
+      {/* Paired Bridges & Bluetooth Capability Registry */}
+      <div
+        className="p-3 rounded-xl border space-y-2 text-xs"
+        style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+      >
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-1.5 font-semibold">
+            <Bluetooth className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+            <span>Local Bridges &amp; Device Capability Registry ({devices.length})</span>
+          </div>
+        </div>
+        {devices.length === 0 ? (
+          <div className="text-[11px]" style={{ color: "var(--muted)" }}>
+            No Android/Desktop bridges connected yet. Install &amp; start SOUL Bridge on Android/Desktop to sync BLE, Classic Bluetooth &amp; local tools.
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            {devices.map((d) => (
+              <div
+                key={d.id}
+                className="p-2 rounded-lg border space-y-1 text-[11px]"
+                style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-medium truncate">
+                    {d.alias}{" "}
+                    <span className="font-mono opacity-65">
+                      ({d.platform}/{d.transport})
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {d.batteryPct != null && (
+                      <span className="px-1.5 py-0.5 rounded bg-white/5">{d.batteryPct}%</span>
+                    )}
+                    <span
+                      className="px-1.5 py-0.5 rounded uppercase font-semibold text-[10px]"
+                      style={{
+                        background: d.connected ? "rgba(34,197,94,.16)" : "var(--surface)",
+                        color: d.connected ? "#4ade80" : "var(--muted)",
+                      }}
+                    >
+                      {d.connected ? "connected" : d.status}
+                    </span>
+                    {d.supportedCommands?.includes("status") && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const c = await sendBridgeCommand(baseUrl, token, { deviceId: d.id, command: "status" });
+                            onNotify(`Queued status check (${c.id})`);
+                          } catch (e) {
+                            onNotify(`✗ ${(e as Error).message}`);
+                          }
+                        }}
+                        className="px-2 py-0.5 rounded border text-[10px]"
+                        style={{ borderColor: "var(--border)" }}
+                      >
+                        Ping
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="opacity-70 truncate">
+                  Commands: {(d.supportedCommands || []).join(", ") || "none"}
+                </div>
+                {d.limitations && d.limitations.length > 0 && (
+                  <div className="text-amber-400/90 truncate" title={d.limitations.join("; ")}>
+                    Limit: {d.limitations.join("; ")}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Audit Trail */}
