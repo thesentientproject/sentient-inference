@@ -10,7 +10,6 @@ import {
   PanelLeftOpen,
   RotateCcw,
   Settings,
-  Sparkles,
   SquarePen,
   Volume2,
   Wrench,
@@ -541,7 +540,7 @@ export function App() {
             >
               {models.map((m) => (
                 <option key={m} value={m}>
-                  {m === "auto" ? "Sentient Auto" : m}
+                  {m === "auto" ? "Sentinel AI Auto" : m}
                 </option>
               ))}
             </select>
@@ -640,14 +639,26 @@ export function App() {
           {activeChat.messages.length === 0 ? (
             <div className="min-h-full flex flex-col items-center justify-center py-8 max-w-[740px] mx-auto text-center">
               <div
-                className="w-11 h-11 rounded-2xl flex items-center justify-center mb-4 border"
-                style={{
-                  background: "var(--accent-soft)",
-                  borderColor: "var(--border)",
-                  color: "var(--accent)",
-                }}
+                className="w-full max-w-[640px] rounded-2xl overflow-hidden border mb-5 relative"
+                style={{ borderColor: "var(--border)" }}
               >
-                <Sparkles className="w-6 h-6" />
+                <img
+                  src="./opening.jpg"
+                  alt="Sentinel AI"
+                  className="w-full h-44 sm:h-52 object-cover"
+                />
+                <div
+                  className="absolute inset-0 flex items-end p-4 text-left"
+                  style={{ background: "linear-gradient(180deg, rgba(4,8,22,0.08) 0%, rgba(4,8,22,0.82) 100%)" }}
+                >
+                  <div className="flex items-center gap-3">
+                    <img src="./logo.png" alt="Sentinel AI Logo" className="w-11 h-11 rounded-xl object-cover shadow" />
+                    <div>
+                      <div className="text-white font-semibold text-sm">Sentinel AI</div>
+                      <div className="text-blue-100/80 text-xs">Your Companion. Always.</div>
+                    </div>
+                  </div>
+                </div>
               </div>
               <h1 className="font-serif text-2xl sm:text-4xl font-normal tracking-tight mb-2">
                 {getGreeting()}
@@ -748,16 +759,11 @@ export function App() {
                   </div>
                 ) : (
                   <div key={msg.id} className="flex gap-3 sm:gap-4 items-start">
-                    <div
-                      className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 border"
-                      style={{
-                        background: "var(--accent-soft)",
-                        borderColor: "var(--border)",
-                        color: "var(--accent)",
-                      }}
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                    </div>
+                    <img
+                      src="./logo.png"
+                      alt="Sentinel AI"
+                      className="w-7 h-7 rounded-lg object-cover shrink-0 mt-0.5"
+                    />
                     <div className="flex-1 min-w-0">
                       {/* Tool Trace Chips */}
                       {msg.toolTrace && msg.toolTrace.length > 0 && (

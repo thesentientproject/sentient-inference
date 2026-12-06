@@ -12,7 +12,6 @@ import {
   Search,
   Settings,
   ShieldCheck,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import { ChatSession, ProjectItem, ThemeId } from "../types";
@@ -91,13 +90,12 @@ export function Sidebar({
       {/* Header */}
       <div className="flex items-center justify-between px-3.5 pt-3 pb-2 gap-2">
         <div className="flex items-center gap-2 font-semibold text-[15px]">
-          <span
-            className="w-7 h-7 rounded-lg flex items-center justify-center"
-            style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
-          >
-            <Sparkles className="w-4 h-4" />
-          </span>
-          <span className="font-serif text-[17px] tracking-tight">Sentient</span>
+          <img
+            src="./logo.png"
+            alt="Sentinel AI"
+            className="w-7 h-7 rounded-lg object-cover shrink-0"
+          />
+          <span className="font-serif text-[17px] tracking-tight">Sentinel AI</span>
         </div>
         <button
           type="button"

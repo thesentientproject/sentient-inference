@@ -1,16 +1,16 @@
 {
-  "name": "Sentient AI",
-  "short_name": "Sentient",
-  "description": "Personal Agentic AI Assistant powered by Cloudflare + Render",
-  "start_url": "/",
+  "name": "Sentinel AI",
+  "short_name": "Sentinel AI",
+  "description": "Personal Agentic AI Companion powered by Cloudflare + SOUL Bridge",
+  "start_url": ".",
   "display": "standalone",
-  "background_color": "#191816",
-  "theme_color": "#191816",
+  "background_color": "#040817",
+  "theme_color": "#040817",
   "icons": [
     {
-      "src": "/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "./logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
       "purpose": "any"
     }
   ]
