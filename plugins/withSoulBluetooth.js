@@ -52,7 +52,12 @@ function withSoulBluetooth(config) {
         "app/src/main/java/com/sentient/soul/rn"
       );
       fs.mkdirSync(dstDir, { recursive: true });
-      for (const file of ["SoulBluetoothModule.kt", "SoulBluetoothPackage.kt", "SoulBridgeService.kt"]) {
+      for (const file of [
+        "SoulBluetoothModule.kt",
+        "SoulBluetoothPackage.kt",
+        "SoulBridgeService.kt",
+        "SoulTerminalModule.kt",
+      ]) {
         const src = path.join(srcDir, file);
         if (fs.existsSync(src)) {
           fs.copyFileSync(src, path.join(dstDir, file));

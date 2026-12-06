@@ -7,7 +7,7 @@ import com.facebook.react.uimanager.ViewManager
 
 class SoulBluetoothPackage : ReactPackage {
     override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
-        listOf(SoulBluetoothModule(reactContext))
+        listOf(SoulBluetoothModule(reactContext), SoulTerminalModule(reactContext))
 
     override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
         emptyList()

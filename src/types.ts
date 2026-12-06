@@ -28,6 +28,50 @@ export interface ThemePalette {
   isDark: boolean;
 }
 
+export type AgentMode = "plan" | "build";
+export type WorkspaceView = "chat" | "browser" | "terminal";
+
+export interface ToolTraceItem {
+  id?: string;
+  tool: string;
+  argsSummary?: string;
+  status?: "running" | "done" | "error" | "blocked" | "awaiting_approval" | "denied";
+  risk?: "L1" | "L2" | "L3";
+  outputPreview?: string;
+  durationMs?: number;
+}
+
+export interface ExecutionPlanData {
+  title: string;
+  summary: string;
+  steps: Array<{ title: string; detail?: string; risk?: "L1" | "L2" | "L3" }>;
+  approved?: boolean;
+}
+
+export interface PendingToolApproval {
+  id: string;
+  toolName: string;
+  argsSummary: string;
+  reason: string;
+}
+
+export interface TerminalEntry {
+  id: string;
+  cmd: string;
+  cwd: string;
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+  durationMs: number;
+  at: number;
+}
+
+export interface BrowserLogEntry {
+  level: "log" | "warn" | "error";
+  text: string;
+  at: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -35,7 +79,9 @@ export interface ChatMessage {
   reasoning?: string;
   images?: string[];
   meta?: string;
-  toolTrace?: Array<{ tool: string; durationMs?: number }>;
+  toolTrace?: ToolTraceItem[];
+  plan?: ExecutionPlanData;
+  pendingApproval?: PendingToolApproval;
   createdAt: number;
 }
 
@@ -43,6 +89,7 @@ export interface ChatSession {
   id: string;
   title: string;
   model: string;
+  mode?: AgentMode;
   personalityId: string;
   projectId: string | null;
   chatContext?: string;

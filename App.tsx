@@ -22,24 +22,31 @@ import {
   ArrowUp,
   Brain,
   ChevronDown,
+  ClipboardList,
   FolderKanban,
   Globe,
+  Hammer,
   Image as ImageIcon,
   Menu,
+  MessageSquare,
   Palette,
   Paperclip,
   Plug,
   Settings,
   Square,
+  Terminal as TerminalIcon,
 } from "lucide-react-native";
 import {
+  AgentMode,
   ChatMessage,
   ChatSession,
   CustomPersonality,
   GlobalContextConfig,
   ProjectItem,
   SkillInfo,
+  TerminalEntry,
   ThemeId,
+  WorkspaceView,
 } from "./src/types";
 import { THEME_LIST, getPalette } from "./src/themes";
 import {
@@ -50,13 +57,15 @@ import {
   fetchModels,
   fetchSkills,
   generateImage,
-  runAgentLoop,
   streamChatCompletionXhr,
 } from "./src/lib/gateway";
+import { runToolAgentTurn } from "./src/lib/agentRunner";
 import { SidebarDrawer, StudioTabId } from "./src/components/SidebarDrawer";
 import { MessageBubble } from "./src/components/MessageBubble";
 import { StudioSheetModal } from "./src/components/StudioSheetModal";
 import { LoginScreen } from "./src/components/LoginScreen";
+import { BrowserPane } from "./src/components/BrowserPane";
+import { TerminalPane } from "./src/components/TerminalPane";
 
 const K_CHATS = "sentient_rn_chats_v1";
 const K_URL = "sentient_rn_url";
@@ -71,6 +80,7 @@ function makeChat(projectId: string | null = null): ChatSession {
     id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     title: "New chat",
     model: "auto",
+    mode: "build",
     personalityId: "kawaii",
     projectId,
     skill: "auto",
@@ -122,9 +132,13 @@ function SentinelMobileApp() {
   const [showLogin, setShowLogin] = useState(true);
   const [studioTab, setStudioTab] = useState<StudioTabId | null>(null);
   const [pickerMode, setPickerMode] = useState<"model" | "skill" | "personality" | null>(null);
+  const [workspace, setWorkspace] = useState<WorkspaceView>("chat");
+  const [browserUrl, setBrowserUrl] = useState("https://duckduckgo.com");
+  const [terminalLogs, setTerminalLogs] = useState<TerminalEntry[]>([]);
   const [toast, setToast] = useState<string | null>(null);
 
   const abortRef = useRef<(() => void) | null>(null);
+  const approvalResolversRef = useRef<Map<string, (ok: boolean) => void>>(new Map());
   const scrollRef = useRef<ScrollView>(null);
 
   const palette = useMemo(() => getPalette(themeId), [themeId]);
@@ -265,7 +279,7 @@ function SentinelMobileApp() {
     }
   }
 
-  async function submitPrompt(overrideText?: string, overrideAgentic?: boolean) {
+  async function submitPrompt(overrideText?: string, overrideAgentic?: boolean, overrideMode?: AgentMode) {
     if (!token) {
       setShowLogin(true);
       notify("Sign in with your server endpoint & token first");
@@ -282,7 +296,8 @@ function SentinelMobileApp() {
     }
 
     const cid = activeChat.id;
-    const useAgent = (overrideAgentic ?? activeChat.agentic) && imgs.length === 0;
+    const activeMode: AgentMode = overrideMode ?? activeChat.mode ?? "build";
+    const useTools = (overrideAgentic ?? activeChat.agentic) && imgs.length === 0;
     const uMsg: ChatMessage = {
       id: `u_${Date.now()}`,
       role: "user",
@@ -295,7 +310,9 @@ function SentinelMobileApp() {
       id: aId,
       role: "assistant",
       content: "",
-      meta: useAgent ? "Running agent tools..." : "Streaming...",
+      meta: useTools
+        ? `${activeMode === "plan" ? "Plan Mode" : "Build Mode"} · running tools...`
+        : "Streaming...",
       createdAt: Date.now(),
     };
 
@@ -320,24 +337,79 @@ function SentinelMobileApp() {
       messages: [...c.messages, uMsg, aMsg],
       updatedAt: Date.now(),
     }));
+    setWorkspace("chat");
     setIsStreaming(true);
 
     try {
-      if (useAgent) {
-        const res = await runAgentLoop(baseUrl, token, {
-          skill: activeChat.skill,
-          useMcps: activeChat.activeMcps,
-          messages: apiMsgs,
-        });
+      if (imgs.length === 0) {
+        const res = await runToolAgentTurn(
+          {
+            baseUrl,
+            token,
+            model: activeChat.model,
+            persona: activeChat.personalityId === "kawaii" ? "kawaii" : "off",
+            skill: activeChat.skill,
+            mode: activeMode,
+            messages: apiMsgs,
+            agentic: useTools,
+          },
+          {
+            onDelta(text, reasoning, meta) {
+              updateChat(cid, (c) => ({
+                ...c,
+                messages: c.messages.map((m) =>
+                  m.id === aId ? { ...m, content: text, reasoning, ...(meta ? { meta } : {}) } : m,
+                ),
+              }));
+            },
+            onToolTrace(toolTrace) {
+              updateChat(cid, (c) => ({
+                ...c,
+                messages: c.messages.map((m) => (m.id === aId ? { ...m, toolTrace } : m)),
+              }));
+            },
+            onPlan(plan) {
+              updateChat(cid, (c) => ({
+                ...c,
+                messages: c.messages.map((m) => (m.id === aId ? { ...m, plan } : m)),
+              }));
+            },
+            onTerminalLog(entry) {
+              setTerminalLogs((prev) => [...prev.slice(-80), entry]);
+            },
+            onRequestApproval(approval) {
+              updateChat(cid, (c) => ({
+                ...c,
+                messages: c.messages.map((m) => (m.id === aId ? { ...m, pendingApproval: approval } : m)),
+              }));
+              return new Promise<boolean>((resolve) => {
+                approvalResolversRef.current.set(approval.id, resolve);
+              });
+            },
+            onCancelApproval() {
+              for (const [aid, fn] of approvalResolversRef.current.entries()) {
+                fn(false);
+                approvalResolversRef.current.delete(aid);
+              }
+              updateChat(cid, (c) => ({
+                ...c,
+                messages: c.messages.map((m) => (m.id === aId ? { ...m, pendingApproval: undefined } : m)),
+              }));
+            },
+            registerAbort(fn) {
+              abortRef.current = fn;
+            },
+          },
+        );
         updateChat(cid, (c) => ({
           ...c,
           messages: c.messages.map((m) =>
             m.id === aId
               ? {
                   ...m,
-                  content: res.reply || "",
-                  toolTrace: res.toolTrace,
-                  meta: `${res.provider || "agent"} / ${res.model || "auto"} · ${res.steps || 1} step(s)`,
+                  content: res.text || (m.plan ? "Review the execution plan below:" : m.content),
+                  reasoning: res.reasoning || m.reasoning,
+                  meta: res.meta || `${activeMode.toUpperCase()} · Done`,
                 }
               : m,
           ),
@@ -519,9 +591,56 @@ function SentinelMobileApp() {
         </View>
       )}
 
+      {/* Workspace Switcher: Chat | Browser | Terminal */}
+      <View style={[styles.wsBar, { backgroundColor: palette.sidebar, borderColor: palette.border }]}>
+        {[
+          { id: "chat" as const, label: "Chat", icon: MessageSquare },
+          { id: "browser" as const, label: "Browser", icon: Globe },
+          { id: "terminal" as const, label: `Terminal${terminalLogs.length ? ` (${terminalLogs.length})` : ""}`, icon: TerminalIcon },
+        ].map((tabItem) => {
+          const active = workspace === tabItem.id;
+          const IconComp = tabItem.icon;
+          return (
+            <Pressable
+              key={tabItem.id}
+              onPress={() => {
+                Keyboard.dismiss();
+                setWorkspace(tabItem.id);
+              }}
+              style={[
+                styles.wsTab,
+                {
+                  backgroundColor: active ? palette.accentSoft : "transparent",
+                  borderColor: active ? palette.accent : "transparent",
+                },
+              ]}
+            >
+              <IconComp size={13} color={active ? palette.accent : palette.muted} />
+              <Text style={{ color: active ? palette.accent : palette.textSoft, fontSize: 12, fontWeight: "600" }}>
+                {tabItem.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <BrowserPane
+        visible={workspace === "browser"}
+        palette={palette}
+        onUrlChange={setBrowserUrl}
+      />
+
+      <TerminalPane
+        visible={workspace === "terminal"}
+        palette={palette}
+        entries={terminalLogs}
+        onAddEntry={(e) => setTerminalLogs((prev) => [...prev.slice(-80), e])}
+        onClear={() => setTerminalLogs([])}
+      />
+
       {/* Main Chat / Welcome Body + KeyboardAvoiding Composer */}
       <KeyboardAvoidingView
-        style={{ flex: 1 }}
+        style={{ flex: 1, display: workspace === "chat" ? "flex" : "none" }}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
         keyboardVerticalOffset={Platform.OS === "ios" ? 10 : 0}
       >
@@ -571,7 +690,33 @@ function SentinelMobileApp() {
                 msg={m}
                 palette={palette}
                 isStreaming={isStreaming}
-                onSpeak={(txt) => Speech.speak(txt.slice(0, 1400))}
+                onSpeak={(txt) => {
+                  Speech.stop();
+                  Speech.speak(txt.slice(0, 1400));
+                }}
+                onApprovePlan={(msgId) => {
+                  updateChat(activeChat.id, (c) => ({
+                    ...c,
+                    mode: "build",
+                    messages: c.messages.map((x) =>
+                      x.id === msgId && x.plan ? { ...x, plan: { ...x.plan, approved: true } } : x,
+                    ),
+                  }));
+                  submitPrompt("The plan is approved. Proceed in Build Mode to execute it step by step and verify each step.", true, "build");
+                }}
+                onDecideApproval={(approvalId, approved) => {
+                  const resolver = approvalResolversRef.current.get(approvalId);
+                  if (resolver) {
+                    approvalResolversRef.current.delete(approvalId);
+                    resolver(approved);
+                  }
+                  updateChat(activeChat.id, (c) => ({
+                    ...c,
+                    messages: c.messages.map((x) =>
+                      x.pendingApproval?.id === approvalId ? { ...x, pendingApproval: undefined } : x,
+                    ),
+                  }));
+                }}
               />
             ))
           )}
@@ -589,7 +734,11 @@ function SentinelMobileApp() {
               value={input}
               onChangeText={setInput}
               multiline
-              placeholder={`Message ${activeChat.model === "auto" ? "Sentinel AI" : activeChat.model}...`}
+              placeholder={
+                (activeChat.mode ?? "build") === "plan"
+                  ? "Plan Mode (read-only): inspect files/web & plan..."
+                  : `Build Mode: message ${activeChat.model === "auto" ? "Sentinel AI" : activeChat.model}...`
+              }
               placeholderTextColor={palette.muted}
               style={{ color: palette.text, fontSize: 15, maxHeight: 110, paddingVertical: 4 }}
             />
@@ -598,6 +747,35 @@ function SentinelMobileApp() {
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                   <Pressable onPress={pickImage} style={[styles.pillBtn, { borderColor: palette.border }]}>
                     <Paperclip size={13} color={palette.textSoft} />
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      const nextMode: AgentMode = (activeChat.mode ?? "build") === "build" ? "plan" : "build";
+                      updateChat(activeChat.id, (c) => ({ ...c, mode: nextMode }));
+                      notify(nextMode === "plan" ? "Plan Mode (Read-Only Architect)" : "Build Mode (Full Tool Execution)");
+                    }}
+                    style={[
+                      styles.pillBtn,
+                      {
+                        backgroundColor: (activeChat.mode ?? "build") === "build" ? palette.accentSoft : palette.surface2,
+                        borderColor: (activeChat.mode ?? "build") === "build" ? palette.accent : "#38bdf8",
+                      },
+                    ]}
+                  >
+                    {(activeChat.mode ?? "build") === "plan" ? (
+                      <ClipboardList size={13} color="#38bdf8" />
+                    ) : (
+                      <Hammer size={13} color={palette.accent} />
+                    )}
+                    <Text
+                      style={{
+                        color: (activeChat.mode ?? "build") === "build" ? palette.accent : "#38bdf8",
+                        fontSize: 11,
+                        fontWeight: "700",
+                      }}
+                    >
+                      {(activeChat.mode ?? "build") === "plan" ? "Plan" : "Build"}
+                    </Text>
                   </Pressable>
                   <Pressable
                     onPress={() => updateChat(activeChat.id, (c) => ({ ...c, agentic: !c.agentic }))}
@@ -611,7 +789,7 @@ function SentinelMobileApp() {
                   >
                     <Globe size={13} color={activeChat.agentic ? palette.accent : palette.muted} />
                     <Text style={{ color: activeChat.agentic ? palette.accent : palette.muted, fontSize: 11, fontWeight: "600" }}>
-                      Web Agent
+                      Tools
                     </Text>
                   </Pressable>
                   <Pressable
@@ -850,6 +1028,24 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
   },
   topSquare: { borderWidth: 1, borderRadius: 10, padding: 8 },
+  wsBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+  },
+  wsTab: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: 6,
+  },
   toast: {
     alignSelf: "center",
     marginTop: 8,
