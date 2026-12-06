@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
+  BackHandler,
   Image,
-  Modal,
+  Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,6 +10,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   Activity,
   Bluetooth,
@@ -61,6 +63,17 @@ export function SidebarDrawer({
   onOpenStudio,
 }: SidebarDrawerProps) {
   const [query, setQuery] = useState("");
+  const insets = useSafeAreaInsets();
+
+  useEffect(() => {
+    if (!visible) return;
+    Keyboard.dismiss();
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      onClose();
+      return true;
+    });
+    return () => sub.remove();
+  }, [visible, onClose]);
 
   const grouped = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -73,10 +86,21 @@ export function SidebarDrawer({
     };
   }, [chats, query, selectedProjectId]);
 
+  if (!visible) return null;
+
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={[styles.drawer, { backgroundColor: palette.sidebar, borderColor: palette.border }]}>
+    <View style={styles.backdrop}>
+      <View
+        style={[
+          styles.drawer,
+          {
+            backgroundColor: palette.sidebar,
+            borderColor: palette.border,
+            paddingTop: Math.max(14, insets.top + 8),
+            paddingBottom: Math.max(14, insets.bottom + 6),
+          },
+        ]}
+      >
           {/* Header */}
           <View style={styles.header}>
             <View style={styles.brandRow}>
@@ -297,14 +321,19 @@ export function SidebarDrawer({
           </View>
         </View>
         <Pressable style={{ flex: 1 }} onPress={onClose} />
-      </View>
-    </Modal>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, flexDirection: "row", backgroundColor: "rgba(0,0,0,0.58)" },
-  drawer: { width: 285, height: "100%", borderRightWidth: 1, paddingHorizontal: 14, paddingTop: 42, paddingBottom: 16 },
+  backdrop: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 40,
+    elevation: 20,
+    flexDirection: "row",
+    backgroundColor: "rgba(0,0,0,0.58)",
+  },
+  drawer: { width: 285, height: "100%", borderRightWidth: 1, paddingHorizontal: 14 },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 12 },
   brandRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   brandIcon: { width: 28, height: 28, borderRadius: 8, alignItems: "center", justifyContent: "center" },

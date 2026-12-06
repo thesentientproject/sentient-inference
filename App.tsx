@@ -1,18 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  BackHandler,
   Image,
   ImageBackground,
+  Keyboard,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { StatusBar } from "expo-status-bar";
 import * as ImagePicker from "expo-image-picker";
@@ -88,6 +89,14 @@ function getGreeting() {
 }
 
 export default function App() {
+  return (
+    <SafeAreaProvider>
+      <SentinelMobileApp />
+    </SafeAreaProvider>
+  );
+}
+
+function SentinelMobileApp() {
   const [baseUrl, setBaseUrl] = useState(DEFAULT_GATEWAY_URL);
   const [token, setToken] = useState("");
   const [themeId, setThemeId] = useState<ThemeId>("claude-dark");
@@ -151,8 +160,14 @@ export default function App() {
         if (ch) {
           const parsed = JSON.parse(ch);
           if (Array.isArray(parsed) && parsed.length) {
-            setChats(parsed);
-            setActiveId(parsed[0].id);
+            const normalized = parsed.map((c: Partial<ChatSession>) => ({
+              ...makeChat(),
+              ...c,
+              activeMcps: Array.isArray(c?.activeMcps) ? c.activeMcps : [],
+              messages: Array.isArray(c?.messages) ? c.messages : [],
+            }));
+            setChats(normalized);
+            setActiveId(normalized[0].id);
           }
         }
         if (pr) setProjects(JSON.parse(pr) || []);
@@ -371,6 +386,16 @@ export default function App() {
     }
   }
 
+  useEffect(() => {
+    if (!pickerMode) return;
+    Keyboard.dismiss();
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setPickerMode(null);
+      return true;
+    });
+    return () => sub.remove();
+  }, [pickerMode]);
+
   const allPersonalities = [...BUILTIN_PERSONALITIES, ...personalities];
   const activePers = allPersonalities.find((p) => p.id === activeChat.personalityId) || allPersonalities[0];
   const activeProj = activeChat.projectId ? projects.find((p) => p.id === activeChat.projectId) : null;
@@ -432,7 +457,7 @@ export default function App() {
   }
 
   return (
-    <SafeAreaView style={[styles.root, { backgroundColor: palette.bg }]}>
+    <SafeAreaView edges={["top", "bottom"]} style={[styles.root, { backgroundColor: palette.bg }]}>
       <StatusBar style={palette.isDark ? "light" : "dark"} />
 
       {/* Top Navigation Bar matching Claude + ChatGPT */}
@@ -497,13 +522,14 @@ export default function App() {
       {/* Main Chat / Welcome Body + KeyboardAvoiding Composer */}
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
         keyboardVerticalOffset={Platform.OS === "ios" ? 10 : 0}
       >
         <ScrollView
           ref={scrollRef}
           style={{ flex: 1 }}
           contentContainerStyle={{ padding: 14, flexGrow: 1 }}
+          keyboardShouldPersistTaps="handled"
           onContentSizeChange={() => {
             if (isStreaming) scrollRef.current?.scrollToEnd({ animated: false });
           }}
@@ -563,12 +589,12 @@ export default function App() {
               value={input}
               onChangeText={setInput}
               multiline
-              placeholder={`Message ${activeChat.model === "auto" ? "Sentient" : activeChat.model}...`}
+              placeholder={`Message ${activeChat.model === "auto" ? "Sentinel AI" : activeChat.model}...`}
               placeholderTextColor={palette.muted}
               style={{ color: palette.text, fontSize: 15, maxHeight: 110, paddingVertical: 4 }}
             />
             <View style={styles.composerBar}>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flex: 1 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                   <Pressable onPress={pickImage} style={[styles.pillBtn, { borderColor: palette.border }]}>
                     <Paperclip size={13} color={palette.textSoft} />
@@ -597,7 +623,10 @@ export default function App() {
                     </Text>
                   </Pressable>
                   <Pressable
-                    onPress={() => setStudioTab("projects")}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      setStudioTab("projects");
+                    }}
                     style={[
                       styles.pillBtn,
                       {
@@ -610,7 +639,10 @@ export default function App() {
                     <Text style={{ color: activeProj ? palette.accent : palette.textSoft, fontSize: 11 }}>Context</Text>
                   </Pressable>
                   <Pressable
-                    onPress={() => setPickerMode("skill")}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      setPickerMode("skill");
+                    }}
                     style={[styles.pillBtn, { backgroundColor: palette.surface, borderColor: palette.border }]}
                   >
                     <Text style={{ color: palette.textSoft, fontSize: 11 }}>
@@ -618,7 +650,10 @@ export default function App() {
                     </Text>
                   </Pressable>
                   <Pressable
-                    onPress={() => setStudioTab("extensions")}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      setStudioTab("extensions");
+                    }}
                     style={[styles.pillBtn, { backgroundColor: palette.surface, borderColor: palette.border }]}
                   >
                     <Plug size={13} color={palette.textSoft} />
@@ -657,13 +692,14 @@ export default function App() {
       </KeyboardAvoidingView>
 
       {/* Quick Native Pickers (Model / Skill / Personality) */}
-      <Modal visible={Boolean(pickerMode)} transparent animationType="fade" onRequestClose={() => setPickerMode(null)}>
-        <Pressable style={styles.pickerBackdrop} onPress={() => setPickerMode(null)}>
+      {pickerMode && (
+        <View style={styles.pickerBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setPickerMode(null)} />
           <View style={[styles.pickerCard, { backgroundColor: palette.surface, borderColor: palette.border }]}>
             <Text style={{ color: palette.text, fontWeight: "700", fontSize: 14, marginBottom: 8 }}>
               {pickerMode === "model" ? "Select Model / Group" : pickerMode === "skill" ? "Select Cloud Skill" : "Select Personality"}
             </Text>
-            <ScrollView style={{ maxHeight: 320 }}>
+            <ScrollView style={{ maxHeight: 320 }} keyboardShouldPersistTaps="handled">
               {pickerMode === "model" &&
                 models.map((m) => (
                   <Pressable
@@ -709,8 +745,8 @@ export default function App() {
                 ))}
             </ScrollView>
           </View>
-        </Pressable>
-      </Modal>
+        </View>
+      )}
 
       <SidebarDrawer
         visible={sidebarOpen}
@@ -848,7 +884,14 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
   },
   sendBtn: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
-  pickerBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.6)", justifyContent: "center", padding: 24 },
+  pickerBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 45,
+    elevation: 22,
+    backgroundColor: "rgba(0,0,0,0.6)",
+    justifyContent: "center",
+    padding: 24,
+  },
   pickerCard: { borderWidth: 1, borderRadius: 16, padding: 14 },
   pickerRow: { paddingVertical: 10, borderBottomWidth: 1 },
 });

@@ -6,13 +6,13 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import * as Clipboard from "expo-clipboard";
 import {
   ArrowRight,
@@ -100,10 +100,10 @@ export function LoginScreen({
   }
 
   return (
-    <SafeAreaView style={[styles.root, { backgroundColor: palette.bg }]}>
+    <SafeAreaView edges={["top", "bottom"]} style={[styles.root, { backgroundColor: palette.bg }]}>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         {/* Top Bar with Official Sentinel AI Logo */}
         <View style={[styles.topbar, { borderColor: palette.border }]}>

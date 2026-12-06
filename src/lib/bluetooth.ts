@@ -35,34 +35,77 @@ export async function requestAndroidBridgePermissions(): Promise<boolean> {
   }
 }
 
+async function hasBluetoothConnectPermission(): Promise<boolean> {
+  if (Platform.OS !== "android") return true;
+  try {
+    if (Number(Platform.Version) >= 31 && PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT) {
+      return await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT);
+    }
+    return await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION);
+  } catch {
+    return false;
+  }
+}
+
 export async function getNativeBridgeId(): Promise<string> {
   if (!NativeBt) return "rn-phone-preview";
-  return NativeBt.getBridgeId();
+  try {
+    return await NativeBt.getBridgeId();
+  } catch {
+    return "rn-phone-fallback";
+  }
 }
 
 export async function getNativeBridgeState() {
   if (!NativeBt) return { running: false, status: "Preview mode (install APK on Android)", bluetoothEnabled: false };
-  return NativeBt.getServiceState();
+  try {
+    return await NativeBt.getServiceState();
+  } catch {
+    return { running: false, status: "Unavailable", bluetoothEnabled: false };
+  }
 }
 
 export async function startNativeBridge(url: string, token: string) {
   if (!NativeBt) return false;
-  await requestAndroidBridgePermissions();
-  return NativeBt.startBridgeService(url, token);
+  try {
+    await requestAndroidBridgePermissions();
+    return await NativeBt.startBridgeService(url, token);
+  } catch {
+    return false;
+  }
 }
 
 export async function stopNativeBridge() {
   if (!NativeBt) return false;
-  return NativeBt.stopBridgeService();
+  try {
+    return await NativeBt.stopBridgeService();
+  } catch {
+    return false;
+  }
 }
 
 export async function listNativeBtDevices(): Promise<NativeBtDevice[]> {
   if (!NativeBt) return [];
-  return NativeBt.listPairedDevices();
+  try {
+    const granted = await hasBluetoothConnectPermission();
+    if (!granted) return [];
+    const list = await NativeBt.listPairedDevices();
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
 }
 
 export async function scanNativeBleDevices(): Promise<NativeBtDevice[]> {
   if (!NativeBt) return [];
-  await requestAndroidBridgePermissions();
-  return NativeBt.scanBleDevices(3500);
+  try {
+    await requestAndroidBridgePermissions();
+    const list = await Promise.race([
+      NativeBt.scanBleDevices(3500),
+      new Promise<NativeBtDevice[]>((resolve) => setTimeout(() => resolve([]), 7000)),
+    ]);
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
 }

@@ -38,6 +38,35 @@ function authHeaders(token: string) {
   };
 }
 
+async function fetchJsonWithTimeout<T = Record<string, unknown>>(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 12000,
+): Promise<{ res: Response; data: T }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    const raw = await res.text();
+    let data: unknown = {};
+    if (raw) {
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        data = { raw };
+      }
+    }
+    return { res, data: data as T };
+  } catch (e) {
+    if ((e as Error)?.name === "AbortError") {
+      throw new Error(`Request timed out (${Math.round(timeoutMs / 1000)}s)`);
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function buildSystemContext(
   chat: ChatSession,
   projects: ProjectItem[],
@@ -74,10 +103,13 @@ export function buildSystemContext(
 export async function fetchModels(baseUrl: string, token: string): Promise<string[]> {
   if (!token) return CORE_MODELS;
   try {
-    const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/models`, { headers: authHeaders(token) });
+    const { res, data } = await fetchJsonWithTimeout<{ data?: Array<{ id: string }> }>(
+      `${baseUrl.replace(/\/+$/, "")}/v1/models`,
+      { headers: authHeaders(token) },
+      10000,
+    );
     if (!res.ok) return CORE_MODELS;
-    const j = (await res.json()) as { data?: Array<{ id: string }> };
-    const extra = (j.data || []).map((m) => m.id).filter((id) => !CORE_MODELS.includes(id));
+    const extra = (Array.isArray(data.data) ? data.data : []).map((m) => m.id).filter((id) => id && !CORE_MODELS.includes(id));
     return [...CORE_MODELS, ...extra.slice(0, 60)];
   } catch {
     return CORE_MODELS;
@@ -87,10 +119,13 @@ export async function fetchModels(baseUrl: string, token: string): Promise<strin
 export async function fetchSkills(baseUrl: string, token: string): Promise<SkillInfo[]> {
   if (!token) return [];
   try {
-    const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/skills?all=true`, { headers: authHeaders(token) });
+    const { res, data } = await fetchJsonWithTimeout<{ skills?: SkillInfo[] }>(
+      `${baseUrl.replace(/\/+$/, "")}/v1/skills?all=true`,
+      { headers: authHeaders(token) },
+      10000,
+    );
     if (!res.ok) return [];
-    const j = (await res.json()) as { skills?: SkillInfo[] };
-    return j.skills || [];
+    return Array.isArray(data.skills) ? data.skills : [];
   } catch {
     return [];
   }
@@ -167,6 +202,11 @@ export function streamChatCompletionXhr(
       }
     };
 
+    xhr.timeout = 90000;
+    xhr.ontimeout = () => {
+      if (!aborted) reject(new Error("Stream request timed out (90s)"));
+      else resolve();
+    };
     xhr.onerror = () => {
       if (!aborted) reject(new Error("Network error reaching gateway"));
       else resolve();
@@ -198,139 +238,194 @@ export async function runAgentLoop(
   token: string,
   payload: { skill?: string; useMcps?: string[]; messages: Array<{ role: string; content: unknown }> },
 ) {
-  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/agent/run`, {
-    method: "POST",
-    headers: authHeaders(token),
-    body: JSON.stringify({
-      messages: payload.messages,
-      group: "agent",
-      ...(payload.skill && payload.skill !== "auto" ? { skill: payload.skill } : {}),
-      ...(payload.useMcps?.length ? { use_mcps: payload.useMcps } : {}),
-      max_steps: 5,
-    }),
-  });
-  const j = await res.json();
-  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
-  return j as { reply?: string; provider?: string; model?: string; steps?: number; toolTrace?: Array<{ tool: string; durationMs?: number }> };
+  const { res, data } = await fetchJsonWithTimeout<{
+    reply?: string;
+    provider?: string;
+    model?: string;
+    steps?: number;
+    toolTrace?: Array<{ tool: string; durationMs?: number }>;
+    error?: { message?: string };
+  }>(
+    `${baseUrl.replace(/\/+$/, "")}/v1/agent/run`,
+    {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify({
+        messages: payload.messages,
+        group: "agent",
+        ...(payload.skill && payload.skill !== "auto" ? { skill: payload.skill } : {}),
+        ...(payload.useMcps?.length ? { use_mcps: payload.useMcps } : {}),
+        max_steps: 5,
+      }),
+    },
+    60000,
+  );
+  if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+  return data;
 }
 
 export async function generateImage(baseUrl: string, token: string, prompt: string) {
-  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/pics`, {
-    method: "POST",
-    headers: authHeaders(token),
-    body: JSON.stringify({ prompt }),
-  });
-  const j = await res.json();
-  if (!res.ok || !j?.data?.[0]?.b64_json) throw new Error(j?.error?.message || `HTTP ${res.status}`);
-  return { dataUrl: `data:${j.data[0].mime_type || "image/png"};base64,${j.data[0].b64_json}` };
+  const { res, data } = await fetchJsonWithTimeout<{
+    data?: Array<{ b64_json?: string; mime_type?: string }>;
+    error?: { message?: string };
+  }>(
+    `${baseUrl.replace(/\/+$/, "")}/v1/pics`,
+    {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify({ prompt }),
+    },
+    60000,
+  );
+  if (!res.ok || !data?.data?.[0]?.b64_json) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+  return { dataUrl: `data:${data.data[0].mime_type || "image/png"};base64,${data.data[0].b64_json}` };
 }
 
 export async function fetchRemoteMcps(baseUrl: string, token: string) {
-  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/mcps`, { headers: authHeaders(token) });
-  const j = await res.json();
-  return (j.mcps || []) as RemoteMcpInfo[];
+  const { res, data } = await fetchJsonWithTimeout<{ mcps?: RemoteMcpInfo[]; error?: { message?: string } }>(
+    `${baseUrl.replace(/\/+$/, "")}/v1/admin/mcps`,
+    { headers: authHeaders(token) },
+    10000,
+  );
+  if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+  return Array.isArray(data.mcps) ? data.mcps : [];
 }
 
 export async function saveRemoteMcp(baseUrl: string, token: string, body: Record<string, unknown>) {
-  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/mcps`, {
-    method: "POST",
-    headers: authHeaders(token),
-    body: JSON.stringify(body),
-  });
-  const j = await res.json();
-  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
-  return j.mcp as RemoteMcpInfo;
+  const { res, data } = await fetchJsonWithTimeout<{ mcp?: RemoteMcpInfo; error?: { message?: string } }>(
+    `${baseUrl.replace(/\/+$/, "")}/v1/admin/mcps`,
+    {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify(body),
+    },
+    12000,
+  );
+  if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+  return data.mcp as RemoteMcpInfo;
 }
 
 export async function inspectRemoteMcp(baseUrl: string, token: string, id: string) {
-  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/mcps/${encodeURIComponent(id)}/inspect`, {
-    method: "POST",
-    headers: authHeaders(token),
-    body: "{}",
-  });
-  const j = await res.json();
-  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
-  return j.mcp as RemoteMcpInfo;
+  const { res, data } = await fetchJsonWithTimeout<{ mcp?: RemoteMcpInfo; error?: { message?: string } }>(
+    `${baseUrl.replace(/\/+$/, "")}/v1/admin/mcps/${encodeURIComponent(id)}/inspect`,
+    {
+      method: "POST",
+      headers: authHeaders(token),
+      body: "{}",
+    },
+    15000,
+  );
+  if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+  return data.mcp as RemoteMcpInfo;
 }
 
 export async function saveCustomSkill(baseUrl: string, token: string, body: Record<string, unknown>) {
-  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/skills`, {
-    method: "POST",
-    headers: authHeaders(token),
-    body: JSON.stringify(body),
-  });
-  const j = await res.json();
-  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
-  return j.skill as SkillInfo;
+  const { res, data } = await fetchJsonWithTimeout<{ skill?: SkillInfo; error?: { message?: string } }>(
+    `${baseUrl.replace(/\/+$/, "")}/v1/skills`,
+    {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify(body),
+    },
+    12000,
+  );
+  if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+  return data.skill as SkillInfo;
 }
 
 export async function fetchSoulRuns(baseUrl: string, token: string) {
-  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/soul/runs`, { headers: authHeaders(token) });
-  const j = await res.json();
-  return j as { runs: SoulPlan[]; d1Bound?: boolean };
+  const { res, data } = await fetchJsonWithTimeout<{ runs?: SoulPlan[]; d1Bound?: boolean; error?: { message?: string } }>(
+    `${baseUrl.replace(/\/+$/, "")}/v1/soul/runs`,
+    { headers: authHeaders(token) },
+    12000,
+  );
+  if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+  return { runs: Array.isArray(data.runs) ? data.runs : [], d1Bound: data.d1Bound };
 }
 
 export async function executeSoulPlan(baseUrl: string, token: string, goal: string, skillId?: string) {
-  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/soul/execute`, {
-    method: "POST",
-    headers: authHeaders(token),
-    body: JSON.stringify({ goal, ...(skillId && skillId !== "auto" ? { skillId } : {}) }),
-  });
-  const j = await res.json();
-  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
-  return j.plan as SoulPlan;
+  const { res, data } = await fetchJsonWithTimeout<{ plan?: SoulPlan; error?: { message?: string } }>(
+    `${baseUrl.replace(/\/+$/, "")}/v1/soul/execute`,
+    {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify({ goal, ...(skillId && skillId !== "auto" ? { skillId } : {}) }),
+    },
+    45000,
+  );
+  if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+  return data.plan as SoulPlan;
 }
 
 export async function decideSoulApproval(baseUrl: string, token: string, planId: string, stepId: string, decision: "approve" | "deny") {
-  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/soul/runs/${encodeURIComponent(planId)}/approve`, {
-    method: "POST",
-    headers: authHeaders(token),
-    body: JSON.stringify({ stepId, decision }),
-  });
-  const j = await res.json();
-  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
-  return j.plan as SoulPlan;
+  const { res, data } = await fetchJsonWithTimeout<{ plan?: SoulPlan; error?: { message?: string } }>(
+    `${baseUrl.replace(/\/+$/, "")}/v1/soul/runs/${encodeURIComponent(planId)}/approve`,
+    {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify({ stepId, decision }),
+    },
+    20000,
+  );
+  if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+  return data.plan as SoulPlan;
 }
 
 export async function fetchTelemetryAndWatchdog(baseUrl: string, token: string) {
-  const [telRes, wdRes] = await Promise.all([
-    fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/telemetry?render=true&limit=40`, { headers: authHeaders(token) }),
-    fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/watchdog`, { headers: authHeaders(token) }),
+  const [{ res: telRes, data: tel }, { res: wdRes, data: wd }] = await Promise.all([
+    fetchJsonWithTimeout<Record<string, unknown>>(`${baseUrl.replace(/\/+$/, "")}/v1/admin/telemetry?render=true&limit=40`, { headers: authHeaders(token) }, 12000),
+    fetchJsonWithTimeout<Record<string, unknown>>(`${baseUrl.replace(/\/+$/, "")}/v1/admin/watchdog`, { headers: authHeaders(token) }, 12000),
   ]);
-  return { tel: await telRes.json(), wd: await wdRes.json() };
+  if (!telRes.ok) throw new Error(`Telemetry HTTP ${telRes.status}`);
+  if (!wdRes.ok) throw new Error(`Watchdog HTTP ${wdRes.status}`);
+  return { tel: tel as Record<string, any>, wd: wd as Record<string, any> };
 }
 
 export async function runWatchdogHeal(baseUrl: string, token: string) {
-  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/watchdog/run`, {
-    method: "POST",
-    headers: authHeaders(token),
-    body: JSON.stringify({ trigger: "mobile_rn", withAi: true, withResearch: true }),
-  });
-  return res.json();
+  const { res, data } = await fetchJsonWithTimeout<Record<string, unknown>>(
+    `${baseUrl.replace(/\/+$/, "")}/v1/admin/watchdog/run`,
+    {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify({ trigger: "mobile_rn", withAi: true, withResearch: true }),
+    },
+    25000,
+  );
+  if (!res.ok) throw new Error(`Watchdog heal HTTP ${res.status}`);
+  return data;
 }
 
 export async function fetchBridgeDevices(baseUrl: string, token: string) {
-  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/bridge/devices`, { headers: authHeaders(token) });
-  const j = await res.json();
-  return (j.devices || []) as NativeBtDevice[];
+  const { res, data } = await fetchJsonWithTimeout<{ devices?: NativeBtDevice[] }>(
+    `${baseUrl.replace(/\/+$/, "")}/v1/bridge/devices`,
+    { headers: authHeaders(token) },
+    10000,
+  );
+  if (!res.ok) return [];
+  return Array.isArray(data.devices) ? data.devices : [];
 }
 
 export async function registerAndroidBridge(baseUrl: string, token: string, bridgeId: string, devices: NativeBtDevice[]) {
-  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/bridge/register`, {
-    method: "POST",
-    headers: authHeaders(token),
-    body: JSON.stringify({
-      id: bridgeId,
-      bridgeId,
-      alias: "Android RN Bridge",
-      platform: "android",
-      transport: "hybrid",
-      connected: true,
-      supportedCommands: ["status", "paired_list"],
-      peripherals: devices.map((d) => ({ ...d, platform: "android" })),
-    }),
-  });
-  return res.json();
+  const { res, data } = await fetchJsonWithTimeout<Record<string, unknown>>(
+    `${baseUrl.replace(/\/+$/, "")}/v1/bridge/register`,
+    {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify({
+        id: bridgeId,
+        bridgeId,
+        alias: "Android RN Bridge",
+        platform: "android",
+        transport: "hybrid",
+        connected: true,
+        supportedCommands: ["status", "paired_list"],
+        peripherals: devices.map((d) => ({ ...d, platform: "android" })),
+      }),
+    },
+    12000,
+  );
+  if (!res.ok) throw new Error(`Bridge register HTTP ${res.status}`);
+  return data;
 }
 
 export interface GatewayVerifyResult {

@@ -1,5 +1,17 @@
 import React, { useEffect, useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import {
+  BackHandler,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { X } from "lucide-react-native";
 import {
   ChatSession,
@@ -54,8 +66,44 @@ const TABS: Array<{ id: StudioTabId; label: string }> = [
   { id: "telemetry", label: "Telemetry" },
 ];
 
+class TabErrorBoundary extends React.Component<
+  { palette: ThemePalette; resetKey: string; children: React.ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidUpdate(prevProps: { resetKey: string }) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.error) {
+      this.setState({ error: null });
+    }
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <View style={[styles.card, { backgroundColor: this.props.palette.surface, borderColor: this.props.palette.bad }]}>
+          <Text style={[styles.h2, { color: this.props.palette.bad }]}>Section Error Recovered</Text>
+          <Text style={{ color: this.props.palette.textSoft, fontSize: 12 }}>{this.state.error.message}</Text>
+          <Pressable
+            onPress={() => this.setState({ error: null })}
+            style={[styles.btn, { backgroundColor: this.props.palette.accent }]}
+          >
+            <Text style={{ color: this.props.palette.accentInk, fontSize: 12, fontWeight: "600" }}>Retry</Text>
+          </Pressable>
+        </View>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function StudioSheetModal(props: StudioSheetModalProps) {
   const { openTab, onClose, palette } = props;
+  const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<StudioTabId>(openTab || "connect");
   const [draftUrl, setDraftUrl] = useState(props.baseUrl);
   const [draftTok, setDraftTok] = useState(props.token);
@@ -69,17 +117,43 @@ export function StudioSheetModal(props: StudioSheetModalProps) {
   const [persInstr, setPersInstr] = useState("");
 
   useEffect(() => {
-    if (openTab) setTab(openTab);
+    if (openTab) {
+      Keyboard.dismiss();
+      setTab(openTab);
+      setStatusMsg("");
+    }
     setDraftUrl(props.baseUrl);
     setDraftTok(props.token);
   }, [openTab, props.baseUrl, props.token]);
 
+  useEffect(() => {
+    if (!openTab) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      onClose();
+      return true;
+    });
+    return () => sub.remove();
+  }, [openTab, onClose]);
+
   if (!openTab) return null;
 
   return (
-    <Modal visible={Boolean(openTab)} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={[styles.sheet, { backgroundColor: palette.bg, borderColor: palette.border }]}>
+    <View style={styles.backdrop}>
+      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+      <KeyboardAvoidingView
+        style={{ width: "100%", height: "90%" }}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
+        <View
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: palette.bg,
+              borderColor: palette.border,
+              paddingBottom: Math.max(8, insets.bottom),
+            },
+          ]}
+        >
           <View style={[styles.header, { backgroundColor: palette.sidebar, borderColor: palette.border }]}>
             <Text style={{ color: palette.text, fontWeight: "700", fontSize: 15 }}>
               Sentinel AI Studio
@@ -114,7 +188,12 @@ export function StudioSheetModal(props: StudioSheetModalProps) {
             </ScrollView>
           </View>
 
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 14, gap: 12 }}>
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={{ padding: 14, gap: 12 }}
+            keyboardShouldPersistTaps="handled"
+          >
+            <TabErrorBoundary palette={palette} resetKey={tab}>
             {tab === "connect" && (
               <View style={{ gap: 12 }}>
                 <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
@@ -397,16 +476,29 @@ export function StudioSheetModal(props: StudioSheetModalProps) {
                 palette={palette}
               />
             )}
+            </TabErrorBoundary>
           </ScrollView>
         </View>
-      </View>
-    </Modal>
+      </KeyboardAvoidingView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.62)" },
-  sheet: { height: "88%", borderTopLeftRadius: 24, borderTopRightRadius: 24, borderWidth: 1, overflow: "hidden" },
+  backdrop: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 50,
+    elevation: 24,
+    justifyContent: "flex-end",
+    backgroundColor: "rgba(0,0,0,0.62)",
+  },
+  sheet: {
+    flex: 1,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderWidth: 1,
+    overflow: "hidden",
+  },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1 },
   tabsBar: { borderBottomWidth: 1, paddingHorizontal: 10, paddingVertical: 8 },
   tabPill: { borderWidth: 1, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6, marginRight: 6 },

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import {
   Bluetooth,
   Check,
@@ -58,33 +58,58 @@ export function ExtensionsSection({
   const [mcpTok, setMcpTok] = useState("");
   const [skId, setSkId] = useState("");
   const [skPrompt, setSkPrompt] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
 
-  function load() {
-    if (!token) return;
-    fetchRemoteMcps(baseUrl, token).then(setMcps).catch(() => {});
-    fetchSkills(baseUrl, token).then(setSkills).catch(() => {});
+  async function load() {
+    if (!token) {
+      setMsg("Connect your Gateway Token first to sync Remote MCPs & Skills.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const [mList, sList] = await Promise.all([
+        fetchRemoteMcps(baseUrl, token).catch((e) => {
+          setMsg(`✗ MCP fetch: ${(e as Error).message}`);
+          return [] as RemoteMcpInfo[];
+        }),
+        fetchSkills(baseUrl, token).catch(() => [] as SkillInfo[]),
+      ]);
+      setMcps(Array.isArray(mList) ? mList.filter(Boolean) : []);
+      setSkills(Array.isArray(sList) ? sList.filter(Boolean) : []);
+    } finally {
+      setLoading(false);
+    }
   }
 
   useEffect(() => {
     load();
   }, [baseUrl, token]);
 
+  const safeActiveMcps = Array.isArray(activeMcps) ? activeMcps : [];
+
   return (
     <View style={{ gap: 12 }}>
       {msg ? (
-        <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.accent }]}>
-          <Text style={{ color: palette.textSoft, fontSize: 12 }}>{msg}</Text>
+        <View style={[styles.card, { backgroundColor: palette.surface, borderColor: msg.startsWith("✗") ? palette.bad : palette.accent }]}>
+          <Text style={{ color: msg.startsWith("✗") ? palette.bad : palette.textSoft, fontSize: 12 }}>{msg}</Text>
         </View>
       ) : null}
 
       <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-        <Text style={[styles.h2, { color: palette.text }]}>Custom Remote MCP Connectors</Text>
+        <View style={styles.rowBetween}>
+          <Text style={[styles.h2, { color: palette.text }]}>Remote MCP Connectors ({mcps.length})</Text>
+          <Pressable onPress={load} style={[styles.smBtn, { borderColor: palette.border }]}>
+            {loading ? <ActivityIndicator size="small" color={palette.accent} /> : <RefreshCw size={13} color={palette.textSoft} />}
+          </Pressable>
+        </View>
         <TextInput
           value={mcpId}
           onChangeText={setMcpId}
           placeholder="Connector ID (e.g. docs-mcp)"
           placeholderTextColor={palette.muted}
+          autoCapitalize="none"
           style={[styles.input, { backgroundColor: palette.bg, borderColor: palette.border, color: palette.text }]}
         />
         <TextInput
@@ -92,6 +117,8 @@ export function ExtensionsSection({
           onChangeText={setMcpUrl}
           placeholder="https://example.com/mcp"
           placeholderTextColor={palette.muted}
+          autoCapitalize="none"
+          keyboardType="url"
           style={[styles.input, { backgroundColor: palette.bg, borderColor: palette.border, color: palette.text }]}
         />
         <TextInput
@@ -103,7 +130,17 @@ export function ExtensionsSection({
           style={[styles.input, { backgroundColor: palette.bg, borderColor: palette.border, color: palette.text }]}
         />
         <Pressable
+          disabled={Boolean(busyKey)}
           onPress={async () => {
+            if (!token) {
+              setMsg("✗ Connect your Gateway Token first.");
+              return;
+            }
+            if (!mcpId.trim() || !/^https?:\/\/.+/i.test(mcpUrl.trim())) {
+              setMsg("✗ Enter a Connector ID and valid http(s) MCP URL.");
+              return;
+            }
+            setBusyKey("save_mcp");
             try {
               await saveRemoteMcp(baseUrl, token, {
                 id: mcpId.trim(),
@@ -114,43 +151,62 @@ export function ExtensionsSection({
               setMcpUrl("");
               setMcpTok("");
               setMsg("✓ Saved MCP connector");
-              load();
+              await load();
             } catch (e) {
               setMsg(`✗ ${(e as Error).message}`);
+            } finally {
+              setBusyKey(null);
             }
           }}
-          style={[styles.btn, { backgroundColor: palette.accent }]}
+          style={[styles.btn, { backgroundColor: palette.accent, opacity: busyKey ? 0.7 : 1 }]}
         >
-          <Text style={{ color: palette.accentInk, fontWeight: "600", fontSize: 12 }}>Save MCP Connector</Text>
+          <Text style={{ color: palette.accentInk, fontWeight: "600", fontSize: 12 }}>
+            {busyKey === "save_mcp" ? "Saving..." : "Save MCP Connector"}
+          </Text>
         </Pressable>
 
-        {mcps.map((m) => {
-          const pinned = activeMcps.includes(m.id);
+        {!loading && mcps.length === 0 ? (
+          <Text style={{ color: palette.muted, fontSize: 12 }}>
+            No remote MCP servers added yet. Add any HTTP/SSE MCP endpoint above to pin it to chats.
+          </Text>
+        ) : null}
+
+        {mcps.map((m, idx) => {
+          const id = m?.id || `mcp_${idx}`;
+          const pinned = safeActiveMcps.includes(id);
+          const toolsCount = Array.isArray(m?.capabilities?.tools) ? m.capabilities!.tools!.length : 0;
           return (
-            <View key={m.id} style={[styles.subCard, { backgroundColor: palette.bg, borderColor: palette.border }]}>
+            <View key={id} style={[styles.subCard, { backgroundColor: palette.bg, borderColor: palette.border }]}>
               <Text style={{ color: palette.text, fontWeight: "600", fontSize: 12 }}>
-                {m.name} ({m.status?.state || (m.enabled ? "idle" : "disabled")})
+                {m?.name || id} ({m?.status?.state || (m?.enabled ? "idle" : "disabled")})
               </Text>
               <Text numberOfLines={1} style={{ color: palette.muted, fontSize: 11 }}>
-                {m.url} · tools: {m.capabilities?.tools?.length ?? 0}
+                {m?.url || "-"} · tools: {toolsCount}
               </Text>
               <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
                 <Pressable
+                  disabled={Boolean(busyKey)}
                   onPress={async () => {
+                    setBusyKey(`insp_${id}`);
                     try {
-                      const upd = await inspectRemoteMcp(baseUrl, token, m.id);
-                      setMsg(`✓ Inspected ${m.id}: ${upd.capabilities?.tools?.length ?? 0} tools`);
-                      load();
+                      const upd = await inspectRemoteMcp(baseUrl, token, id);
+                      const count = Array.isArray(upd?.capabilities?.tools) ? upd.capabilities!.tools!.length : 0;
+                      setMsg(`✓ Inspected ${id}: ${count} tools`);
+                      await load();
                     } catch (e) {
                       setMsg(`✗ ${(e as Error).message}`);
+                    } finally {
+                      setBusyKey(null);
                     }
                   }}
                   style={[styles.smBtn, { borderColor: palette.border }]}
                 >
-                  <Text style={{ color: palette.textSoft, fontSize: 11 }}>Inspect</Text>
+                  <Text style={{ color: palette.textSoft, fontSize: 11 }}>
+                    {busyKey === `insp_${id}` ? "..." : "Inspect"}
+                  </Text>
                 </Pressable>
                 <Pressable
-                  onPress={() => onToggleChatMcp(m.id)}
+                  onPress={() => onToggleChatMcp(id)}
                   style={[
                     styles.smBtn,
                     {
@@ -176,6 +232,7 @@ export function ExtensionsSection({
           onChangeText={setSkId}
           placeholder="Skill ID (e.g. novel-editor)"
           placeholderTextColor={palette.muted}
+          autoCapitalize="none"
           style={[styles.input, { backgroundColor: palette.bg, borderColor: palette.border, color: palette.text }]}
         />
         <TextInput
@@ -188,22 +245,47 @@ export function ExtensionsSection({
           style={[styles.input, { backgroundColor: palette.bg, borderColor: palette.border, color: palette.text }]}
         />
         <Pressable
+          disabled={Boolean(busyKey)}
           onPress={async () => {
+            if (!token) {
+              setMsg("✗ Connect your Gateway Token first.");
+              return;
+            }
+            if (!skId.trim() || !skPrompt.trim()) {
+              setMsg("✗ Enter a Skill ID and system prompt.");
+              return;
+            }
+            setBusyKey("save_skill");
             try {
               const s = await saveCustomSkill(baseUrl, token, { id: skId.trim(), systemPrompt: skPrompt.trim() });
               setSkId("");
               setSkPrompt("");
-              setMsg(`✓ Saved ${s.id} v${s.version || "1.0.0"}`);
-              load();
+              setMsg(`✓ Saved ${s?.id || "skill"} v${s?.version || "1.0.0"}`);
+              await load();
               onSkillsChanged();
             } catch (e) {
               setMsg(`✗ ${(e as Error).message}`);
+            } finally {
+              setBusyKey(null);
             }
           }}
-          style={[styles.btn, { backgroundColor: palette.accent }]}
+          style={[styles.btn, { backgroundColor: palette.accent, opacity: busyKey ? 0.7 : 1 }]}
         >
-          <Text style={{ color: palette.accentInk, fontWeight: "600", fontSize: 12 }}>Save Skill</Text>
+          <Text style={{ color: palette.accentInk, fontWeight: "600", fontSize: 12 }}>
+            {busyKey === "save_skill" ? "Saving..." : "Save Skill"}
+          </Text>
         </Pressable>
+
+        {skills.slice(0, 8).map((sk, idx) => (
+          <View key={sk?.id || idx} style={[styles.subCard, { backgroundColor: palette.bg, borderColor: palette.border }]}>
+            <Text style={{ color: palette.text, fontWeight: "600", fontSize: 12 }}>
+              {sk?.name || sk?.id} {sk?.version ? `v${sk.version}` : ""}
+            </Text>
+            {sk?.description ? (
+              <Text numberOfLines={2} style={{ color: palette.muted, fontSize: 11 }}>{sk.description}</Text>
+            ) : null}
+          </View>
+        ))}
       </View>
     </View>
   );
@@ -222,15 +304,21 @@ export function SoulPlannerSection({
   const [runs, setRuns] = useState<SoulPlan[]>([]);
   const [d1, setD1] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [errMsg, setErrMsg] = useState("");
 
-  function load() {
-    if (!token) return;
-    fetchSoulRuns(baseUrl, token)
-      .then((r) => {
-        setRuns(r.runs || []);
-        setD1(Boolean(r.d1Bound));
-      })
-      .catch(() => {});
+  async function load() {
+    if (!token) {
+      setErrMsg("Connect your Gateway Token first to run SOUL plans.");
+      return;
+    }
+    try {
+      setErrMsg("");
+      const r = await fetchSoulRuns(baseUrl, token);
+      setRuns(Array.isArray(r?.runs) ? r.runs : []);
+      setD1(Boolean(r?.d1Bound));
+    } catch (e) {
+      setErrMsg(`✗ ${(e as Error).message}`);
+    }
   }
 
   useEffect(() => {
@@ -244,6 +332,7 @@ export function SoulPlannerSection({
         <Text style={{ color: palette.muted, fontSize: 11 }}>
           Storage: {d1 ? "Cloudflare D1 + KV" : "KV"} · Pauses before Level 3 consequential actions
         </Text>
+        {errMsg ? <Text style={{ color: palette.bad, fontSize: 12 }}>{errMsg}</Text> : null}
         <TextInput
           value={goal}
           onChangeText={setGoal}
@@ -254,18 +343,26 @@ export function SoulPlannerSection({
         />
         <View style={{ flexDirection: "row", gap: 8 }}>
           <Pressable
+            disabled={busy}
             onPress={async () => {
+              if (!token) {
+                setErrMsg("✗ Connect your Gateway Token first.");
+                return;
+              }
               if (!goal.trim() || busy) return;
               setBusy(true);
+              setErrMsg("");
               try {
                 await executeSoulPlan(baseUrl, token, goal.trim());
                 setGoal("");
-                load();
+                await load();
+              } catch (e) {
+                setErrMsg(`✗ ${(e as Error).message}`);
               } finally {
                 setBusy(false);
               }
             }}
-            style={[styles.btn, { backgroundColor: palette.accent, flex: 1 }]}
+            style={[styles.btn, { backgroundColor: palette.accent, flex: 1, opacity: busy ? 0.7 : 1 }]}
           >
             <Play size={14} color={palette.accentInk} />
             <Text style={{ color: palette.accentInk, fontWeight: "600", fontSize: 12 }}>
@@ -278,25 +375,35 @@ export function SoulPlannerSection({
         </View>
       </View>
 
-      {runs.map((p) => (
-        <View key={p.id} style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+      {runs.map((p, idx) => (
+        <View key={p?.id || idx} style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+          <View style={styles.rowBetween}>
             <Text style={{ color: palette.text, fontWeight: "600", fontSize: 13, flex: 1 }} numberOfLines={1}>
-              {p.title}
+              {p?.title || "SOUL Plan"}
             </Text>
-            <Text style={{ color: palette.accent, fontSize: 10, fontWeight: "700" }}>{p.status.toUpperCase()}</Text>
+            <Text style={{ color: palette.accent, fontSize: 10, fontWeight: "700" }}>
+              {String(p?.status || "pending").toUpperCase()}
+            </Text>
           </View>
-          {p.steps.map((st) => (
-            <View key={st.id} style={[styles.subCard, { backgroundColor: palette.bg, borderColor: palette.border }]}>
+          {(Array.isArray(p?.steps) ? p.steps : []).map((st, sIdx) => (
+            <View key={st?.id || sIdx} style={[styles.subCard, { backgroundColor: palette.bg, borderColor: palette.border }]}>
               <Text style={{ color: palette.textSoft, fontSize: 12 }}>
-                [L{st.riskLevel}] {st.title} ({st.status})
+                [L{st?.riskLevel ?? 1}] {st?.title || "Step"} ({st?.status || "pending"})
               </Text>
-              {st.status === "awaiting_approval" && (
+              {st?.status === "awaiting_approval" && p?.id && st?.id && (
                 <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
                   <Pressable
+                    disabled={busy}
                     onPress={async () => {
-                      await decideSoulApproval(baseUrl, token, p.id, st.id, "approve");
-                      load();
+                      setBusy(true);
+                      try {
+                        await decideSoulApproval(baseUrl, token, p.id, st.id, "approve");
+                        await load();
+                      } catch (e) {
+                        setErrMsg(`✗ ${(e as Error).message}`);
+                      } finally {
+                        setBusy(false);
+                      }
                     }}
                     style={[styles.smBtn, { backgroundColor: "#16a34a", borderColor: "#16a34a" }]}
                   >
@@ -304,9 +411,17 @@ export function SoulPlannerSection({
                     <Text style={{ color: "#fff", fontSize: 11, fontWeight: "600" }}>Approve</Text>
                   </Pressable>
                   <Pressable
+                    disabled={busy}
                     onPress={async () => {
-                      await decideSoulApproval(baseUrl, token, p.id, st.id, "deny");
-                      load();
+                      setBusy(true);
+                      try {
+                        await decideSoulApproval(baseUrl, token, p.id, st.id, "deny");
+                        await load();
+                      } catch (e) {
+                        setErrMsg(`✗ ${(e as Error).message}`);
+                      } finally {
+                        setBusy(false);
+                      }
                     }}
                     style={[styles.smBtn, { borderColor: palette.bad }]}
                   >
@@ -314,7 +429,7 @@ export function SoulPlannerSection({
                   </Pressable>
                 </View>
               )}
-              {st.evidence ? (
+              {st?.evidence ? (
                 <Text numberOfLines={2} style={{ color: palette.muted, fontSize: 11 }}>
                   ✓ {st.evidence}
                 </Text>
@@ -341,11 +456,17 @@ export function BluetoothAndTelemetrySection({
   const [svcState, setSvcState] = useState({ running: false, status: "Idle", bluetoothEnabled: false });
   const [devices, setDevices] = useState<NativeBtDevice[]>([]);
   const [telInfo, setTelInfo] = useState<string>("Loading telemetry...");
+  const [btMsg, setBtMsg] = useState("");
   const [busy, setBusy] = useState(false);
 
   async function refreshBt() {
-    setSvcState(await getNativeBridgeState());
-    setDevices(await listNativeBtDevices());
+    try {
+      const [st, devs] = await Promise.all([getNativeBridgeState(), listNativeBtDevices()]);
+      setSvcState(st);
+      setDevices(devs);
+    } catch (e) {
+      setBtMsg(`✗ ${(e as Error).message}`);
+    }
   }
 
   async function refreshTel() {
@@ -355,15 +476,17 @@ export function BluetoothAndTelemetrySection({
     }
     try {
       const { tel, wd } = await fetchTelemetryAndWatchdog(baseUrl, token);
-      const t = tel?.telemetry || {};
-      const subs = Object.entries(wd?.watchdog?.subsystems || {})
+      const t = (tel?.telemetry as Record<string, any>) || {};
+      const wdObj = (wd?.watchdog as Record<string, any>) || {};
+      const subs = Object.entries(wdObj?.subsystems || {})
         .map(([k, v]) => `${k}: ${(v as { status?: string })?.status || "ok"}`)
         .join(" · ");
       setTelInfo(
-        `Requests: ${t.totalRequests ?? 0} (${t.successRate ?? 100}% OK)\n` +
-          `Cache Hits: ${t.cacheHits ?? 0} (${t.cacheHitRate ?? 0}%)\n` +
+        `Requests: ${t.totalRequests ?? 0} (${t.ok ?? 0} OK / ${t.fail ?? 0} fail)\n` +
+          `Cache Hits: ${t.cacheHits ?? 0}\n` +
           `Heartbeats: ${subs || "-"}\n` +
-          `Research: ${(wd?.watchdog?.latestResearch?.arxivPapers || []).length} arXiv / ${(wd?.watchdog?.latestResearch?.githubUpdates || []).length} GitHub`,
+          `Latest Diagnosis: ${wdObj?.lastDiagnosis || "Healthy"}\n` +
+          `Research: ${(wdObj?.latestResearch?.arxivPapers || []).length} arXiv / ${(wdObj?.latestResearch?.githubUpdates || []).length} GitHub`,
       );
     } catch (e) {
       setTelInfo(`Error: ${(e as Error).message}`);
@@ -378,19 +501,26 @@ export function BluetoothAndTelemetrySection({
   if (mode === "telemetry") {
     return (
       <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+        <View style={styles.rowBetween}>
           <Text style={[styles.h2, { color: palette.text }]}>Telemetry &amp; Watcher AI</Text>
           <Pressable
+            disabled={busy}
             onPress={async () => {
+              if (!token) {
+                setTelInfo("Connect your Gateway Token first.");
+                return;
+              }
               setBusy(true);
               try {
                 await runWatchdogHeal(baseUrl, token);
                 await refreshTel();
+              } catch (e) {
+                setTelInfo(`Error: ${(e as Error).message}`);
               } finally {
                 setBusy(false);
               }
             }}
-            style={[styles.smBtn, { backgroundColor: palette.accent, borderColor: palette.accent }]}
+            style={[styles.smBtn, { backgroundColor: palette.accent, borderColor: palette.accent, opacity: busy ? 0.7 : 1 }]}
           >
             <ShieldCheck size={12} color={palette.accentInk} />
             <Text style={{ color: palette.accentInk, fontSize: 11, fontWeight: "600" }}>
@@ -415,29 +545,46 @@ export function BluetoothAndTelemetrySection({
         <Text style={{ color: palette.muted, fontSize: 12 }}>
           Service: {svcState.running ? "ACTIVE" : "STOPPED"} · {svcState.status}
         </Text>
+        {btMsg ? <Text style={{ color: btMsg.startsWith("✗") ? palette.bad : palette.ok, fontSize: 12 }}>{btMsg}</Text> : null}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           <Pressable
+            disabled={busy}
             onPress={async () => {
-              if (svcState.running) await stopNativeBridge();
-              else await startNativeBridge(baseUrl, token);
-              await refreshBt();
+              setBusy(true);
+              setBtMsg("");
+              try {
+                if (svcState.running) await stopNativeBridge();
+                else await startNativeBridge(baseUrl, token);
+                await refreshBt();
+              } catch (e) {
+                setBtMsg(`✗ ${(e as Error).message}`);
+              } finally {
+                setBusy(false);
+              }
             }}
-            style={[styles.btn, { backgroundColor: svcState.running ? palette.bad : palette.accent }]}
+            style={[styles.btn, { backgroundColor: svcState.running ? palette.bad : palette.accent, opacity: busy ? 0.7 : 1 }]}
           >
             <Text style={{ color: "#fff", fontWeight: "600", fontSize: 12 }}>
               {svcState.running ? "Stop Bridge" : "Start Bridge"}
             </Text>
           </Pressable>
           <Pressable
+            disabled={busy}
             onPress={async () => {
               setBusy(true);
+              setBtMsg("");
               try {
                 const list = await scanNativeBleDevices();
                 setDevices(list);
                 if (token) {
                   const bid = await getNativeBridgeId();
                   await registerAndroidBridge(baseUrl, token, bid, list);
+                  setBtMsg(`✓ Synced ${list.length} device(s) to cloud`);
+                } else {
+                  setBtMsg(`✓ Found ${list.length} local device(s)`);
                 }
+              } catch (e) {
+                setBtMsg(`✗ ${(e as Error).message}`);
               } finally {
                 setBusy(false);
               }
@@ -451,15 +598,15 @@ export function BluetoothAndTelemetrySection({
         </View>
       </View>
 
-      {devices.map((d) => (
-        <View key={d.id} style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+      {devices.map((d, idx) => (
+        <View key={d?.id || idx} style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
           <Text style={{ color: palette.text, fontWeight: "600", fontSize: 12 }}>
-            {d.alias} ({d.transport.toUpperCase()}) · {d.connected ? "Connected" : "Idle"}
+            {d?.alias || "Bluetooth Device"} ({String(d?.transport || "bt").toUpperCase()}) · {d?.connected ? "Connected" : "Idle"}
           </Text>
           <Text style={{ color: palette.muted, fontSize: 11 }}>
-            Commands: {(d.supportedCommands || []).join(", ")}
+            Commands: {(d?.supportedCommands || []).join(", ") || "status"}
           </Text>
-          {d.limitations?.length ? (
+          {d?.limitations?.length ? (
             <Text style={{ color: "#fbbf24", fontSize: 11 }}>Limits: {d.limitations.join("; ")}</Text>
           ) : null}
         </View>
@@ -471,6 +618,7 @@ export function BluetoothAndTelemetrySection({
 const styles = StyleSheet.create({
   card: { borderWidth: 1, borderRadius: 14, padding: 12, gap: 8 },
   subCard: { borderWidth: 1, borderRadius: 10, padding: 8, gap: 4 },
+  rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   h2: { fontSize: 14, fontWeight: "700" },
   input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, fontSize: 12 },
   btn: {
