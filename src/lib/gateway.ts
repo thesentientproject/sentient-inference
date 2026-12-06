@@ -332,3 +332,68 @@ export async function registerAndroidBridge(baseUrl: string, token: string, brid
   });
   return res.json();
 }
+
+export interface GatewayVerifyResult {
+  ok: boolean;
+  normalizedUrl: string;
+  modelsCount?: number;
+  statusText?: string;
+  error?: string;
+}
+
+/** Validate gateway reachability (/health) and Bearer auth (/v1/models). */
+export async function verifyGatewayConnection(baseUrl: string, token: string): Promise<GatewayVerifyResult> {
+  const cleanUrl = baseUrl.trim().replace(/\/+$/, "");
+  const cleanTok = token.trim();
+  if (!/^https?:\/\/.+/i.test(cleanUrl)) {
+    return { ok: false, normalizedUrl: cleanUrl, error: "Endpoint must start with http:// or https://" };
+  }
+  if (!cleanTok) {
+    return { ok: false, normalizedUrl: cleanUrl, error: "Enter your Gateway Bearer Token." };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9000);
+  try {
+    const healthRes = await fetch(`${cleanUrl}/health`, { signal: controller.signal });
+    if (!healthRes.ok) {
+      return {
+        ok: false,
+        normalizedUrl: cleanUrl,
+        error: `Health check failed (${healthRes.status}). Check your server endpoint.`,
+      };
+    }
+
+    const modelsRes = await fetch(`${cleanUrl}/v1/models`, {
+      headers: authHeaders(cleanTok),
+      signal: controller.signal,
+    });
+    if (modelsRes.status === 401 || modelsRes.status === 403) {
+      return {
+        ok: false,
+        normalizedUrl: cleanUrl,
+        error: "Server reached, but Gateway Token was rejected (401/403).",
+      };
+    }
+    if (!modelsRes.ok) {
+      return {
+        ok: false,
+        normalizedUrl: cleanUrl,
+        error: `Models endpoint returned HTTP ${modelsRes.status}.`,
+      };
+    }
+    const payload = (await modelsRes.json()) as { data?: Array<{ id: string }> };
+    const count = Array.isArray(payload.data) ? payload.data.length : 0;
+    return {
+      ok: true,
+      normalizedUrl: cleanUrl,
+      modelsCount: count,
+      statusText: `Connected • ${count || CORE_MODELS.length} models ready`,
+    };
+  } catch (e) {
+    const msg = (e as Error)?.name === "AbortError" ? "Connection timed out (9s)" : (e as Error)?.message || "Network error";
+    return { ok: false, normalizedUrl: cleanUrl, error: msg };
+  } finally {
+    clearTimeout(timer);
+  }
+}

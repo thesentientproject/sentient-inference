@@ -54,6 +54,7 @@ import {
 import { SidebarDrawer, StudioTabId } from "./src/components/SidebarDrawer";
 import { MessageBubble } from "./src/components/MessageBubble";
 import { StudioSheetModal } from "./src/components/StudioSheetModal";
+import { LoginScreen } from "./src/components/LoginScreen";
 
 const K_CHATS = "sentient_rn_chats_v1";
 const K_URL = "sentient_rn_url";
@@ -107,6 +108,8 @@ export default function App() {
   const [pendingImages, setPendingImages] = useState<string[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
+  const [showLogin, setShowLogin] = useState(true);
   const [studioTab, setStudioTab] = useState<StudioTabId | null>(null);
   const [pickerMode, setPickerMode] = useState<"model" | "skill" | "personality" | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -139,7 +142,10 @@ export default function App() {
           AsyncStorage.getItem(K_GCTX),
         ]);
         if (u) setBaseUrl(u);
-        if (t) setToken(t);
+        if (t) {
+          setToken(t);
+          setShowLogin(false);
+        }
         if (th && THEME_LIST.some((x) => x.id === th)) setThemeId(th as ThemeId);
         if (ch) {
           const parsed = JSON.parse(ch);
@@ -153,6 +159,8 @@ export default function App() {
         if (gc) setGlobalCtx((cur) => ({ ...cur, ...JSON.parse(gc) }));
       } catch {
         // ignore hydration errors
+      } finally {
+        setHydrated(true);
       }
     })();
   }, []);
@@ -211,7 +219,7 @@ export default function App() {
 
   async function handleGenerateImage() {
     if (!token) {
-      setStudioTab("connect");
+      setShowLogin(true);
       return;
     }
     const prompt = input.trim();
@@ -243,8 +251,8 @@ export default function App() {
 
   async function submitPrompt(overrideText?: string, overrideAgentic?: boolean) {
     if (!token) {
-      setStudioTab("connect");
-      notify("Connect your Gateway Token first");
+      setShowLogin(true);
+      notify("Sign in with your server endpoint & token first");
       return;
     }
     const raw = (overrideText ?? input).trim();
@@ -366,6 +374,56 @@ export default function App() {
   const activePers = allPersonalities.find((p) => p.id === activeChat.personalityId) || allPersonalities[0];
   const activeProj = activeChat.projectId ? projects.find((p) => p.id === activeChat.projectId) : null;
 
+  function cycleTheme() {
+    const idx = THEME_LIST.findIndex((t) => t.id === themeId);
+    setThemeId(THEME_LIST[(idx + 1) % THEME_LIST.length].id);
+  }
+
+  function saveGatewayConnection(url: string, tok: string) {
+    const clean = (url || DEFAULT_GATEWAY_URL).trim().replace(/\/+$/, "");
+    const cleanTok = tok.trim();
+    setBaseUrl(clean);
+    setToken(cleanTok);
+    AsyncStorage.setItem(K_URL, clean).catch(() => {});
+    AsyncStorage.setItem(K_TOKEN, cleanTok).catch(() => {});
+  }
+
+  function handleSignOut() {
+    setToken("");
+    AsyncStorage.removeItem(K_TOKEN).catch(() => {});
+    setShowLogin(true);
+  }
+
+  if (!hydrated) {
+    return (
+      <SafeAreaView style={[styles.root, { backgroundColor: palette.bg, justifyContent: "center", alignItems: "center" }]}>
+        <StatusBar style={palette.isDark ? "light" : "dark"} />
+        <Sparkles size={26} color={palette.accent} />
+      </SafeAreaView>
+    );
+  }
+
+  if (showLogin) {
+    return (
+      <>
+        <StatusBar style={palette.isDark ? "light" : "dark"} />
+        <LoginScreen
+          palette={palette}
+          initialUrl={baseUrl}
+          initialToken={token}
+          canReturnToChat={Boolean(token) || chats.some((c) => c.messages.length > 0)}
+          onCycleTheme={cycleTheme}
+          onConnected={(url, tok, notice) => {
+            saveGatewayConnection(url, tok);
+            setShowLogin(false);
+            if (notice) notify(notice);
+          }}
+          onSkipOffline={() => setShowLogin(false)}
+        />
+      </>
+    );
+  }
+
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: palette.bg }]}>
       <StatusBar style={palette.isDark ? "light" : "dark"} />
@@ -409,7 +467,7 @@ export default function App() {
             <Palette size={16} color={palette.accent} />
           </Pressable>
           <Pressable
-            onPress={() => setStudioTab("connect")}
+            onPress={() => (token ? setStudioTab("connect") : setShowLogin(true))}
             style={[
               styles.topSquare,
               {
@@ -685,13 +743,9 @@ export default function App() {
         onSelectTheme={setThemeId}
         baseUrl={baseUrl}
         token={token}
-        onSaveConnection={(u, tok) => {
-          const clean = u || DEFAULT_GATEWAY_URL;
-          setBaseUrl(clean);
-          setToken(tok);
-          AsyncStorage.setItem(K_URL, clean).catch(() => {});
-          AsyncStorage.setItem(K_TOKEN, tok).catch(() => {});
-        }}
+        onSaveConnection={saveGatewayConnection}
+        onOpenLogin={() => setShowLogin(true)}
+        onSignOut={handleSignOut}
         projects={projects}
         onSaveProject={(p) => setProjects((prev) => [p, ...prev.filter((x) => x.id !== p.id)])}
         onDeleteProject={(id) => setProjects((prev) => prev.filter((p) => p.id !== id))}

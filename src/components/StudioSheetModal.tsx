@@ -10,7 +10,7 @@ import {
   ThemePalette,
 } from "../types";
 import { THEME_LIST } from "../themes";
-import { BUILTIN_PERSONALITIES } from "../lib/gateway";
+import { BUILTIN_PERSONALITIES, verifyGatewayConnection } from "../lib/gateway";
 import { StudioTabId } from "./SidebarDrawer";
 import {
   BluetoothAndTelemetrySection,
@@ -27,6 +27,8 @@ interface StudioSheetModalProps {
   baseUrl: string;
   token: string;
   onSaveConnection: (url: string, token: string) => void;
+  onOpenLogin: () => void;
+  onSignOut: () => void;
   projects: ProjectItem[];
   onSaveProject: (p: ProjectItem) => void;
   onDeleteProject: (id: string) => void;
@@ -132,18 +134,54 @@ export function StudioSheetModal(props: StudioSheetModalProps) {
                     placeholderTextColor={palette.muted}
                     style={[styles.input, { backgroundColor: palette.bg, borderColor: palette.border, color: palette.text }]}
                   />
-                  <Pressable
-                    onPress={() => {
-                      props.onSaveConnection(draftUrl.trim(), draftTok.trim());
-                      setStatusMsg("✓ Saved connection & token");
-                    }}
-                    style={[styles.btn, { backgroundColor: palette.accent }]}
-                  >
-                    <Text style={{ color: palette.accentInk, fontWeight: "600", fontSize: 13 }}>
-                      Save &amp; Connect
+                  <View style={{ flexDirection: "row", gap: 8 }}>
+                    <Pressable
+                      onPress={async () => {
+                        setStatusMsg("Testing server & token...");
+                        const check = await verifyGatewayConnection(draftUrl, draftTok);
+                        if (check.ok) {
+                          props.onSaveConnection(check.normalizedUrl, draftTok.trim());
+                          setStatusMsg(`✓ ${check.statusText || "Connected"}`);
+                        } else {
+                          setStatusMsg(`✗ ${check.error || "Connection failed"}`);
+                        }
+                      }}
+                      style={[styles.btn, { flex: 1, backgroundColor: palette.accent }]}
+                    >
+                      <Text style={{ color: palette.accentInk, fontWeight: "600", fontSize: 13 }}>
+                        Verify &amp; Save
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        onClose();
+                        props.onOpenLogin();
+                      }}
+                      style={[styles.btn, { backgroundColor: palette.bg, borderWidth: 1, borderColor: palette.border, paddingHorizontal: 12 }]}
+                    >
+                      <Text style={{ color: palette.textSoft, fontWeight: "600", fontSize: 12 }}>
+                        Login Page
+                      </Text>
+                    </Pressable>
+                  </View>
+                  {props.token ? (
+                    <Pressable
+                      onPress={() => {
+                        onClose();
+                        props.onSignOut();
+                      }}
+                      style={{ alignSelf: "flex-start", paddingVertical: 4 }}
+                    >
+                      <Text style={{ color: palette.bad, fontSize: 12, fontWeight: "600" }}>
+                        Sign out &amp; clear saved token
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                  {statusMsg ? (
+                    <Text style={{ color: statusMsg.startsWith("✗") ? palette.bad : palette.ok, fontSize: 12 }}>
+                      {statusMsg}
                     </Text>
-                  </Pressable>
-                  {statusMsg ? <Text style={{ color: palette.ok, fontSize: 12 }}>{statusMsg}</Text> : null}
+                  ) : null}
                 </View>
 
                 <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
