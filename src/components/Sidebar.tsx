@@ -11,6 +11,7 @@ import {
   Plus,
   Search,
   Settings,
+  ShieldCheck,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -344,22 +345,40 @@ export function Sidebar({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            onOpenStudio("projects");
-            onCloseMobile();
-          }}
-          className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs border transition hover:opacity-90"
-          style={{
-            background: "var(--surface)",
-            borderColor: "var(--border)",
-            color: "var(--text-soft)",
-          }}
-        >
-          <FolderKanban className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent)" }} />
-          <span className="truncate">Projects, Persona &amp; Context</span>
-        </button>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              onOpenStudio("projects");
+              onCloseMobile();
+            }}
+            className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs border transition hover:opacity-90"
+            style={{
+              background: "var(--surface)",
+              borderColor: "var(--border)",
+              color: "var(--text-soft)",
+            }}
+          >
+            <FolderKanban className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent)" }} />
+            <span className="truncate">Projects</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onOpenStudio("planner");
+              onCloseMobile();
+            }}
+            className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs border transition hover:opacity-90"
+            style={{
+              background: "var(--surface)",
+              borderColor: "var(--border)",
+              color: "var(--text-soft)",
+            }}
+          >
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent)" }} />
+            <span className="truncate">SOUL Agent</span>
+          </button>
+        </div>
 
         <div className="flex items-center gap-1.5">
           <button

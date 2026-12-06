@@ -171,3 +171,51 @@ export interface PublishPack {
   announcementPost?: string;
   durationMs?: number;
 }
+
+export interface SoulStep {
+  id: string;
+  title: string;
+  kind: "tool_call" | "llm_reason";
+  toolName: string;
+  args: Record<string, unknown>;
+  dependsOn: string[];
+  condition: "always" | "on_previous_success";
+  riskLevel: 1 | 2 | 3;
+  status: string;
+  approvalStatus?: string;
+  evidence?: string | null;
+  error?: string | null;
+  durationMs?: number | null;
+}
+
+export interface SoulPlan {
+  id: string;
+  title: string;
+  goal: string;
+  skillId?: string | null;
+  status: string;
+  steps: SoulStep[];
+  summary?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SoulPolicyConfig {
+  autoApproveLevel1: boolean;
+  autoApproveLevel2: boolean;
+  autoApproveLevel3: boolean;
+  maxStepsPerPlan: number;
+  stepTimeoutMs: number;
+}
+
+export interface SoulAuditEntry {
+  id: string;
+  planId?: string | null;
+  stepId?: string | null;
+  actor: string;
+  action: string;
+  riskLevel: number;
+  ok: boolean;
+  evidence: string;
+  createdAt: string;
+}

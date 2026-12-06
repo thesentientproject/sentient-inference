@@ -30,6 +30,7 @@ import {
   ThemeId,
 } from "../types";
 import { WorkspaceContextPanel } from "./WorkspaceContextPanel";
+import { SoulPlannerPanel } from "./SoulPlannerPanel";
 import {
   RenderBridgeInfo,
   THEMES,
@@ -66,7 +67,7 @@ import {
   triggerFullStackSync,
 } from "../lib/gateway";
 
-export type StudioTabId = "connect" | "projects" | "extensions" | "telemetry" | "publish" | "cron" | "telegram";
+export type StudioTabId = "connect" | "projects" | "extensions" | "planner" | "telemetry" | "publish" | "cron" | "telegram";
 
 interface StudioModalProps {
   openTab: StudioTabId | null;
@@ -293,6 +294,7 @@ export function StudioModal({
             { id: "connect", label: "Connect & Themes", icon: KeyRound },
             { id: "projects", label: "Projects & Context", icon: FolderKanban },
             { id: "extensions", label: "MCP & Skills", icon: Plug },
+            { id: "planner", label: "SOUL Agent", icon: ShieldCheck },
             { id: "telemetry", label: "Telemetry & Logs", icon: Activity },
             { id: "publish", label: "Novel Publish", icon: BookOpen },
             { id: "cron", label: "Cron & Render", icon: CalendarClock },
@@ -761,6 +763,15 @@ export function StudioModal({
               onSelectPersonality={onSelectPersonality}
               onChangeChatContext={onChangeChatContext}
               models={models}
+              skills={skills}
+              onNotify={onNotify}
+            />
+          )}
+
+          {tab === "planner" && (
+            <SoulPlannerPanel
+              baseUrl={baseUrl}
+              token={token}
               skills={skills}
               onNotify={onNotify}
             />

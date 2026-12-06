@@ -1,4 +1,13 @@
-import { PublishPack, RemoteMcpInfo, ScheduleItem, SkillInfo, ThemeOption } from "../types";
+import {
+  PublishPack,
+  RemoteMcpInfo,
+  ScheduleItem,
+  SkillInfo,
+  SoulAuditEntry,
+  SoulPlan,
+  SoulPolicyConfig,
+  ThemeOption,
+} from "../types";
 
 export const DEFAULT_GATEWAY_URL =
   "https://ai-gateway.shashikantkashyap900.workers.dev";
@@ -675,6 +684,76 @@ export async function deleteRemoteMcp(baseUrl: string, token: string, id: string
   const j = await res.json();
   if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
   return j;
+}
+
+export async function fetchSoulRuns(baseUrl: string, token: string) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/soul/runs`, {
+    headers: authHeaders(token),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j as { runs: SoulPlan[]; pendingApprovals: number; audit: SoulAuditEntry[]; d1Bound?: boolean };
+}
+
+export async function executeSoulPlan(
+  baseUrl: string,
+  token: string,
+  input: { goal: string; context?: string; skillId?: string | null },
+) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/soul/execute`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify(input),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j.plan as SoulPlan;
+}
+
+export async function decideSoulApproval(
+  baseUrl: string,
+  token: string,
+  planId: string,
+  decision: "approve" | "deny",
+  stepId?: string,
+) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/soul/runs/${encodeURIComponent(planId)}/approve`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify({ decision, ...(stepId ? { stepId } : {}) }),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j.plan as SoulPlan;
+}
+
+export async function cancelSoulRun(baseUrl: string, token: string, planId: string) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/soul/runs/${encodeURIComponent(planId)}/cancel`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: "{}",
+  });
+  return res.json();
+}
+
+export async function fetchSoulPolicies(baseUrl: string, token: string) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/soul/policies`, {
+    headers: authHeaders(token),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j.policies as SoulPolicyConfig;
+}
+
+export async function saveSoulPolicies(baseUrl: string, token: string, next: Partial<SoulPolicyConfig>) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/soul/policies`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify(next),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j.policies as SoulPolicyConfig;
 }
 
 export async function compressImageFile(file: File): Promise<string> {
