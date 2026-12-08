@@ -1,0 +1,1317 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-accent="indigo">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>Sentient Command Center · Material 3</title>
+<style>
+  /* Material Design 3 Tonal Token Series (matches soul-android M3 theme) */
+  :root {
+    --md-primary: #80d4ff;
+    --md-on-primary: #003549;
+    --md-primary-container: #004d67;
+    --md-on-primary-container: #c5e7ff;
+    --md-secondary: #b6c9d8;
+    --md-on-secondary: #21333e;
+    --md-secondary-container: #374955;
+    --md-on-secondary-container: #d2e5f5;
+    --md-tertiary: #6ee7b7;
+    --md-on-tertiary: #003828;
+    --md-tertiary-container: #00513b;
+    --md-on-tertiary-container: #a7f3d0;
+    --md-error: #ffb4ab;
+    --md-on-error: #690005;
+    --md-error-container: #93000a;
+    --md-on-error-container: #ffdad6;
+    --md-warn: #fbbf24;
+    --md-warn-container: #451a03;
+    --md-on-warn-container: #fde68a;
+
+    --md-surface: #0f1419;
+    --md-surface-dim: #0a0e13;
+    --md-surface-container-lowest: #090d11;
+    --md-surface-container-low: #171c22;
+    --md-surface-container: #1b2028;
+    --md-surface-container-high: #252b34;
+    --md-surface-container-highest: #303742;
+    --md-on-surface: #e1e2e8;
+    --md-on-surface-variant: #c0c7d0;
+    --md-outline: #8a929a;
+    --md-outline-variant: #404850;
+    --md-radius-xl: 24px;
+    --md-radius-lg: 16px;
+    --md-radius-md: 12px;
+    --md-radius-pill: 9999px;
+    --md-shadow: 0 8px 28px rgba(0, 0, 0, .35);
+    --font-sans: "Inter", "Roboto", system-ui, -apple-system, Segoe UI, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  html[data-theme="light"] {
+    --md-primary: #006689;
+    --md-on-primary: #ffffff;
+    --md-primary-container: #c5e7ff;
+    --md-on-primary-container: #001e2b;
+    --md-secondary: #4e616e;
+    --md-on-secondary: #ffffff;
+    --md-secondary-container: #d2e5f5;
+    --md-on-secondary-container: #0a1d28;
+    --md-tertiary: #006c50;
+    --md-on-tertiary: #ffffff;
+    --md-tertiary-container: #8cf8cd;
+    --md-on-tertiary-container: #002116;
+    --md-error: #ba1a1a;
+    --md-on-error: #ffffff;
+    --md-error-container: #ffdad6;
+    --md-on-error-container: #410002;
+    --md-warn: #92400e;
+    --md-warn-container: #fef3c7;
+    --md-on-warn-container: #451a03;
+
+    --md-surface: #f7f9fc;
+    --md-surface-dim: #e8edf4;
+    --md-surface-container-lowest: #ffffff;
+    --md-surface-container-low: #f1f4f9;
+    --md-surface-container: #ebeef4;
+    --md-surface-container-high: #e4e8ef;
+    --md-surface-container-highest: #dce1e9;
+    --md-on-surface: #181c20;
+    --md-on-surface-variant: #41484f;
+    --md-outline: #717880;
+    --md-outline-variant: #c1c7cf;
+    --md-shadow: 0 6px 22px rgba(15, 23, 42, .08);
+  }
+
+  html[data-accent="emerald"][data-theme="dark"] {
+    --md-primary: #5eead4; --md-on-primary: #003731; --md-primary-container: #005048; --md-on-primary-container: #99f6e4;
+  }
+  html[data-accent="violet"][data-theme="dark"] {
+    --md-primary: #c4b5fd; --md-on-primary: #2e1065; --md-primary-container: #4c1d95; --md-on-primary-container: #ede9fe;
+  }
+  html[data-accent="emerald"][data-theme="light"] {
+    --md-primary: #0f766e; --md-primary-container: #ccfbf1; --md-on-primary-container: #042f2e;
+  }
+  html[data-accent="violet"][data-theme="light"] {
+    --md-primary: #6d28d9; --md-primary-container: #ede9fe; --md-on-primary-container: #2e1065;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--md-surface); color: var(--md-on-surface); font-family: var(--font-sans); min-height: 100vh; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  code, pre, .mono { font-family: var(--font-mono); }
+
+  /* Login Gate */
+  .login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 20px; background: radial-gradient(circle at top right, rgba(128,212,255,.12), transparent 50%), var(--md-surface); }
+  .login-card { width: 100%; max-width: 460px; background: var(--md-surface-container); border-radius: var(--md-radius-xl); padding: 28px; box-shadow: var(--md-shadow); border: 1px solid var(--md-outline-variant); }
+  .brand-pill { display: inline-flex; align-items: center; gap: 8px; background: var(--md-tertiary-container); color: var(--md-on-tertiary-container); padding: 6px 12px; border-radius: var(--md-radius-pill); font-size: 12px; font-weight: 600; letter-spacing: .02em; }
+  .login-card h1 { margin: 14px 0 6px; font-size: 24px; font-weight: 700; letter-spacing: -.01em; }
+  .login-card p.sub { margin: 0 0 22px; color: var(--md-on-surface-variant); font-size: 14px; line-height: 1.45; }
+
+  /* M3 Fields & Controls */
+  .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+  .field label { font-size: 12px; font-weight: 600; color: var(--md-on-surface-variant); letter-spacing: .02em; }
+  .input-row { position: relative; display: flex; align-items: center; }
+  .m3-input, .m3-select, .m3-textarea {
+    width: 100%; background: var(--md-surface-container-highest); border: 1px solid var(--md-outline-variant);
+    border-radius: var(--md-radius-md); padding: 11px 14px; font-size: 14px; outline: none; transition: border-color .15s, background .15s;
+  }
+  .m3-input:focus, .m3-select:focus, .m3-textarea:focus { border-color: var(--md-primary); background: var(--md-surface-container-high); }
+  .m3-textarea { min-height: 88px; resize: vertical; }
+  .eye-btn { position: absolute; right: 10px; background: none; border: none; color: var(--md-on-surface-variant); cursor: pointer; padding: 6px; font-size: 12px; }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: none;
+    border-radius: var(--md-radius-pill); padding: 10px 18px; font-size: 13px; font-weight: 600; cursor: pointer; transition: transform .08s, filter .15s, background .15s;
+  }
+  .btn:active { transform: scale(.98); }
+  .btn:disabled { opacity: .55; cursor: not-allowed; }
+  .btn-filled { background: var(--md-primary); color: var(--md-on-primary); }
+  .btn-filled:hover:not(:disabled) { filter: brightness(1.06); }
+  .btn-tonal { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+  .btn-tonal:hover:not(:disabled) { filter: brightness(1.08); }
+  .btn-outlined { background: transparent; border: 1px solid var(--md-outline-variant); color: var(--md-on-surface); }
+  .btn-outlined:hover:not(:disabled) { background: var(--md-surface-container-high); }
+  .btn-danger { background: var(--md-error-container); color: var(--md-on-error-container); }
+  .btn-sm { padding: 7px 12px; font-size: 12px; }
+  .btn-full { width: 100%; padding: 12px 18px; font-size: 14px; }
+
+  /* M3 App Shell: Rail + Top Bar + Main + Mobile Bottom Bar */
+  .app-shell { display: grid; grid-template-columns: 88px 1fr; min-height: 100vh; }
+  .nav-rail {
+    position: sticky; top: 0; height: 100vh; background: var(--md-surface-container-low);
+    border-right: 1px solid var(--md-outline-variant); display: flex; flex-direction: column; align-items: center; padding: 14px 8px; gap: 8px; z-index: 20;
+  }
+  .rail-fab {
+    width: 56px; height: 56px; border-radius: 16px; border: none; background: var(--md-primary-container); color: var(--md-on-primary-container);
+    font-size: 22px; font-weight: 700; cursor: pointer; display: grid; place-items: center; margin: 4px 0 10px; box-shadow: var(--md-shadow);
+  }
+  .rail-btn {
+    width: 72px; border: none; background: transparent; color: var(--md-on-surface-variant); cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0;
+  }
+  .rail-pill {
+    width: 56px; height: 32px; border-radius: var(--md-radius-pill); display: grid; place-items: center; font-size: 16px; transition: background .15s;
+  }
+  .rail-btn.active .rail-pill { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+  .rail-btn.active { color: var(--md-on-surface); font-weight: 600; }
+  .rail-lbl { font-size: 11px; text-align: center; line-height: 1.1; }
+  .rail-spacer { flex: 1; }
+
+  .main-area { display: flex; flex-direction: column; min-width: 0; padding-bottom: 84px; }
+  .top-bar {
+    position: sticky; top: 0; z-index: 15; background: rgba(15, 20, 25, .86); backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--md-outline-variant); padding: 12px 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  html[data-theme="light"] .top-bar { background: rgba(247, 249, 252, .88); }
+  .top-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .top-title h2 { margin: 0; font-size: 18px; font-weight: 700; }
+  .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  .content { padding: 20px; max-width: 1380px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+
+  /* M3 Principle Banner */
+  .principle-banner {
+    background: linear-gradient(135deg, var(--md-primary-container), var(--md-surface-container));
+    color: var(--md-on-surface); border-radius: var(--md-radius-xl); padding: 16px 20px;
+    border: 1px solid var(--md-outline-variant); display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  }
+  .principle-banner strong { color: var(--md-tertiary); }
+
+  /* M3 Cards & Bento Grid */
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 12px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; }
+  .card {
+    background: var(--md-surface-container); border-radius: var(--md-radius-xl); padding: 18px;
+    border: 1px solid var(--md-outline-variant); display: flex; flex-direction: column; gap: 12px;
+  }
+  .card-high { background: var(--md-surface-container-high); }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .card-title { margin: 0; font-size: 15px; font-weight: 700; }
+  .kpi-val { font-size: 26px; font-weight: 800; letter-spacing: -.02em; }
+  .kpi-sub { font-size: 12px; color: var(--md-on-surface-variant); }
+
+  /* Badges / Chips */
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--md-radius-pill); font-size: 11px; font-weight: 600; background: var(--md-surface-container-highest); color: var(--md-on-surface-variant); }
+  .chip-ok { background: var(--md-tertiary-container); color: var(--md-on-tertiary-container); }
+  .chip-primary { background: var(--md-primary-container); color: var(--md-on-primary-container); }
+  .chip-warn { background: var(--md-warn-container); color: var(--md-on-warn-container); }
+  .chip-err { background: var(--md-error-container); color: var(--md-on-error-container); }
+
+  .filter-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .fchip {
+    border: 1px solid var(--md-outline-variant); background: transparent; color: var(--md-on-surface-variant);
+    padding: 6px 14px; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .fchip.active { background: var(--md-secondary-container); color: var(--md-on-secondary-container); border-color: transparent; }
+
+  .segmented { display: inline-flex; border: 1px solid var(--md-outline); border-radius: var(--md-radius-pill); overflow: hidden; }
+  .seg-btn { border: none; background: transparent; padding: 8px 14px; font-size: 12px; font-weight: 600; cursor: pointer; color: var(--md-on-surface-variant); }
+  .seg-btn + .seg-btn { border-left: 1px solid var(--md-outline-variant); }
+  .seg-btn.active { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+
+  /* M3 Switch */
+  .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(138,146,154,.12); }
+  .switch-row:last-child { border-bottom: none; }
+  .m3-switch { position: relative; width: 48px; height: 28px; flex-shrink: 0; }
+  .m3-switch input { opacity: 0; width: 0; height: 0; }
+  .m3-slider {
+    position: absolute; inset: 0; border-radius: var(--md-radius-pill); background: var(--md-surface-container-highest);
+    border: 2px solid var(--md-outline); cursor: pointer; transition: .18s;
+  }
+  .m3-slider::before {
+    content: ""; position: absolute; width: 16px; height: 16px; left: 4px; top: 4px; border-radius: 50%;
+    background: var(--md-outline); transition: .18s;
+  }
+  .m3-switch input:checked + .m3-slider { background: var(--md-primary); border-color: var(--md-primary); }
+  .m3-switch input:checked + .m3-slider::before { transform: translateX(20px); background: var(--md-on-primary); width: 18px; height: 18px; top: 3px; }
+
+  /* Progress Bars & Tables */
+  .prog-track { width: 100%; height: 8px; border-radius: var(--md-radius-pill); background: var(--md-surface-container-highest); overflow: hidden; }
+  .prog-fill { height: 100%; border-radius: var(--md-radius-pill); background: var(--md-primary); transition: width .3s; }
+  .prog-fill.ok { background: var(--md-tertiary); }
+  .prog-fill.warn { background: var(--md-warn); }
+  .prog-fill.err { background: var(--md-error); }
+
+  .tbl-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid rgba(138,146,154,.16); white-space: nowrap; }
+  th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--md-on-surface-variant); }
+  .wrap-cell { white-space: normal; min-width: 180px; }
+
+  /* Bottom Nav for mobile */
+  .bottom-nav { display: none; }
+  @media (max-width: 820px) {
+    .app-shell { grid-template-columns: 1fr; }
+    .nav-rail { display: none; }
+    .bottom-nav {
+      position: fixed; bottom: 0; left: 0; right: 0; height: 68px; background: var(--md-surface-container);
+      border-top: 1px solid var(--md-outline-variant); display: flex; justify-content: space-around; align-items: center; z-index: 30; padding: 0 4px;
+    }
+    .bnav-btn { flex: 1; border: none; background: transparent; color: var(--md-on-surface-variant); display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 2px; cursor: pointer; }
+    .bnav-pill { padding: 3px 14px; border-radius: var(--md-radius-pill); font-size: 15px; }
+    .bnav-btn.active .bnav-pill { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+    .bnav-btn.active { color: var(--md-on-surface); font-weight: 700; }
+    .bnav-lbl { font-size: 10px; }
+  }
+
+  /* Modal & Toast */
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.62); display: none; place-items: center; padding: 16px; z-index: 50; }
+  .modal-backdrop.open { display: grid; }
+  .modal-card { width: 100%; max-width: 560px; max-height: 90vh; overflow-y: auto; background: var(--md-surface-container); border-radius: var(--md-radius-xl); padding: 22px; border: 1px solid var(--md-outline-variant); box-shadow: var(--md-shadow); }
+  .toast-stack { position: fixed; right: 16px; bottom: 82px; display: flex; flex-direction: column; gap: 8px; z-index: 60; max-width: 360px; }
+  .toast { background: var(--md-surface-container-highest); color: var(--md-on-surface); border-left: 4px solid var(--md-primary); padding: 11px 14px; border-radius: var(--md-radius-md); box-shadow: var(--md-shadow); font-size: 13px; }
+  .toast.ok { border-left-color: var(--md-tertiary); }
+  .toast.err { border-left-color: var(--md-error); }
+  .hidden { display: none !important; }
+  .log-list { display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow-y: auto; }
+  .log-item { background: var(--md-surface-container-low); padding: 10px 12px; border-radius: var(--md-radius-md); font-size: 12px; border: 1px solid rgba(138,146,154,.12); }
+</style>
+</head>
+<body>
+
+<!-- LOGIN GATE -->
+<section id="loginView" class="login-wrap">
+  <div class="login-card">
+    <span class="brand-pill">100% FREE-AI PRINCIPLE · M3 CONTROL PLANE</span>
+    <h1>Sentient Command Center</h1>
+    <p class="sub">Connect to your Cloudflare Workers AI Gateway using your server endpoint address and admin gateway token.</p>
+    <form id="loginForm">
+      <div class="field">
+        <label for="loginEndpoint">Server Endpoint Address</label>
+        <input id="loginEndpoint" class="m3-input mono" type="url" required value="https://ai-gateway.shashikantkashyap900.workers.dev" placeholder="https://ai-gateway.your-subdomain.workers.dev" />
+      </div>
+      <div class="field">
+        <label for="loginToken">Gateway Token (Admin Credentials)</label>
+        <div class="input-row">
+          <input id="loginToken" class="m3-input mono" type="password" required placeholder="gw_..." autocomplete="current-password" />
+          <button type="button" id="toggleLoginEye" class="eye-btn">Show</button>
+        </div>
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--md-on-surface-variant);margin-bottom:16px;cursor:pointer;">
+        <input id="rememberCreds" type="checkbox" checked /> Remember endpoint &amp; token in this browser
+      </label>
+      <div id="loginErr" class="chip chip-err hidden" style="margin-bottom:12px;width:100%;justify-content:center;padding:8px 12px;border-radius:12px;"></div>
+      <button id="loginBtn" type="submit" class="btn btn-filled btn-full">Authenticate &amp; Open Command Center</button>
+    </form>
+  </div>
+</section>
+
+<!-- APP SHELL -->
+<div id="appShell" class="app-shell hidden">
+  <aside class="nav-rail" aria-label="Primary Navigation">
+    <button class="rail-fab" id="fabAddProvider" title="Add Free Key / Provider">+</button>
+    <button class="rail-btn active" data-tab="overview"><span class="rail-pill">📊</span><span class="rail-lbl">Overview</span></button>
+    <button class="rail-btn" data-tab="scanner"><span class="rail-pill">🛰️</span><span class="rail-lbl">Free Scan</span></button>
+    <button class="rail-btn" data-tab="providers"><span class="rail-pill">🔑</span><span class="rail-lbl">Providers</span></button>
+    <button class="rail-btn" data-tab="manager"><span class="rail-pill">⚙️</span><span class="rail-lbl">Manager</span></button>
+    <button class="rail-btn" data-tab="watchdog"><span class="rail-pill">🛡️</span><span class="rail-lbl">Watchdog</span></button>
+    <button class="rail-btn" data-tab="console"><span class="rail-pill">💬</span><span class="rail-lbl">Console</span></button>
+    <div class="rail-spacer"></div>
+    <button class="rail-btn" id="railThemeBtn" title="Toggle Light/Dark M3"><span class="rail-pill">🌓</span><span class="rail-lbl">Theme</span></button>
+  </aside>
+
+  <div class="main-area">
+    <header class="top-bar">
+      <div class="top-title">
+        <h2>Sentient Gateway</h2>
+        <span id="topEndpointChip" class="chip chip-primary mono"></span>
+        <span id="topHealthChip" class="chip chip-ok">Connected</span>
+      </div>
+      <div class="top-actions">
+        <select id="accentSelect" class="m3-select" style="width:auto;padding:6px 10px;font-size:12px;" title="Material 3 Seed">
+          <option value="indigo">M3 Ocean Blue</option>
+          <option value="emerald">M3 Emerald</option>
+          <option value="violet">M3 Violet</option>
+        </select>
+        <button id="themeToggleBtn" class="btn btn-outlined btn-sm">🌓 M3 Theme</button>
+        <button id="refreshAllBtn" class="btn btn-tonal btn-sm">↻ Refresh</button>
+        <button id="logoutBtn" class="btn btn-outlined btn-sm">Lock</button>
+      </div>
+    </header>
+
+    <main class="content">
+      <div class="principle-banner">
+        <div>
+          <div style="font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;opacity:.85;">Immutable Server Principle</div>
+          <div id="principleText" style="font-size:14px;margin-top:3px;"><strong>100% Free AI for Free Use</strong> — Paid-only providers are blocked and unsubscribed providers are hidden automatically.</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="quickScanBtn" class="btn btn-filled btn-sm">🛰️ Scan Free Providers</button>
+          <button id="quickAddProvBtn" class="btn btn-tonal btn-sm">+ New Provider / Key</button>
+        </div>
+      </div>
+
+      <!-- TAB: OVERVIEW -->
+      <section id="tab-overview" class="tab-panel">
+        <div class="kpi-grid" id="kpiGrid"></div>
+        <div class="grid-2" style="margin-top:16px;">
+          <div class="card">
+            <div class="card-head">
+              <h3 class="card-title">Usage &amp; Latency by Routing Group</h3>
+              <span class="chip" id="kpiRefreshTime">-</span>
+            </div>
+            <div id="groupBarChart"></div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <h3 class="card-title">Success, Failures &amp; Cache Ratio</h3>
+              <span class="chip chip-ok" id="cacheRatioChip">-</span>
+            </div>
+            <div id="donutAndGauges"></div>
+          </div>
+        </div>
+        <div class="grid-2" style="margin-top:16px;">
+          <div class="card">
+            <div class="card-head">
+              <h3 class="card-title">Live Model Leaderboard (EWMA)</h3>
+              <span class="chip">Free Routing</span>
+            </div>
+            <div class="tbl-wrap" id="leaderboardTable"></div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <h3 class="card-title">Recent Gateway &amp; Watchdog Logs</h3>
+              <button class="btn btn-outlined btn-sm" onclick="runAction('flush_logs')">Clear</button>
+            </div>
+            <div class="log-list" id="recentLogsList"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: FREE SCANNER & MODELS -->
+      <section id="tab-scanner" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h3 class="card-title">Free-Only Provider Scanner &amp; Subscription Guard</h3>
+              <div class="kpi-sub" id="lastScanMeta">Scans community free-LLM directories and verifies active provider keys.</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button id="runFreeScanBtn" class="btn btn-filled btn-sm">🛰️ Scan &amp; Probe Now</button>
+              <button id="runSyncBtn" class="btn btn-tonal btn-sm">⟳ Sync Catalog</button>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="card card-high">
+              <div class="card-head"><h4 class="card-title">Visible Active Free Providers</h4><span id="activeProvCountChip" class="chip chip-ok">0</span></div>
+              <div class="tbl-wrap" id="activeScanTable"></div>
+            </div>
+            <div class="card card-high">
+              <div class="card-head"><h4 class="card-title">Hidden / Paid / Unsubscribed Providers</h4><span id="hiddenProvCountChip" class="chip chip-warn">0</span></div>
+              <div class="tbl-wrap" id="hiddenScanTable"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:16px;">
+          <div class="card-head">
+            <h3 class="card-title">Visible Free-Only Models Catalog</h3>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <input id="modelSearchInput" class="m3-input" style="width:220px;padding:7px 12px;" placeholder="Filter free models..." />
+              <span id="visibleModelsCount" class="chip chip-primary">0 models</span>
+            </div>
+          </div>
+          <div class="filter-chips" id="modalityChips">
+            <button class="fchip active" data-mod="all">All</button>
+            <button class="fchip" data-mod="chat">Chat</button>
+            <button class="fchip" data-mod="vision">Vision</button>
+            <button class="fchip" data-mod="image">Image</button>
+            <button class="fchip" data-mod="embeddings">Embeddings</button>
+            <button class="fchip" data-mod="tts">TTS / Audio</button>
+          </div>
+          <div class="tbl-wrap" id="modelsCatalogTable"></div>
+        </div>
+
+        <div class="card" style="margin-top:16px;">
+          <div class="card-head">
+            <h3 class="card-title">Community Free-LLM Directories Discovered</h3>
+            <span class="chip">mnfst + Free-LLM</span>
+          </div>
+          <div class="tbl-wrap" id="communityDirsTable"></div>
+        </div>
+      </section>
+
+      <!-- TAB: PROVIDERS & KEYS -->
+      <section id="tab-providers" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h3 class="card-title">Providers &amp; Free API Key Vault</h3>
+              <div class="kpi-sub">Update keys on current providers, test keys live before saving, or register a brand-new OpenAI/Gemini-compatible free provider.</div>
+            </div>
+            <button id="openAddProviderBtn" class="btn btn-filled btn-sm">+ Add New Free Provider</button>
+          </div>
+          <div class="grid-3" id="providersGrid"></div>
+        </div>
+      </section>
+
+      <!-- TAB: SERVER MANAGER -->
+      <section id="tab-manager" class="tab-panel hidden">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h3 class="card-title">Routing &amp; Core Guardrails</h3><button id="saveManagerBtn" class="btn btn-filled btn-sm">Save Settings</button></div>
+            <div class="field">
+              <label>Routing Mode</label>
+              <div class="segmented" id="routingModeSeg">
+                <button type="button" class="seg-btn" data-mode="adaptive">Adaptive</button>
+                <button type="button" class="seg-btn" data-mode="quality">Quality</button>
+                <button type="button" class="seg-btn" data-mode="resilient">Resilient</button>
+              </div>
+            </div>
+            <div class="grid-2" style="gap:10px;">
+              <div class="field"><label>Max Candidates / Request</label><input id="mgrMaxCand" type="number" min="1" max="24" class="m3-input" /></div>
+              <div class="field"><label>Default Timeout (ms)</label><input id="mgrTimeout" type="number" min="5000" max="120000" class="m3-input" /></div>
+              <div class="field"><label>Global RPM Limit (0 = off)</label><input id="mgrGlobalRpm" type="number" min="0" class="m3-input" /></div>
+              <div class="field"><label>Provider Priority (comma-sep)</label><input id="mgrPriority" class="m3-input mono" placeholder="groq,workers_ai,openrouter" /></div>
+            </div>
+            <div id="mgrSwitches"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h3 class="card-title">Endpoint Gates &amp; Quick Operations</h3></div>
+            <div class="grid-2" id="endpointSwitches" style="gap:6px 16px;"></div>
+            <hr style="border:none;border-top:1px solid var(--md-outline-variant);width:100%;" />
+            <div style="display:flex;flex-wrap:wrap;gap:8px;">
+              <button class="btn btn-tonal btn-sm" onclick="runAction('force_sync')">Sync Catalog</button>
+              <button class="btn btn-tonal btn-sm" onclick="runAction('clear_cooldowns')">Clear Cooldowns</button>
+              <button class="btn btn-tonal btn-sm" onclick="runAction('clear_dead_models')">Clear Dead Models</button>
+              <button class="btn btn-tonal btn-sm" onclick="runAction('clear_sticky_sessions')">Clear Sticky Pins</button>
+              <button class="btn btn-tonal btn-sm" onclick="runAction('flush_cache')">Flush Cache</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: WATCHDOG & BOTS -->
+      <section id="tab-watchdog" class="tab-panel hidden">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h3 class="card-title">Maintenance Bots (Sentinel · Catalog · Tuner · Supervisor)</h3>
+              <button id="runBotsBtn" class="btn btn-filled btn-sm">▶ Run All Bots</button>
+            </div>
+            <div id="botsSummary"></div>
+            <h4 class="card-title" style="margin-top:6px;">Pending Optimization Proposals</h4>
+            <div id="proposalsList"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3 class="card-title">Watchdog Subsystem Heartbeats</h3>
+              <div style="display:flex;gap:8px;">
+                <button id="runWatchdogBtn" class="btn btn-tonal btn-sm">Run Self-Heal</button>
+                <button id="reviveAllBtn" class="btn btn-outlined btn-sm">Revive All</button>
+              </div>
+            </div>
+            <div id="subsystemsList"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: CONSOLE / TOKENS / ALERTS / BACKUP -->
+      <section id="tab-console" class="tab-panel hidden">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h3 class="card-title">Live Free-AI Test Console</h3><span class="chip chip-ok">POST /v1/chat/completions</span></div>
+            <div class="grid-2" style="gap:10px;">
+              <div class="field"><label>Model</label><select id="testModelSelect" class="m3-select mono"><option value="auto">auto (Smart Router)</option></select></div>
+              <div class="field"><label>Max Tokens</label><input id="testMaxTok" type="number" class="m3-input" value="200" /></div>
+            </div>
+            <div class="field"><label>Prompt</label><textarea id="testPromptInput" class="m3-textarea">Reply with a one-sentence health confirmation and name which model answered.</textarea></div>
+            <button id="runChatTestBtn" class="btn btn-filled">Send Test Prompt</button>
+            <pre id="chatTestOut" class="mono" style="background:var(--md-surface-container-low);padding:12px;border-radius:12px;font-size:12px;overflow-x:auto;white-space:pre-wrap;margin:0;min-height:80px;"></pre>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h3 class="card-title">Virtual Client Tokens</h3><button id="createTokBtn" class="btn btn-tonal btn-sm">+ Create Token</button></div>
+            <div class="grid-3" style="gap:8px;">
+              <input id="tokLabel" class="m3-input" placeholder="Label (e.g. mobile-app)" />
+              <input id="tokGroups" class="m3-input mono" placeholder="Groups (e.g. assistant,coding)" />
+              <input id="tokRpm" type="number" class="m3-input" placeholder="RPM (e.g. 30)" value="30" />
+            </div>
+            <div id="createdTokBanner" class="chip chip-ok hidden mono" style="padding:8px 12px;border-radius:10px;word-break:break-all;white-space:normal;"></div>
+            <div class="tbl-wrap" id="tokensTable"></div>
+          </div>
+        </div>
+
+        <div class="grid-2" style="margin-top:16px;">
+          <div class="card">
+            <div class="card-head"><h3 class="card-title">Telegram &amp; Webhook Alerts</h3><button id="testAlertBtn" class="btn btn-outlined btn-sm">Send Test Alert</button></div>
+            <div class="field"><label>Telegram Bot Token (leave blank to keep existing)</label><input id="alTgToken" type="password" class="m3-input mono" placeholder="Optional new bot token" /></div>
+            <div class="grid-2" style="gap:10px;">
+              <div class="field"><label>Telegram Chat ID</label><input id="alTgChat" class="m3-input mono" /></div>
+              <div class="field"><label>Webhook URL</label><input id="alWebhook" class="m3-input mono" placeholder="https://..." /></div>
+            </div>
+            <button id="saveAlertsBtn" class="btn btn-filled btn-sm">Save Alert Settings</button>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h3 class="card-title">Cloudflare KV Backup &amp; Client Sync</h3><button id="loadBackupBtn" class="btn btn-tonal btn-sm">Inspect Backup</button></div>
+            <div id="backupInfo" class="kpi-sub">Check KV backup manifest freshness or copy synced client endpoint details.</div>
+            <pre id="backupJson" class="mono" style="background:var(--md-surface-container-low);padding:10px;border-radius:12px;font-size:11px;max-height:180px;overflow:auto;margin:0;"></pre>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MOBILE M3 BOTTOM BAR -->
+  <nav class="bottom-nav" aria-label="Mobile Navigation">
+    <button class="bnav-btn active" data-tab="overview"><span class="bnav-pill">📊</span><span class="bnav-lbl">Home</span></button>
+    <button class="bnav-btn" data-tab="scanner"><span class="bnav-pill">🛰️</span><span class="bnav-lbl">Scan</span></button>
+    <button class="bnav-btn" data-tab="providers"><span class="bnav-pill">🔑</span><span class="bnav-lbl">Keys</span></button>
+    <button class="bnav-btn" data-tab="manager"><span class="bnav-pill">⚙️</span><span class="bnav-lbl">Admin</span></button>
+    <button class="bnav-btn" data-tab="watchdog"><span class="bnav-pill">🛡️</span><span class="bnav-lbl">Bots</span></button>
+    <button class="bnav-btn" data-tab="console"><span class="bnav-pill">💬</span><span class="bnav-lbl">Test</span></button>
+  </nav>
+</div>
+
+<!-- MODAL: MANAGE PROVIDER KEYS -->
+<div id="keyModal" class="modal-backdrop">
+  <div class="modal-card">
+    <div class="card-head" style="margin-bottom:12px;">
+      <h3 class="card-title" id="keyModalTitle">Manage Provider Keys</h3>
+      <button class="btn btn-outlined btn-sm" onclick="closeModal('keyModal')">Close</button>
+    </div>
+    <div id="keyModalMeta" class="kpi-sub" style="margin-bottom:12px;"></div>
+    <div class="field">
+      <label>KV Override API Keys (one per line — overrides/prepends to Worker env secrets; leave empty to clear KV overrides)</label>
+      <textarea id="keyModalTextarea" class="m3-textarea mono" placeholder="Paste free API key(s), one per line..."></textarea>
+    </div>
+    <div class="field">
+      <label>Quick Probe Key (test a key live against provider before saving)</label>
+      <div style="display:flex;gap:8px;">
+        <input id="keyProbeInput" class="m3-input mono" placeholder="Paste single key to probe..." />
+        <button id="keyProbeBtn" class="btn btn-tonal btn-sm" type="button">Probe</button>
+      </div>
+    </div>
+    <pre id="keyProbeOut" class="mono hidden" style="background:var(--md-surface-container-low);padding:10px;border-radius:10px;font-size:12px;white-space:pre-wrap;margin-bottom:12px;"></pre>
+    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
+      <button id="keyToggleDisableBtn" class="btn btn-outlined btn-sm" type="button"></button>
+      <button id="keyDeleteCustomBtn" class="btn btn-danger btn-sm hidden" type="button">Delete Provider</button>
+      <button id="keySaveBtn" class="btn btn-filled btn-sm" type="button">Save Keys to Gateway KV</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL: ADD NEW FREE PROVIDER -->
+<div id="addProvModal" class="modal-backdrop">
+  <div class="modal-card">
+    <div class="card-head" style="margin-bottom:12px;">
+      <h3 class="card-title">Add New Free AI Provider</h3>
+      <button class="btn btn-outlined btn-sm" onclick="closeModal('addProvModal')">Close</button>
+    </div>
+    <div class="grid-2" style="gap:10px;">
+      <div class="field"><label>Provider ID (lowercase)</label><input id="npId" class="m3-input mono" placeholder="e.g. sambanova_free" /></div>
+      <div class="field"><label>Display Label</label><input id="npLabel" class="m3-input" placeholder="e.g. SambaNova Free" /></div>
+    </div>
+    <div class="field"><label>Base URL (OpenAI or Gemini v1beta)</label><input id="npBaseUrl" class="m3-input mono" placeholder="https://api.example.com/v1" /></div>
+    <div class="grid-2" style="gap:10px;">
+      <div class="field"><label>Protocol</label><select id="npProtocol" class="m3-select"><option value="openai">OpenAI-compatible (/chat/completions)</option><option value="gemini">Google Gemini (/models)</option></select></div>
+      <div class="field"><label>Default / Test Model ID</label><input id="npModel" class="m3-input mono" placeholder="e.g. Meta-Llama-3.3-70B-Instruct" /></div>
+    </div>
+    <div class="field"><label>Free API Key(s) (one per line)</label><textarea id="npKeys" class="m3-textarea mono" placeholder="Paste free API key..."></textarea></div>
+    <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:12px;"><input id="npTools" type="checkbox" checked /> Supports Tool Calling</label>
+    <pre id="npProbeOut" class="mono hidden" style="background:var(--md-surface-container-low);padding:10px;border-radius:10px;font-size:12px;white-space:pre-wrap;margin-bottom:12px;"></pre>
+    <div style="display:flex;gap:8px;justify-content:flex-end;">
+      <button id="npProbeBtn" class="btn btn-tonal btn-sm" type="button">Test Key &amp; Endpoint</button>
+      <button id="npSaveBtn" class="btn btn-filled btn-sm" type="button">Register Free Provider</button>
+    </div>
+  </div>
+</div>
+
+<div id="toastStack" class="toast-stack"></div>
+
+<script>
+const state = {
+  endpoint: '',
+  token: '',
+  status: null,
+  providers: [],
+  lastScan: null,
+  models: [],
+  manager: null,
+  maintenance: null,
+  watchdog: null,
+  tokens: [],
+  alerts: null,
+  modFilter: 'all',
+  activeModalProvider: null
+};
+
+const $ = id => document.getElementById(id);
+const escHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+
+function toast(msg, kind = 'info') {
+  const el = document.createElement('div');
+  el.className = `toast ${kind}`;
+  el.textContent = msg;
+  $('toastStack').appendChild(el);
+  setTimeout(() => el.remove(), 4200);
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(`${state.endpoint}${path}`, {
+    method: opts.method || (opts.body ? 'POST' : 'GET'),
+    headers: {
+      Authorization: `Bearer ${state.token}`,
+      ...(opts.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(opts.headers || {})
+    },
+    body: opts.body ? JSON.stringify(opts.body) : undefined
+  });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch {}
+  if (!res.ok) {
+    throw new Error(json?.error?.message || json?.message || `HTTP ${res.status}: ${text.slice(0, 140)}`);
+  }
+  return json ?? text;
+}
+
+function applyTheme(theme, accent) {
+  document.documentElement.setAttribute('data-theme', theme);
+  document.documentElement.setAttribute('data-accent', accent);
+  localStorage.setItem('sentient_m3_theme', theme);
+  localStorage.setItem('sentient_m3_accent', accent);
+}
+
+function openModal(id) { $(id).classList.add('open'); }
+function closeModal(id) { $(id).classList.remove('open'); }
+
+function switchTab(tab) {
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+  const target = $(`tab-${tab}`);
+  if (target) target.classList.remove('hidden');
+  document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+}
+
+async function authenticate(endpoint, token) {
+  state.endpoint = endpoint.trim().replace(/\/+$/, '');
+  state.token = token.trim();
+  const [st, prov] = await Promise.all([api('/v1/status'), api('/v1/admin/providers')]);
+  state.status = st;
+  state.providers = prov.providers || [];
+  state.lastScan = prov.lastScan || st.freeScan || null;
+  $('loginView').classList.add('hidden');
+  $('appShell').classList.remove('hidden');
+  $('topEndpointChip').textContent = state.endpoint.replace(/^https?:\/\//, '');
+  await refreshAll();
+}
+
+async function refreshAll() {
+  const [st, prov, models, mgr, maint, wd, toks, al] = await Promise.all([
+    api('/v1/status'),
+    api('/v1/admin/providers'),
+    api('/v1/models'),
+    api('/v1/admin/manager'),
+    api('/v1/admin/maintenance'),
+    api('/v1/admin/watchdog'),
+    api('/v1/admin/tokens'),
+    api('/v1/admin/alerts')
+  ]);
+  state.status = st;
+  state.providers = prov.providers || [];
+  state.lastScan = prov.lastScan || st.freeScan || null;
+  state.models = models.data || [];
+  state.manager = mgr.manager || st.serverManager;
+  state.maintenance = maint.maintenance;
+  state.watchdog = wd.watchdog;
+  state.tokens = toks.tokens || [];
+  state.alerts = al.alerts;
+  renderAll();
+}
+
+function renderAll() {
+  renderOverview();
+  renderScanner();
+  renderProviders();
+  renderManager();
+  renderWatchdog();
+  renderConsole();
+}
+
+function renderOverview() {
+  const st = state.status || {};
+  const t = st.telemetry || {};
+  const total = t.totalRequests || 0;
+  const ok = t.ok || 0;
+  const fail = t.fail || 0;
+  const rate = total ? ((ok / total) * 100).toFixed(1) : '100.0';
+  const activeProvs = state.providers.filter(p => p.visibleAsFree).length;
+  const totalKeys = state.providers.reduce((n, p) => n + (p.status?.totalKeys || 0), 0);
+  const neurons = st.quota?.workersAiNeuronsToday || 0;
+  const softCap = st.quota?.workersAiSoftCap || 8500;
+  const sentinelScore = state.maintenance?.bots?.sentinel?.healthScore ?? '-';
+
+  $('kpiRefreshTime').textContent = new Date().toLocaleTimeString();
+  $('principleText').innerHTML = `<strong>${escHtml(st.principle?.name || '100% Free AI for Free Use')}</strong> — ${escHtml(st.principle?.policy || 'Only verified free models active; paid & unsubscribed providers hidden.')}`;
+  $('topHealthChip').textContent = `Health ${sentinelScore}/100`;
+  $('topHealthChip').className = `chip ${sentinelScore >= 90 ? 'chip-ok' : (sentinelScore >= 70 ? 'chip-warn' : 'chip-err')}`;
+
+  const kpis = [
+    { lbl: 'Total Requests', val: total.toLocaleString(), sub: `${ok.toLocaleString()} OK · ${fail} Fail` },
+    { lbl: 'Success Rate', val: `${rate}%`, sub: `Epoch v${st.evolution?.epoch || 1}` },
+    { lbl: 'Active Free Providers', val: `${activeProvs} / ${state.providers.length}`, sub: `${totalKeys} active key slots` },
+    { lbl: 'Visible Free Models', val: state.models.length, sub: 'Paid & 402 models hidden' },
+    { lbl: 'Cache & Token Savings', val: (t.cacheHits || 0).toLocaleString(), sub: `${(st.quota?.savedTokensToday || 0).toLocaleString()} tokens saved` },
+    { lbl: 'Workers AI Neurons', val: `${neurons} / ${softCap}`, sub: `KV reads/day: ${st.quota?.kv?.readsToday || 0}` }
+  ];
+  $('kpiGrid').innerHTML = kpis.map(k => `
+    <div class="card">
+      <div class="kpi-sub">${escHtml(k.lbl)}</div>
+      <div class="kpi-val">${escHtml(k.val)}</div>
+      <div class="kpi-sub">${escHtml(k.sub)}</div>
+    </div>`).join('');
+
+  // SVG Usage Bar Chart by Group
+  const groups = Object.entries(t.byGroup || {}).sort((a, b) => (b[1].requests || 0) - (a[1].requests || 0)).slice(0, 8);
+  const maxReq = Math.max(1, ...groups.map(([, g]) => g.requests || 0));
+  $('groupBarChart').innerHTML = groups.length ? groups.map(([name, g]) => {
+    const pct = Math.max(4, Math.round(((g.requests || 0) / maxReq) * 100));
+    const okPct = g.requests ? Math.round(((g.ok || 0) / g.requests) * 100) : 100;
+    return `
+      <div style="margin-bottom:10px;">
+        <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;">
+          <span class="mono"><strong>${escHtml(name)}</strong></span>
+          <span class="kpi-sub">${g.requests} req · ${okPct}% ok · ${g.avgLatencyMs || 0}ms</span>
+        </div>
+        <div class="prog-track"><div class="prog-fill ${okPct < 85 ? 'warn' : 'ok'}" style="width:${pct}%"></div></div>
+      </div>`;
+  }).join('') : '<div class="kpi-sub">No request telemetry recorded yet.</div>';
+
+  // Donut + Resource Meters
+  const cacheRate = total ? ((t.cacheHits || 0) / total) * 100 : 0;
+  $('cacheRatioChip').textContent = `${cacheRate.toFixed(1)}% Cache Hit`;
+  const okAngle = total ? (ok / total) * 360 : 360;
+  const r = 42, c = 2 * Math.PI * r;
+  const okDash = (okAngle / 360) * c;
+  const neuronPct = Math.min(100, Math.round((neurons / softCap) * 100));
+  const kvWritePct = Math.min(100, Math.round(((st.quota?.kv?.writesToday || 0) / (st.quota?.kv?.writeLimit || 1000)) * 100));
+  $('donutAndGauges').innerHTML = `
+    <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;">
+      <svg width="110" height="110" viewBox="0 0 110 110" style="flex-shrink:0;">
+        <circle cx="55" cy="55" r="${r}" fill="none" stroke="var(--md-error-container)" stroke-width="12"/>
+        <circle cx="55" cy="55" r="${r}" fill="none" stroke="var(--md-tertiary)" stroke-width="12"
+          stroke-dasharray="${okDash} ${c}" transform="rotate(-90 55 55)" stroke-linecap="round"/>
+        <text x="55" y="59" text-anchor="middle" fill="var(--md-on-surface)" font-size="16" font-weight="800">${rate}%</text>
+      </svg>
+      <div style="flex:1;min-width:190px;display:flex;flex-direction:column;gap:10px;">
+        <div>
+          <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;"><span>Workers AI Neurons</span><span>${neuronPct}%</span></div>
+          <div class="prog-track"><div class="prog-fill ${neuronPct > 85 ? 'warn' : ''}" style="width:${neuronPct}%"></div></div>
+        </div>
+        <div>
+          <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;"><span>KV Daily Writes</span><span>${st.quota?.kv?.writesToday || 0} / ${st.quota?.kv?.writeLimit || 1000}</span></div>
+          <div class="prog-track"><div class="prog-fill ${kvWritePct > 80 ? 'warn' : 'ok'}" style="width:${kvWritePct}%"></div></div>
+        </div>
+        <div class="kpi-sub">Prompt Tokens: ${(t.promptTokens || 0).toLocaleString()} · Completion: ${(t.completionTokens || 0).toLocaleString()}</div>
+      </div>
+    </div>`;
+
+  // Leaderboard
+  const lb = (st.modelLeaderboard || []).slice(0, 10);
+  $('leaderboardTable').innerHTML = lb.length ? `
+    <table><thead><tr><th>Model</th><th>Success</th><th>Latency</th><th>Samples</th></tr></thead><tbody>
+      ${lb.map(m => `<tr>
+        <td class="mono">${escHtml(m.target)}</td>
+        <td><span class="chip ${m.ewmaSuccess >= 0.8 ? 'chip-ok' : 'chip-warn'}">${Math.round((m.ewmaSuccess || 0) * 100)}%</span></td>
+        <td class="mono">${Math.round(m.ewmaLatencyMs || 0)}ms</td>
+        <td>${m.samples || 0}</td>
+      </tr>`).join('')}
+    </tbody></table>` : '<div class="kpi-sub">No leaderboard samples yet.</div>';
+
+  // Recent Logs
+  const logs = (st.recentLogs || []).slice(0, 12);
+  $('recentLogsList').innerHTML = logs.length ? logs.map(l => `
+    <div class="log-item">
+      <div style="display:flex;justify-content:space-between;gap:8px;">
+        <span class="chip ${l.level === 'error' ? 'chip-err' : 'chip-primary'}">${escHtml(l.source || l.group)}</span>
+        <span class="kpi-sub mono">${escHtml((l.ts || '').replace('T', ' ').slice(0, 19))}</span>
+      </div>
+      <div style="margin-top:5px;">${escHtml(l.message || '')}</div>
+      ${l.detail ? `<div class="kpi-sub" style="margin-top:3px;">${escHtml(l.detail)}</div>` : ''}
+    </div>`).join('') : '<div class="kpi-sub">No recent logs.</div>';
+}
+
+function renderScanner() {
+  const scan = state.lastScan;
+  if (scan) {
+    $('lastScanMeta').textContent = `Last free scan: ${scan.scannedAt} · Sources: ${(scan.sources || []).join(', ')}`;
+    const act = scan.activeFreeProviders || [];
+    const hid = scan.hiddenProviders || [];
+    $('activeProvCountChip').textContent = `${act.length} active`;
+    $('hiddenProvCountChip').textContent = `${hid.length} hidden`;
+
+    $('activeScanTable').innerHTML = `<table><thead><tr><th>Provider</th><th>Keys</th><th>Live Models</th><th>Type</th></tr></thead><tbody>
+      ${act.map(p => `<tr>
+        <td><strong>${escHtml(p.provider)}</strong><div class="kpi-sub">${escHtml(p.label)}</div></td>
+        <td>${p.keysCount}</td>
+        <td>${p.liveModelsCount}</td>
+        <td><span class="chip chip-ok">${p.custom ? 'Custom Free' : (p.keyless ? 'Keyless' : (p.binding ? 'CF Binding' : 'Free Key'))}</span></td>
+      </tr>`).join('')}
+    </tbody></table>`;
+
+    $('hiddenScanTable').innerHTML = `<table><thead><tr><th>Provider</th><th>Reason</th><th>Detail</th></tr></thead><tbody>
+      ${hid.map(p => `<tr>
+        <td><strong>${escHtml(p.provider)}</strong></td>
+        <td><span class="chip ${p.reason === 'paid_only_blocked' || p.reason === 'unsubscribed' ? 'chip-err' : 'chip-warn'}">${escHtml(p.reason)}</span></td>
+        <td class="wrap-cell kpi-sub">${escHtml(p.detail)}</td>
+      </tr>`).join('')}
+    </tbody></table>`;
+
+    const dirs = [
+      ...(scan.communityDirectories?.mnfstProviders || []).map(d => ({ src: 'mnfst', ...d })),
+      ...(scan.communityDirectories?.freeLlmProviders || []).map(d => ({ src: 'Free-LLM', ...d }))
+    ].slice(0, 25);
+    $('communityDirsTable').innerHTML = dirs.length ? `<table><thead><tr><th>Directory</th><th>Provider</th><th>Base URL</th><th>Models</th></tr></thead><tbody>
+      ${dirs.map(d => `<tr><td><span class="chip">${escHtml(d.src)}</span></td><td>${escHtml(d.name)}</td><td class="mono">${escHtml(d.baseUrl)}</td><td>${d.modelsCount}</td></tr>`).join('')}
+    </tbody></table>` : '<div class="kpi-sub">Run a scan to load community free-LLM directories.</div>';
+  }
+
+  renderModelsCatalog();
+}
+
+function renderModelsCatalog() {
+  const q = ($('modelSearchInput').value || '').trim().toLowerCase();
+  const filtered = state.models.filter(m => {
+    const mod = m.modality || 'chat';
+    if (state.modFilter !== 'all') {
+      if (state.modFilter === 'tts') { if (mod !== 'tts' && mod !== 'audio') return false; }
+      else if (mod !== state.modFilter) return false;
+    }
+    if (q && !m.id.toLowerCase().includes(q) && !(m.provider_label || '').toLowerCase().includes(q)) return false;
+    return true;
+  });
+  $('visibleModelsCount').textContent = `${filtered.length} free models`;
+  $('modelsCatalogTable').innerHTML = `<table><thead><tr><th>Model ID</th><th>Provider</th><th>Modality</th><th>Context</th><th>Tools / Reasoning</th></tr></thead><tbody>
+    ${filtered.slice(0, 120).map(m => `<tr>
+      <td class="mono">${escHtml(m.id)}</td>
+      <td>${escHtml(m.provider_label || m.owned_by)}</td>
+      <td><span class="chip chip-primary">${escHtml(m.modality || 'chat')}</span></td>
+      <td class="mono">${(m.context_length || 0).toLocaleString()}</td>
+      <td>${m.capabilities?.tool_use ? 'Tools ' : ''}${m.reasoning ? '· Reasoning' : ''}</td>
+    </tr>`).join('')}
+  </tbody></table>`;
+}
+
+function renderProviders() {
+  $('providersGrid').innerHTML = state.providers.map(p => {
+    const st = p.status || {};
+    const vis = p.visibleAsFree;
+    const subStatus = st.subscriptionStatus || p.subscription?.status || 'active';
+    const badgeClass = vis ? 'chip-ok' : (subStatus === 'unsubscribed' ? 'chip-err' : 'chip-warn');
+    const badgeText = vis ? 'Active Free' : (subStatus === 'unsubscribed' ? 'Hidden (No Sub/402)' : (st.totalKeys === 0 ? 'Hidden (No Key)' : 'Disabled'));
+    const canKey = Boolean(p.envKey || p.isCustom);
+    return `
+      <div class="card card-high">
+        <div class="card-head">
+          <div>
+            <div style="font-weight:700;font-size:15px;">${escHtml(p.label || p.id)}</div>
+            <div class="kpi-sub mono">${escHtml(p.id)} · ${escHtml(p.protocol || 'openai')}</div>
+          </div>
+          <span class="chip ${badgeClass}">${badgeText}</span>
+        </div>
+        <div class="kpi-sub">
+          Keys: <strong>${st.availableKeys ?? 0}/${st.totalKeys ?? 0}</strong> (KV overrides: ${(p.kvKeys || []).length}) · Live models: <strong>${st.liveCatalogModels ?? 0}</strong>
+        </div>
+        ${(p.kvKeys || []).length ? `<div class="mono kpi-sub">KV: ${p.kvKeys.map(escHtml).join(', ')}</div>` : ''}
+        ${st.lastError ? `<div class="kpi-sub" style="color:var(--md-error);">Last: ${escHtml(st.lastError.slice(0, 90))}</div>` : ''}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:auto;">
+          ${canKey ? `<button class="btn btn-tonal btn-sm" onclick="openKeyModal('${escHtml(p.id)}')">Manage / Update Key</button>` : '<span class="chip">Binding / Keyless</span>'}
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function openKeyModal(id) {
+  const p = state.providers.find(x => x.id === id);
+  if (!p) return;
+  state.activeModalProvider = p;
+  $('keyModalTitle').textContent = `Manage Keys · ${p.label || p.id}`;
+  $('keyModalMeta').textContent = `ID: ${p.id} · Base URL: ${p.baseUrl || 'binding'} · KV Overrides: ${(p.kvKeys || []).length} · Total Active Keys: ${p.status?.totalKeys || 0}`;
+  $('keyModalTextarea').value = '';
+  $('keyProbeInput').value = '';
+  $('keyProbeOut').classList.add('hidden');
+  const isDis = (state.manager?.disabledProviders || []).includes(p.id);
+  $('keyToggleDisableBtn').textContent = isDis ? 'Enable Provider' : 'Disable Provider';
+  $('keyDeleteCustomBtn').classList.toggle('hidden', !p.isCustom);
+  openModal('keyModal');
+}
+
+function renderManager() {
+  const m = state.manager || {};
+  document.querySelectorAll('#routingModeSeg .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === (m.routingMode || 'adaptive')));
+  $('mgrMaxCand').value = m.maxCandidatesPerRequest ?? 24;
+  $('mgrTimeout').value = m.defaultTimeoutMs ?? 60000;
+  $('mgrGlobalRpm').value = m.globalRpmLimit ?? 0;
+  $('mgrPriority').value = (m.providerPriority || []).join(',');
+
+  const switches = [
+    ['maintenanceMode', 'Maintenance Mode (blocks public traffic)'],
+    ['forceAutoMode', 'Force Auto-Router on all requests'],
+    ['edgeCacheEnabled', 'Edge Exact-Match Cache'],
+    ['semanticCacheEnabled', 'Semantic Prompt Cache'],
+    ['secretRedactionEnabled', 'Outbound Secret Redaction Guardrail'],
+    ['loopGuardEnabled', 'Tool-Call Loop Guard'],
+    ['verifiedToolsOnly', 'Prefer Verified Tool-Calling Models'],
+    ['autoReasoningLow', 'Auto Low Reasoning Effort on Tool Calls']
+  ];
+  $('mgrSwitches').innerHTML = switches.map(([k, lbl]) => `
+    <div class="switch-row">
+      <span style="font-size:13px;">${escHtml(lbl)}</span>
+      <label class="m3-switch"><input type="checkbox" data-mgr-bool="${k}" ${m[k] ? 'checked' : ''} /><span class="m3-slider"></span></label>
+    </div>`).join('');
+
+  const eps = m.enabledEndpoints || {};
+  $('endpointSwitches').innerHTML = Object.keys(eps).map(ep => `
+    <div class="switch-row">
+      <span class="mono" style="font-size:13px;">/${escHtml(ep)}</span>
+      <label class="m3-switch"><input type="checkbox" data-ep="${escHtml(ep)}" ${eps[ep] ? 'checked' : ''} /><span class="m3-slider"></span></label>
+    </div>`).join('');
+}
+
+function renderWatchdog() {
+  const bots = state.maintenance?.bots || {};
+  const s = bots.sentinel || {};
+  const c = bots.catalog || {};
+  const sup = bots.supervisor || {};
+  $('botsSummary').innerHTML = `
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+      <span class="chip ${s.healthScore >= 90 ? 'chip-ok' : 'chip-warn'}">Sentinel: ${s.healthScore ?? '-'} / 100</span>
+      <span class="chip ${c.freeOnlyOk ? 'chip-ok' : 'chip-err'}">Catalog Free-Only: ${c.freeOnlyOk ? 'COMPLIANT' : 'LEAK'}</span>
+      <span class="chip">KV Backup Age: ${s.metrics?.backupAgeHours ?? '-'}h</span>
+      <span class="chip">Dead Models: ${s.metrics?.deadModels ?? 0}</span>
+    </div>
+    ${(sup.issues || []).length ? `<div class="chip chip-warn" style="width:100%;white-space:normal;">Issues: ${escHtml(sup.issues.join(' | '))}</div>` : '<div class="kpi-sub">All maintenance bots report healthy status.</div>'}
+  `;
+
+  const props = (state.maintenance?.proposals || []).filter(p => p.status === 'pending');
+  $('proposalsList').innerHTML = props.length ? props.map(p => `
+    <div class="log-item" style="margin-top:8px;">
+      <div><strong>${escHtml(p.kind)}</strong> · <span class="kpi-sub">${escHtml(p.reason)}</span></div>
+      <div style="display:flex;gap:8px;margin-top:8px;">
+        <button class="btn btn-filled btn-sm" onclick="resolveProp('${escHtml(p.id)}','apply')">Approve</button>
+        <button class="btn btn-outlined btn-sm" onclick="resolveProp('${escHtml(p.id)}','dismiss')">Dismiss</button>
+      </div>
+    </div>`).join('') : '<div class="kpi-sub">No pending optimization proposals.</div>';
+
+  const subs = state.watchdog?.subsystems || {};
+  $('subsystemsList').innerHTML = Object.values(subs).map(sub => `
+    <div class="switch-row">
+      <div>
+        <div class="mono" style="font-size:13px;font-weight:700;">${escHtml(sub.name)}</div>
+        <div class="kpi-sub">Errors: ${sub.consecutiveErrors || 0} consec / ${sub.totalErrors || 0} total ${sub.isolatedReason ? '· ' + escHtml(sub.isolatedReason) : ''}</div>
+      </div>
+      <span class="chip ${sub.status === 'healthy' ? 'chip-ok' : 'chip-err'}">${escHtml(sub.status)}</span>
+    </div>`).join('');
+}
+
+function renderConsole() {
+  const chatModels = state.models.filter(m => !m.modality || m.modality === 'chat' || m.modality === 'vision').slice(0, 60);
+  $('testModelSelect').innerHTML = chatModels.map(m => `<option value="${escHtml(m.id)}">${escHtml(m.id)}</option>`).join('');
+
+  $('tokensTable').innerHTML = state.tokens.length ? `<table><thead><tr><th>Label</th><th>Groups</th><th>RPM</th><th></th></tr></thead><tbody>
+    ${state.tokens.map(t => `<tr>
+      <td>${escHtml(t.label)}</td>
+      <td class="mono">${escHtml((t.allowedGroups || ['all']).join(','))}</td>
+      <td>${t.rpmLimit || '∞'}</td>
+      <td><button class="btn btn-danger btn-sm" onclick="revokeTok('${escHtml(t.id)}')">Revoke</button></td>
+    </tr>`).join('')}
+  </tbody></table>` : '<div class="kpi-sub">No scoped virtual tokens created.</div>';
+
+  if (state.alerts) {
+    $('alTgChat').value = state.alerts.telegramChatId || '';
+  }
+}
+
+async function runAction(action) {
+  try {
+    await api('/v1/admin/manager/action', { body: { action } });
+    toast(`Executed ${action}`, 'ok');
+    await refreshAll();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function resolveProp(proposalId, act) {
+  try {
+    await api(`/v1/admin/maintenance/${act}`, { body: { proposalId } });
+    toast(`Proposal ${act}d`, 'ok');
+    await refreshAll();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function revokeTok(id) {
+  try {
+    await api(`/v1/admin/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    toast('Virtual token revoked', 'ok');
+    await refreshAll();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+// Event Wiring
+$('toggleLoginEye').onclick = () => {
+  const inp = $('loginToken');
+  const show = inp.type === 'password';
+  inp.type = show ? 'text' : 'password';
+  $('toggleLoginEye').textContent = show ? 'Hide' : 'Show';
+};
+
+$('loginForm').onsubmit = async (e) => {
+  e.preventDefault();
+  $('loginErr').classList.add('hidden');
+  $('loginBtn').disabled = true;
+  $('loginBtn').textContent = 'Connecting...';
+  try {
+    const ep = $('loginEndpoint').value;
+    const tok = $('loginToken').value;
+    await authenticate(ep, tok);
+    if ($('rememberCreds').checked) {
+      localStorage.setItem('sentient_cc_endpoint', state.endpoint);
+      localStorage.setItem('sentient_cc_token', state.token);
+    } else {
+      localStorage.removeItem('sentient_cc_token');
+    }
+    toast('Authenticated to gateway', 'ok');
+  } catch (err) {
+    $('loginErr').textContent = err.message;
+    $('loginErr').classList.remove('hidden');
+  } finally {
+    $('loginBtn').disabled = false;
+    $('loginBtn').textContent = 'Authenticate & Open Command Center';
+  }
+};
+
+document.querySelectorAll('[data-tab]').forEach(btn => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
+
+$('themeToggleBtn').onclick = $('railThemeBtn').onclick = () => {
+  const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+  applyTheme(next, $('accentSelect').value);
+};
+$('accentSelect').onchange = () => applyTheme(document.documentElement.getAttribute('data-theme'), $('accentSelect').value);
+$('refreshAllBtn').onclick = () => refreshAll().then(() => toast('Refreshed', 'ok')).catch(e => toast(e.message, 'err'));
+$('logoutBtn').onclick = () => {
+  localStorage.removeItem('sentient_cc_token');
+  state.token = '';
+  $('appShell').classList.add('hidden');
+  $('loginView').classList.remove('hidden');
+};
+
+$('fabAddProvider').onclick = $('quickAddProvBtn').onclick = $('openAddProviderBtn').onclick = () => {
+  $('npProbeOut').classList.add('hidden');
+  openModal('addProvModal');
+};
+
+$('quickScanBtn').onclick = $('runFreeScanBtn').onclick = async () => {
+  try {
+    toast('Scanning free providers & verifying subscriptions...');
+    const res = await api('/v1/admin/providers/scan', { body: { probeKeys: true } });
+    state.lastScan = res.report;
+    await refreshAll();
+    switchTab('scanner');
+    toast(`Scan complete: ${res.report.activeFreeCount} free active, ${res.report.hiddenCount} hidden`, 'ok');
+  } catch (e) { toast(e.message, 'err'); }
+};
+
+$('runSyncBtn').onclick = async () => {
+  try {
+    await api('/v1/sync', { body: {} });
+    await refreshAll();
+    toast('Catalog synced & free-only filter updated', 'ok');
+  } catch (e) { toast(e.message, 'err'); }
+};
+
+$('modelSearchInput').oninput = renderModelsCatalog;
+document.querySelectorAll('#modalityChips .fchip').forEach(ch => ch.onclick = () => {
+  document.querySelectorAll('#modalityChips .fchip').forEach(x => x.classList.remove('active'));
+  ch.classList.add('active');
+  state.modFilter = ch.dataset.mod;
+  renderModelsCatalog();
+});
+
+// Key Modal Actions
+$('keyProbeBtn').onclick = async () => {
+  const p = state.activeModalProvider;
+  const apiKey = $('keyProbeInput').value.trim();
+  if (!p || !apiKey) return toast('Enter an API key to probe', 'err');
+  $('keyProbeOut').classList.remove('hidden');
+  $('keyProbeOut').textContent = 'Probing from Cloudflare edge...';
+  try {
+    const r = await api('/v1/admin/keys/probe', { body: { provider: p.id, baseUrl: p.baseUrl, protocol: p.protocol, apiKey, model: p.defaultModel } });
+    $('keyProbeOut').textContent = JSON.stringify(r, null, 2);
+  } catch (e) { $('keyProbeOut').textContent = e.message; }
+};
+
+$('keySaveBtn').onclick = async () => {
+  const p = state.activeModalProvider;
+  if (!p) return;
+  const keys = $('keyModalTextarea').value.split('\n').map(s => s.trim()).filter(Boolean);
+  try {
+    await api('/v1/admin/keys', { body: { provider: p.id, keys } });
+    closeModal('keyModal');
+    toast(`Saved ${keys.length} KV key(s) for ${p.id}`, 'ok');
+    await refreshAll();
+  } catch (e) { toast(e.message, 'err'); }
+};
+
+$('keyToggleDisableBtn').onclick = async () => {
+  const p = state.activeModalProvider;
+  if (!p) return;
+  const cur = new Set(state.manager?.disabledProviders || []);
+  if (cur.has(p.id)) cur.delete(p.id); else cur.add(p.id);
+  try {
+    await api('/v1/admin/manager', { body: { disabledProviders: [...cur] } });
+    closeModal('keyModal');
+    toast(`Updated ${p.id} availability`, 'ok');
+    await refreshAll();
+  } catch (e) { toast(e.message, 'err'); }
+};
+
+$('keyDeleteCustomBtn').onclick = async () => {
+  const p = state.activeModalProvider;
+  if (!p?.isCustom) return;
+  try {
+    await api(`/v1/admin/providers/${encodeURIComponent(p.id)}`, { method: 'DELETE' });
+    closeModal('keyModal');
+    toast(`Deleted custom provider ${p.id}`, 'ok');
+    await refreshAll();
+  } catch (e) { toast(e.message, 'err'); }
+};
+
+// New Provider Modal Actions
+$('npProbeBtn').onclick = async () => {
+  const keys = $('npKeys').value.split('\n').map(s => s.trim()).filter(Boolean);
+  if (!keys.length) return toast('Enter a free API key first', 'err');
+  $('npProbeOut').classList.remove('hidden');
+  $('npProbeOut').textContent = 'Probing endpoint & key...';
+  try {
+    const r = await api('/v1/admin/keys/probe', {
+      body: {
+        provider: $('npId').value.trim(),
+        baseUrl: $('npBaseUrl').value.trim(),
+        protocol: $('npProtocol').value,
+        apiKey: keys[0],
+        model: $('npModel').value.trim()
+      }
+    });
+    $('npProbeOut').textContent = JSON.stringify(r, null, 2);
+  } catch (e) { $('npProbeOut').textContent = e.message; }
+};
+
+$('npSaveBtn').onclick = async () => {
+  const keys = $('npKeys').value.split('\n').map(s => s.trim()).filter(Boolean);
+  try {
+    await api('/v1/admin/providers', {
+      body: {
+        id: $('npId').value.trim(),
+        label: $('npLabel').value.trim(),
+        baseUrl: $('npBaseUrl').value.trim(),
+        protocol: $('npProtocol').value,
+        defaultModel: $('npModel').value.trim(),
+        supportsTools: $('npTools').checked,
+        keys
+      }
+    });
+    closeModal('addProvModal');
+    toast('Registered new free provider!', 'ok');
+    await refreshAll();
+  } catch (e) { toast(e.message, 'err'); }
+};
+
+// Manager Save
+document.querySelectorAll('#routingModeSeg .seg-btn').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#routingModeSeg .seg-btn').forEach(x => x.classList.remove('active'));
+  b.classList.add('active');
+});
+
+$('saveManagerBtn').onclick = async () => {
+  const mode = document.querySelector('#routingModeSeg .seg-btn.active')?.dataset.mode || 'adaptive';
+  const patch = {
+    routingMode: mode,
+    maxCandidatesPerRequest: Number($('mgrMaxCand').value) || 24,
+    defaultTimeoutMs: Number($('mgrTimeout').value) || 60000,
+    globalRpmLimit: Number($('mgrGlobalRpm').value) || 0,
+    providerPriority: $('mgrPriority').value.split(',').map(s => s.trim()).filter(Boolean),
+    enabledEndpoints: {}
+  };
+  document.querySelectorAll('[data-mgr-bool]').forEach(el => { patch[el.dataset.mgrBool] = el.checked; });
+  document.querySelectorAll('[data-ep]').forEach(el => { patch.enabledEndpoints[el.dataset.ep] = el.checked; });
+  try {
+    await api('/v1/admin/manager', { body: patch });
+    toast('Server Manager settings saved', 'ok');
+    await refreshAll();
+  } catch (e) { toast(e.message, 'err'); }
+};
+
+// Watchdog & Bots
+$('runBotsBtn').onclick = () => api('/v1/admin/maintenance/run', { body: { bot: 'all' } }).then(() => refreshAll()).then(() => toast('Maintenance bots completed', 'ok')).catch(e => toast(e.message, 'err'));
+$('runWatchdogBtn').onclick = () => api('/v1/admin/watchdog/run', { body: { withAi: true } }).then(() => refreshAll()).then(() => toast('Watchdog cycle complete', 'ok')).catch(e => toast(e.message, 'err'));
+$('reviveAllBtn').onclick = () => api('/v1/admin/watchdog/revive', { body: { subsystem: 'all' } }).then(() => refreshAll()).then(() => toast('All subsystems revived', 'ok')).catch(e => toast(e.message, 'err'));
+
+// Console / Tokens / Alerts / Backup
+$('runChatTestBtn').onclick = async () => {
+  $('chatTestOut').textContent = 'Sending...';
+  try {
+    const r = await fetch(`${state.endpoint}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${state.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: $('testModelSelect').value || 'auto',
+        messages: [{ role: 'user', content: $('testPromptInput').value }],
+        max_tokens: Number($('testMaxTok').value) || 200
+      })
+    });
+    const j = await r.json();
+    const hdrs = {
+      provider: r.headers.get('x-gateway-provider'),
+      model: r.headers.get('x-gateway-model'),
+      group: r.headers.get('x-gateway-group'),
+      latencyMs: r.headers.get('x-gateway-latency-ms')
+    };
+    $('chatTestOut').textContent = `Headers: ${JSON.stringify(hdrs)}\n\nReply: ${j.choices?.[0]?.message?.content || JSON.stringify(j)}`;
+  } catch (e) { $('chatTestOut').textContent = e.message; }
+};
+
+$('createTokBtn').onclick = async () => {
+  try {
+    const groups = $('tokGroups').value.split(',').map(s => s.trim()).filter(Boolean);
+    const r = await api('/v1/admin/tokens', {
+      body: { label: $('tokLabel').value.trim() || 'client', allowedGroups: groups.length ? groups : null, rpmLimit: Number($('tokRpm').value) || 0 }
+    });
+    $('createdTokBanner').textContent = `New Token (copy now): ${r.created?.token}`;
+    $('createdTokBanner').classList.remove('hidden');
+    await refreshAll();
+  } catch (e) { toast(e.message, 'err'); }
+};
+
+$('saveAlertsBtn').onclick = async () => {
+  try {
+    const body = { telegramChatId: $('alTgChat').value.trim(), webhookUrl: $('alWebhook').value.trim() };
+    if ($('alTgToken').value.trim()) body.telegramBotToken = $('alTgToken').value.trim();
+    await api('/v1/admin/alerts', { body });
+    toast('Alerts updated', 'ok');
+  } catch (e) { toast(e.message, 'err'); }
+};
+
+$('testAlertBtn').onclick = () => api('/v1/admin/alerts/test', { body: {} }).then(r => toast(`Alert dispatched: ${JSON.stringify(r.results)}`, 'ok')).catch(e => toast(e.message, 'err'));
+$('loadBackupBtn').onclick = () => api('/v1/admin/backup').then(r => { $('backupJson').textContent = JSON.stringify(r, null, 2); }).catch(e => toast(e.message, 'err'));
+
+// Boot
+(() => {
+  const savedTheme = localStorage.getItem('sentient_m3_theme') || 'dark';
+  const savedAccent = localStorage.getItem('sentient_m3_accent') || 'indigo';
+  $('accentSelect').value = savedAccent;
+  applyTheme(savedTheme, savedAccent);
+
+  const ep = localStorage.getItem('sentient_cc_endpoint');
+  const tok = localStorage.getItem('sentient_cc_token');
+  if (ep) $('loginEndpoint').value = ep;
+  if (ep && tok) {
+    $('loginToken').value = tok;
+    authenticate(ep, tok).catch(() => {});
+  }
+})();
+</script>
+</body>
+</html>

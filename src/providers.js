@@ -1,4 +1,4 @@
-import { PROVIDER_META, REASONING_MODEL_RE } from './config.js';
+import { getProviderMeta, REASONING_MODEL_RE } from './config.js';
 
 export function sanitizeToolSchema(schema, depth = 0, defs = null) {
   if (!schema || typeof schema !== 'object' || depth > 8) return { type: 'object', properties: {} };
@@ -1734,7 +1734,7 @@ export async function callPuterChat({ model, key, payload, signal, toolCtx = nul
 }
 
 export async function callChatProvider({ env, provider, model, key, payload, signal }) {
-  const meta = PROVIDER_META[provider];
+  const meta = getProviderMeta(provider);
   if (!meta) throw new Error(`Unknown provider: ${provider}`);
   const toolCtx = normalizeInputTools(payload.tools);
   const hasTools = toolCtx.tools.length > 0;
@@ -1943,7 +1943,7 @@ export async function callChatProvider({ env, provider, model, key, payload, sig
 }
 
 export async function callImageProvider({ env, provider, model, key, prompt, size = '1024x1024', signal }) {
-  const meta = PROVIDER_META[provider];
+  const meta = getProviderMeta(provider);
   if (!meta) throw new Error(`Unknown image provider: ${provider}`);
 
   if (meta.protocol === 'workers-ai-image') {
@@ -2062,7 +2062,7 @@ export async function callImageProvider({ env, provider, model, key, prompt, siz
 }
 
 export async function callVideoProvider({ provider, model, key, prompt, signal }) {
-  const meta = PROVIDER_META[provider];
+  const meta = getProviderMeta(provider);
   if (!meta) throw new Error(`Unknown video provider: ${provider}`);
 
   if (meta.protocol === 'gemini-video') {
@@ -2108,7 +2108,7 @@ export async function callVideoProvider({ provider, model, key, prompt, signal }
 }
 
 export async function callEmbeddingsProvider({ env, provider, model, key, input, signal }) {
-  const meta = PROVIDER_META[provider];
+  const meta = getProviderMeta(provider);
   if (!meta) throw new Error(`Unknown embedding provider: ${provider}`);
   const texts = Array.isArray(input) ? input.map(String) : [String(input ?? '')];
 
@@ -2170,7 +2170,7 @@ export async function callEmbeddingsProvider({ env, provider, model, key, input,
 }
 
 export async function callAudioTranscription({ env, provider, model, key, formData, audioBytes, signal }) {
-  const meta = PROVIDER_META[provider];
+  const meta = getProviderMeta(provider);
   if (!meta) throw new Error(`Unknown audio provider: ${provider}`);
 
   if (meta.protocol === 'groq-audio') {
@@ -2210,7 +2210,7 @@ export async function callAudioTranscription({ env, provider, model, key, formDa
 }
 
 export async function callTTSProvider({ env, provider, model, key, input, voice = 'autumn', signal }) {
-  const meta = PROVIDER_META[provider];
+  const meta = getProviderMeta(provider);
   if (!meta) throw new Error(`Unknown TTS provider: ${provider}`);
 
   if (meta.protocol === 'workers-ai-tts') {

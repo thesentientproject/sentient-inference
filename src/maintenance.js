@@ -17,14 +17,15 @@
  * State lives in KV `maintenance:v1`. Bots run from the Worker's scheduled
  * handler (cadence-gated) or on demand via POST /v1/admin/maintenance/run.
  */
-import { GROUPS } from './config.js';
+import { GROUPS, FREE_ONLY_PRINCIPLE, isFreeOnlyBlockedCandidate } from './config.js';
 import {
   getStatusSnapshot,
   getServerManagerConfig,
   updateServerManagerConfig,
   getAnomalyReport,
   getSecurityAuditLog,
-  getDynamicCatalog
+  getDynamicCatalog,
+  getProviderSubscriptionStatus
 } from './state.js';
 import { emitAlert } from './alerts.js';
 
@@ -98,10 +99,8 @@ function addProposal(kind, params, reason) {
 
 function isPaidCandidate(c) {
   if (!c) return false;
-  if (c.provider === 'puter') return true;
-  if (c.provider === 'openrouter') {
-    return c.model !== 'openrouter/free' && !String(c.model).endsWith(':free');
-  }
+  if (isFreeOnlyBlockedCandidate(c.provider, c.model)) return true;
+  if (getProviderSubscriptionStatus(c.provider)?.status === 'unsubscribed') return true;
   return false;
 }
 
@@ -221,6 +220,7 @@ async function runCatalogBot(env, ctx) {
   return {
     bot: 'catalog',
     ranAt: new Date().toISOString(),
+    principle: FREE_ONLY_PRINCIPLE,
     freeOnlyOk: leaks.length === 0,
     leaks,
     duplicates,

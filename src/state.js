@@ -1,4 +1,17 @@
-import { PROVIDER_META, WEAK_TOOL_MODELS, VERIFIED_TOOL_MODELS, GROUPS, VISION_CANDIDATES, EMBEDDING_CANDIDATES, AUDIO_CANDIDATES, TTS_CANDIDATES } from './config.js';
+import {
+  PROVIDER_META,
+  FREE_ONLY_PRINCIPLE,
+  registerCustomProviders,
+  getProviderMeta,
+  getAllProvidersMeta,
+  WEAK_TOOL_MODELS,
+  VERIFIED_TOOL_MODELS,
+  GROUPS,
+  VISION_CANDIDATES,
+  EMBEDDING_CANDIDATES,
+  AUDIO_CANDIDATES,
+  TTS_CANDIDATES
+} from './config.js';
 import { isSlotResting, getSlotReqToday, getQuotaSnapshot, getKeyRpmLimit, setKeyRpmLimit, predictKeyExhaustion, getPredictedExhaustions, getUsageAnalytics, getProviderHealthReport, checkExhaustionAlerts, getAlertHistory, recordAnalytics, getAnalyticsHistory, setProviderBudget, recordBudgetUsage, getBudgetStatus, shouldDowngradeModel, setGlobalDailyBudget, getBudgetAlerts , kvWriteMaybe, noteKvRead } from './quota.js';
 
 const cooldowns = new Map();
@@ -54,6 +67,9 @@ let dynamicCatalog = {
 };
 
 let customKeysCache = {}; // provider -> string[]
+let customProvidersMap = {}; // providerId -> { id, label, protocol, baseUrl, defaultModel, supportsTools, freeTier, createdAt, updatedAt }
+const providerSubscriptionStatus = {}; // provider -> { status: 'active'|'unsubscribed'|'no_keys'|'error', code, reason, updatedAt }
+let freeScanReport = null;
 let virtualTokens = {};   // tokenString -> { id, label, allowedGroups, rpmLimit, createdAt, revoked }
 const tokenRateBuckets = new Map(); // tokenId -> { windowStart, count }
 const recentLogs = []; // ring buffer (max 25 entries)
@@ -204,8 +220,8 @@ export async function hydrateFromKV(env) {
   if (!env?.GATEWAY_KV) return;
   if (Date.now() - kvLoadedAt < KV_REFRESH_MS) return;
   try {
-    noteKvRead(12);
-    const [catRaw, keysRaw, deadRaw, telRaw, tokRaw, mgrRaw, evRaw, schedRaw, pubRaw, logsRaw, wdRaw, soulRaw] = await Promise.all([
+    noteKvRead(14);
+    const [catRaw, keysRaw, deadRaw, telRaw, tokRaw, mgrRaw, evRaw, schedRaw, pubRaw, logsRaw, wdRaw, soulRaw, provRaw, scanRaw] = await Promise.all([
       env.GATEWAY_KV.get('catalog:v1', 'json'),
       env.GATEWAY_KV.get('keys:custom:v1', 'json'),
       env.GATEWAY_KV.get('deadmodels:v1', 'json'),
@@ -217,8 +233,22 @@ export async function hydrateFromKV(env) {
       env.GATEWAY_KV.get('publishprep:v1', 'json'),
       env.GATEWAY_KV.get('logs:v1', 'json'),
       env.GATEWAY_KV.get('watchdog:v1', 'json'),
-      env.GATEWAY_KV.get('soul:v1', 'json')
+      env.GATEWAY_KV.get('soul:v1', 'json'),
+      env.GATEWAY_KV.get('providers:custom:v1', 'json'),
+      env.GATEWAY_KV.get('freescan:v1', 'json')
     ]);
+    if (provRaw && typeof provRaw === 'object') {
+      customProvidersMap = provRaw;
+      registerCustomProviders(customProvidersMap);
+    }
+    if (scanRaw && typeof scanRaw === 'object') {
+      freeScanReport = scanRaw;
+      for (const p of (scanRaw.hiddenProviders || [])) {
+        if (p?.provider && p.reason === 'unsubscribed') {
+          providerSubscriptionStatus[p.provider] = { status: 'unsubscribed', code: p.status || 402, reason: p.detail || 'No active subscription/free tier', updatedAt: scanRaw.scannedAt };
+        }
+      }
+    }
     if (soulRaw && typeof soulRaw === 'object') {
       if (soulRaw.policies) soulPolicies = { ...soulPolicies, ...soulRaw.policies };
       if (soulRaw.plans && typeof soulRaw.plans === 'object') soulPlansMap = soulRaw.plans;
@@ -866,6 +896,118 @@ export function clearExpiredDeadModelsForProvider(provider, liveIds) {
   }
 }
 
+export function getCustomProvidersSnapshot() {
+  return { ...customProvidersMap };
+}
+
+export async function upsertCustomProvider(env, spec = {}) {
+  const id = String(spec.id || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  if (!id || id.length < 2 || id.length > 32) {
+    throw new Error('Provider id must be 2–32 lowercase alphanumeric/hyphen/underscore chars');
+  }
+  if (id === 'puter') {
+    throw new Error(`Blocked by ${FREE_ONLY_PRINCIPLE.name}: paid user-pays providers are not allowed`);
+  }
+  const baseUrl = String(spec.baseUrl || '').trim().replace(/\/+$/, '');
+  if (!/^https:\/\/[a-z0-9.-]+/i.test(baseUrl)) {
+    throw new Error('Provider baseUrl must start with https://');
+  }
+  const protocol = spec.protocol === 'gemini' ? 'gemini' : 'openai';
+  const entry = {
+    id,
+    label: String(spec.label || id).trim().slice(0, 64),
+    protocol,
+    baseUrl,
+    envKey: spec.envKey ? String(spec.envKey).trim() : `CUSTOM_${id.toUpperCase()}_KEYS`,
+    defaultModel: String(spec.defaultModel || '').trim().slice(0, 120),
+    supportsTools: spec.supportsTools !== false,
+    supportsReasoningEffort: Boolean(spec.supportsReasoningEffort),
+    timeoutMs: Math.min(60000, Math.max(3000, Number(spec.timeoutMs) || 20000)),
+    freeTier: true,
+    custom: true,
+    createdAt: customProvidersMap[id]?.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  };
+  customProvidersMap[id] = entry;
+  registerCustomProviders(customProvidersMap);
+  if (env?.GATEWAY_KV) {
+    await env.GATEWAY_KV.put('providers:custom:v1', JSON.stringify(customProvidersMap));
+    kvLoadedAt = Date.now();
+  }
+  if (Array.isArray(spec.keys) && spec.keys.length) {
+    await setCustomProviderKeys(env, id, spec.keys);
+  } else if (typeof spec.apiKey === 'string' && spec.apiKey.trim()) {
+    await setCustomProviderKeys(env, id, [spec.apiKey.trim()]);
+  }
+  delete providerSubscriptionStatus[id];
+  return entry;
+}
+
+export async function deleteCustomProvider(env, id) {
+  const cleanId = String(id || '').trim().toLowerCase();
+  if (!customProvidersMap[cleanId]) return false;
+  delete customProvidersMap[cleanId];
+  registerCustomProviders(customProvidersMap);
+  delete customKeysCache[cleanId];
+  delete providerSubscriptionStatus[cleanId];
+  if (env?.GATEWAY_KV) {
+    await Promise.all([
+      env.GATEWAY_KV.put('providers:custom:v1', JSON.stringify(customProvidersMap)),
+      env.GATEWAY_KV.put('keys:custom:v1', JSON.stringify(customKeysCache))
+    ]);
+    kvLoadedAt = Date.now();
+  }
+  return true;
+}
+
+export function setProviderSubscriptionStatus(provider, info = {}) {
+  if (!provider) return;
+  providerSubscriptionStatus[provider] = {
+    status: info.status || 'active',
+    code: info.code ?? null,
+    reason: info.reason ? String(info.reason).slice(0, 160) : null,
+    updatedAt: new Date().toISOString()
+  };
+}
+
+export function getProviderSubscriptionStatus(provider) {
+  return providerSubscriptionStatus[provider] || null;
+}
+
+export async function setFreeScanReport(env, report) {
+  freeScanReport = report;
+  if (env?.GATEWAY_KV) {
+    try {
+      await env.GATEWAY_KV.put('freescan:v1', JSON.stringify(report));
+    } catch {}
+  }
+}
+
+export function getFreeScanReport() {
+  return freeScanReport;
+}
+
+export function isProviderVisibleAsFree(env, provider) {
+  const p = String(provider || '').trim().toLowerCase();
+  const meta = getProviderMeta(p);
+  if (!meta) return false;
+  if (p === 'puter') return false;
+  if ((serverManagerConfig.disabledProviders || []).includes(p)) return false;
+  if (meta.bindingKey) return Boolean(env?.[meta.bindingKey]);
+  if (meta.keyless) return true;
+  const keys = parseKeysForProvider(env, p);
+  if (!keys.length) return false;
+  const sub = providerSubscriptionStatus[p];
+  if (sub && sub.status === 'unsubscribed') return false;
+  // If provider has no working keys left (all keys in 401/402/403 cooldown), hide its models
+  const activeNonAuthCooldown = keys.some((_, idx) => {
+    const c = cooldowns.get(keySlotId(p, idx));
+    if (!c || Date.now() >= c.until) return true;
+    return c.status !== 401 && c.status !== 402 && c.status !== 403;
+  });
+  return activeNonAuthCooldown;
+}
+
 export function getCustomKeysSnapshot() {
   const out = {};
   for (const [prov, arr] of Object.entries(customKeysCache)) {
@@ -875,8 +1017,12 @@ export function getCustomKeysSnapshot() {
 }
 
 export async function setCustomProviderKeys(env, provider, keysArray) {
-  if (!PROVIDER_META[provider] || !PROVIDER_META[provider].envKey) {
+  const meta = getProviderMeta(provider);
+  if (!meta || (!meta.envKey && !meta.custom)) {
     throw new Error(`Provider ${provider} does not accept API keys`);
+  }
+  if (provider === 'puter') {
+    throw new Error(`Blocked by ${FREE_ONLY_PRINCIPLE.name}: Puter keys are not accepted`);
   }
   const cleaned = (Array.isArray(keysArray) ? keysArray : [])
     .map(k => String(k).trim())
@@ -884,6 +1030,12 @@ export async function setCustomProviderKeys(env, provider, keysArray) {
 
   if (cleaned.length) customKeysCache[provider] = cleaned;
   else delete customKeysCache[provider];
+
+  // Clear auth/subscription cooldowns & unsubscribed flag when keys are updated
+  for (const k of [...cooldowns.keys()]) {
+    if (k.startsWith(`${provider}#`)) cooldowns.delete(k);
+  }
+  delete providerSubscriptionStatus[provider];
 
   if (env?.GATEWAY_KV) {
     await env.GATEWAY_KV.put('keys:custom:v1', JSON.stringify(customKeysCache));
@@ -893,13 +1045,14 @@ export async function setCustomProviderKeys(env, provider, keysArray) {
 }
 
 export function parseKeysForProvider(env, provider) {
-  const meta = PROVIDER_META[provider];
+  const meta = getProviderMeta(provider);
   if (!meta) return [];
+  if (provider === 'puter') return [];
   if (meta.bindingKey) return env?.[meta.bindingKey] ? ['binding'] : [];
   if (meta.keyless) return ['keyless'];
 
   const envKeys = (() => {
-    const raw = env?.[meta.envKey];
+    const raw = meta.envKey ? env?.[meta.envKey] : null;
     if (!raw) return [];
     if (Array.isArray(raw)) return raw.filter(Boolean);
     const trimmed = String(raw).trim();
@@ -943,6 +1096,7 @@ export function markKeyResult(provider, index, { ok, status, error, latencyMs, r
     s.lastLatencyMs = latencyMs ?? s.lastLatencyMs;
     stats.set(provider, s);
     cooldowns.delete(keySlotId(provider, index));
+    setProviderSubscriptionStatus(provider, { status: 'active', code: 200 });
     return;
   }
 
@@ -952,7 +1106,7 @@ export function markKeyResult(provider, index, { ok, status, error, latencyMs, r
   s.lastLatencyMs = latencyMs ?? s.lastLatencyMs;
   stats.set(provider, s);
 
-  if (PROVIDER_META[provider]?.bindingKey && status !== 429) {
+  if (getProviderMeta(provider)?.bindingKey && status !== 429) {
     return;
   }
   // 400/413/404/410/422 are payload/model-level errors, not key-wide outages
@@ -986,6 +1140,9 @@ export function markKeyResult(provider, index, { ok, status, error, latencyMs, r
   }
 
   cooldowns.set(id, { until: Date.now() + cooldownMs, reason, status });
+  if (status === 402 || status === 401 || status === 403) {
+    setProviderSubscriptionStatus(provider, { status: 'unsubscribed', code: status, reason });
+  }
 }
 
 export function pickAvailableKeys(env, provider) {
@@ -1524,8 +1681,10 @@ export function shouldAutoSyncCatalog() {
 }
 
 export function getStatusSnapshot(env) {
+  const allMeta = getAllProvidersMeta();
   const providers = {};
-  for (const provider of Object.keys(PROVIDER_META)) {
+  for (const [provider, meta] of Object.entries(allMeta)) {
+    if (provider === 'puter') continue;
     const keys = parseKeysForProvider(env, provider);
     const activeSlots = keys.filter((_, i) => !isKeyOnCooldown(provider, i)).length;
     const activeCooldowns = [];
@@ -1541,8 +1700,17 @@ export function getStatusSnapshot(env) {
       }
     });
     const st = stats.get(provider) || { ok: 0, fail: 0, lastStatus: null, lastError: null, lastLatencyMs: null };
+    const sub = getProviderSubscriptionStatus(provider);
     providers[provider] = {
-      label: PROVIDER_META[provider].label,
+      label: meta.label,
+      protocol: meta.protocol,
+      baseUrl: meta.baseUrl || null,
+      custom: Boolean(meta.custom),
+      keyless: Boolean(meta.keyless),
+      binding: Boolean(meta.bindingKey),
+      visibleAsFree: isProviderVisibleAsFree(env, provider),
+      subscriptionStatus: sub?.status || (keys.length ? 'active' : 'no_keys'),
+      subscriptionReason: sub?.reason || null,
       totalKeys: keys.length,
       availableKeys: activeSlots,
       kvKeysCount: (customKeysCache[provider] || []).length,
@@ -1566,10 +1734,13 @@ export function getStatusSnapshot(env) {
 
   return {
     now: new Date().toISOString(),
+    principle: FREE_ONLY_PRINCIPLE,
     bindings: {
       workersAI: Boolean(env?.AI),
       kvState: Boolean(env?.GATEWAY_KV)
     },
+    customProviders: getCustomProvidersSnapshot(),
+    freeScan: getFreeScanReport(),
     serverManager: getServerManagerConfig(),
     renderBridge: getRenderBridgeStatus(env),
     evolution: {

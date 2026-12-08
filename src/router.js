@@ -2,6 +2,8 @@ import {
   GROUPS,
   MODEL_ALIASES,
   PROVIDER_META,
+  getProviderMeta,
+  isFreeOnlyBlockedCandidate,
   VISION_CANDIDATES,
   EMBEDDING_CANDIDATES,
   AUDIO_CANDIDATES,
@@ -19,6 +21,8 @@ import {
   pickAvailableKeys,
   markKeyResult,
   getDynamicCatalog,
+  getCustomProvidersSnapshot,
+  getProviderSubscriptionStatus,
   isModelDead,
   markModelDead,
   getSessionPin,
@@ -376,9 +380,11 @@ export function analyzeRequestIntent(payload, group) {
 }
 
 function candidateMatchesIntent(cand, intent, minContextOverride = 0) {
-  const meta = PROVIDER_META[cand.provider];
+  if (isFreeOnlyBlockedCandidate(cand.provider, cand.model)) return false;
+  const meta = getProviderMeta(cand.provider);
   if (!meta) return false;
   if (isModelDead(cand.provider, cand.model)) return false;
+  if (getProviderSubscriptionStatus(cand.provider)?.status === 'unsubscribed') return false;
 
   if (intent.hasImages && !isVisionModel(cand.provider, cand.model)) {
     return false;
@@ -545,6 +551,15 @@ export function resolveCandidates(requestedModel, forcedGroup = null, intent = n
       }
     }
 
+    if (groupKey === 'assistant' || groupKey === 'coding' || groupKey === 'agent') {
+      for (const cp of Object.values(getCustomProvidersSnapshot())) {
+        const mod = cp.defaultModel || dyn.liveProviderModels?.[cp.id]?.[0];
+        if (mod && !base.some(c => c.provider === cp.id && c.model === mod)) {
+          base.push({ provider: cp.id, model: mod });
+        }
+      }
+    }
+
     if (wantsPermissiveRouting(payloadForAuto)) {
       const extra = [];
       for (const c of PERMISSIVE_FREE_CANDIDATES) {
@@ -608,9 +623,8 @@ export function resolveCandidates(requestedModel, forcedGroup = null, intent = n
     // Free-only policy: paid direct ids are not routed — Puter (user-pays
     // provider) entirely, and OpenRouter per-token models (everything
     // except :free variants and the openrouter/free pseudo-model).
-    const isPaidDirect = prov === 'puter'
-      || (prov === 'openrouter' && mod !== 'openrouter/free' && !mod.endsWith(':free'));
-    if (PROVIDER_META[prov] && !isPaidDirect) {
+    const isPaidDirect = isFreeOnlyBlockedCandidate(prov, mod);
+    if (getProviderMeta(prov) && !isPaidDirect) {
       const directList = [{ provider: prov, model: mod }, ...GROUPS.assistant.candidates.filter(c => !isModelDead(c.provider, c.model))];
       return {
         group: 'direct',
@@ -623,7 +637,7 @@ export function resolveCandidates(requestedModel, forcedGroup = null, intent = n
   if (slashIdx > 0) {
     const prov = raw.slice(0, slashIdx);
     const mod = raw.slice(slashIdx + 1);
-    if (PROVIDER_META[prov] && prov !== 'openrouter' && prov !== 'puter') {
+    if (getProviderMeta(prov) && !isFreeOnlyBlockedCandidate(prov, mod) && prov !== 'openrouter') {
       const directList = [{ provider: prov, model: mod }, ...GROUPS.assistant.candidates];
       return {
         group: 'direct',
@@ -760,6 +774,15 @@ export async function routeChatCompletion({
       continue;
     }
 
+    if (isFreeOnlyBlockedCandidate(cand.provider, cand.model)) {
+      attempts.push({ provider: cand.provider, model: cand.model, skipped: 'free_only_blocked' });
+      continue;
+    }
+    if (getProviderSubscriptionStatus(cand.provider)?.status === 'unsubscribed') {
+      attempts.push({ provider: cand.provider, model: cand.model, skipped: 'unsubscribed_hidden' });
+      continue;
+    }
+
     // If this is the pinned session candidate, prioritize the pinned key slot first
     if (pin && pin.provider === cand.provider && pin.model === cand.model) {
       const pinPos = keySlots.findIndex(s => s.index === pin.slotIndex);
@@ -776,7 +799,7 @@ export async function routeChatCompletion({
     // enforced by `controller.abort()`.
     const baseCandTimeout = isStreamRequest
       ? effectiveTimeout
-      : Math.min(effectiveTimeout, PROVIDER_META[cand.provider]?.timeoutMs || effectiveTimeout);
+      : Math.min(effectiveTimeout, getProviderMeta(cand.provider)?.timeoutMs || effectiveTimeout);
     let deadlineHit = false;
     const candidatesLeft = cappedCandidates.length - candIdx;
     for (let k = 0; k < maxKeysForProvider; k++) {

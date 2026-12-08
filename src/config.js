@@ -3,6 +3,45 @@
  * Secrets come from Cloudflare Worker env bindings and optional KV overrides.
  */
 
+export const FREE_ONLY_PRINCIPLE = Object.freeze({
+  id: 'free_ai_only_v1',
+  immutable: true,
+  name: '100% Free AI for Free Use',
+  policy: 'Constant and never-changing principle: route and expose ONLY verified free models. Block paid-only providers and hide all paid or unsubscribed models when no active free tier or valid subscription key is found.',
+  blockedPaidProviders: ['puter'],
+  requireFreeTagProviders: ['openrouter', 'xkiro'],
+  hideUnsubscribedProviders: true
+});
+
+export const CUSTOM_PROVIDER_REGISTRY = {};
+
+export function registerCustomProviders(map = {}) {
+  for (const k of Object.keys(CUSTOM_PROVIDER_REGISTRY)) delete CUSTOM_PROVIDER_REGISTRY[k];
+  for (const [id, meta] of Object.entries(map || {})) {
+    if (id && meta && typeof meta === 'object' && id !== 'puter') {
+      CUSTOM_PROVIDER_REGISTRY[id] = meta;
+    }
+  }
+}
+
+export function getProviderMeta(provider) {
+  return PROVIDER_META[provider] || CUSTOM_PROVIDER_REGISTRY[provider] || null;
+}
+
+export function getAllProvidersMeta() {
+  return { ...PROVIDER_META, ...CUSTOM_PROVIDER_REGISTRY };
+}
+
+export function isFreeOnlyBlockedCandidate(provider, model = '') {
+  const p = String(provider || '').trim().toLowerCase();
+  const m = String(model || '').trim().toLowerCase();
+  if (!p) return true;
+  if (p === 'puter') return true;
+  if (p === 'openrouter' && m && m !== 'openrouter/free' && !m.endsWith(':free')) return true;
+  if (p === 'xkiro' && m && !m.endsWith(':free')) return true;
+  return false;
+}
+
 // Uncensored / abliterated (Heretic-style) fine-tunes — PAID SOURCES REMOVED
 // (free-only server policy): the Puter Heretic/Abliterated line and the
 // OpenRouter paid Dolphin/Cydonia/Lunaris/MythoMax candidates were removed
@@ -320,7 +359,7 @@ export function modelSupportsReasoning(provider, model = '') {
   if (!m) return false;
   if (provider === 'gemini') return /gemini-(2\.5|3)/.test(m);
   if (REASONING_MODEL_RE.test(m)) return true;
-  const meta = PROVIDER_META[provider];
+  const meta = getProviderMeta(provider);
   return Boolean(meta?.supportsReasoningEffort) && /(gpt-oss|qwen|deepseek|glm|kimi|nemotron|gemini)/.test(m);
 }
 
@@ -505,5 +544,61 @@ export const PROVIDER_META = {
     protocol: 'groq-tts',
     baseUrl: 'https://api.groq.com/openai/v1',
     envKey: 'GROQ_KEYS'
+  },
+  sealion: {
+    label: 'SEA-LION (AI Singapore)',
+    protocol: 'openai',
+    baseUrl: 'https://api.sea-lion.ai/v1',
+    envKey: 'SEALION_KEYS',
+    supportsTools: true,
+    timeoutMs: 15000
+  },
+  cerebras: {
+    label: 'Cerebras Inference',
+    protocol: 'openai',
+    baseUrl: 'https://api.cerebras.ai/v1',
+    envKey: 'CEREBRAS_KEYS',
+    supportsTools: true,
+    timeoutMs: 15000
+  },
+  sambanova: {
+    label: 'SambaNova Cloud',
+    protocol: 'openai',
+    baseUrl: 'https://api.sambanova.ai/v1',
+    envKey: 'SAMBANOVA_KEYS',
+    supportsTools: true,
+    timeoutMs: 15000
+  },
+  together: {
+    label: 'Together AI',
+    protocol: 'openai',
+    baseUrl: 'https://api.together.xyz/v1',
+    envKey: 'TOGETHER_KEYS',
+    supportsTools: true,
+    timeoutMs: 15000
+  },
+  hyperbolic: {
+    label: 'Hyperbolic',
+    protocol: 'openai',
+    baseUrl: 'https://api.hyperbolic.xyz/v1',
+    envKey: 'HYPERBOLIC_KEYS',
+    supportsTools: false,
+    timeoutMs: 15000
+  },
+  huggingface: {
+    label: 'HuggingFace Inference Router',
+    protocol: 'openai',
+    baseUrl: 'https://router.huggingface.co/v1',
+    envKey: 'HF_KEYS',
+    supportsTools: true,
+    timeoutMs: 20000
+  },
+  zai: {
+    label: 'Z.ai (GLM Free)',
+    protocol: 'openai',
+    baseUrl: 'https://api.z.ai/api/paas/v4',
+    envKey: 'ZAI_KEYS',
+    supportsTools: true,
+    timeoutMs: 20000
   }
 };

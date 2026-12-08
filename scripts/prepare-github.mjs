@@ -73,7 +73,7 @@ function loadKnownSecrets() {
   return [...known];
 }
 
-const TEXT_EXT = new Set(['.js', '.mjs', '.json', '.md', '.txt', '.yml', '.yaml', '.toml', '.example', '.gitignore', '.env']);
+const TEXT_EXT = new Set(['.js', '.mjs', '.json', '.md', '.txt', '.yml', '.yaml', '.toml', '.example', '.gitignore', '.env', '.html', '.css']);
 
 function walk(dir, base = dir, out = []) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -108,10 +108,21 @@ if (existsSync(join(ROOT, 'render'))) {
   console.log(`  render/    ${readdirSync(join(OUT, 'render')).length} files`);
 }
 
+// 1c. Localhost Material 3 Command Center UI
+if (existsSync(join(ROOT, 'command-center'))) {
+  mkdirSync(join(OUT, 'command-center'), { recursive: true });
+  for (const f of walk(join(ROOT, 'command-center'))) {
+    mkdirSync(dirname(join(OUT, 'command-center', f.rel)), { recursive: true });
+    copyFileSync(f.abs, join(OUT, 'command-center', f.rel));
+  }
+  console.log(`  command-center/ ${readdirSync(join(OUT, 'command-center')).length} files`);
+}
+
 // 2. Scripts (drop the deploy/backup helpers that need live credentials by default?
 //    they read from env now, so keep them — but flag the two that talk to Cloudflare)
 const KEEP_SCRIPTS = new Set([
   'bundle.mjs',
+  'command-center.mjs',
   'deploy-and-backup.mjs',
   'backup-to-cloudflare.mjs',
   'puter-auth.mjs',
@@ -196,6 +207,7 @@ writeFileSync(join(OUT, 'package.json'), JSON.stringify({
   description: 'Unified free-tier AI gateway for Cloudflare Workers — smart routing across 20+ providers with RPM limits, budget caps, analytics, caching, A/B testing and Puter.js frontier-model fallback.',
   scripts: {
     start: 'node render/server.mjs',
+    'command-center': 'node scripts/command-center.mjs',
     bundle: 'node scripts/bundle.mjs',
     deploy: 'node scripts/deploy-and-backup.mjs',
     backup: 'node scripts/backup-to-cloudflare.mjs',

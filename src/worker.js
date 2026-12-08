@@ -6,6 +6,10 @@ import {
   AUDIO_CANDIDATES,
   TTS_CANDIDATES,
   PROVIDER_META,
+  FREE_ONLY_PRINCIPLE,
+  getProviderMeta,
+  getAllProvidersMeta,
+  isFreeOnlyBlockedCandidate,
   getModelMaxContext,
   modelSupportsReasoning,
   looksUncensoredPrompt
@@ -16,6 +20,13 @@ import {
   hydrateFromKV,
   setCustomProviderKeys,
   getCustomKeysSnapshot,
+  upsertCustomProvider,
+  deleteCustomProvider,
+  getCustomProvidersSnapshot,
+  isProviderVisibleAsFree,
+  getFreeScanReport,
+  getProviderSubscriptionStatus,
+  setProviderSubscriptionStatus,
   isModelDead,
   shouldAutoSyncCatalog,
   recordTelemetry,
@@ -97,7 +108,7 @@ import {
   injectPersonaSystem
 } from './router.js';
 import { runMaintenanceBots, getMaintenanceSnapshot, applyMaintenanceProposal, dismissMaintenanceProposal } from './maintenance.js';
-import { syncDynamicCatalog, hydrateCatalogFromCache } from './sync.js';
+import { syncDynamicCatalog, hydrateCatalogFromCache, scanFreeProviders } from './sync.js';
 import { renderDashboardHTML } from './dashboard.js';
 import { executeStructuredJson } from './structured.js';
 import { handleMCPRequest } from './mcp.js';
@@ -406,7 +417,7 @@ console.log('Redeploy with:  node ' + join(OUT, '.deploy', 'worker-bundled.js') 
 }
 
 function modalityForProvider(provider, fallback = 'chat') {
-  const proto = String(PROVIDER_META[provider]?.protocol || '');
+  const proto = String(getProviderMeta(provider)?.protocol || '');
   if (/image/.test(proto)) return 'image';
   if (/video/.test(proto)) return 'video';
   if (/embed/.test(proto)) return 'embeddings';
@@ -415,29 +426,33 @@ function modalityForProvider(provider, fallback = 'chat') {
   return fallback;
 }
 
-function buildModelsList() {
+function buildModelsList(env = null) {
   const created = Math.floor(Date.now() / 1000);
   const items = [];
   const seen = new Set();
 
   const pushModel = (provider, model, extra = {}) => {
     if (!provider || !model) return;
+    if (isFreeOnlyBlockedCandidate(provider, model)) return;
+    if (env && !isProviderVisibleAsFree(env, provider)) return;
     const id = `${provider}:${model}`;
     if (seen.has(id) || isModelDead(provider, model)) return;
     seen.add(id);
+    const meta = getProviderMeta(provider);
     const reasoning = modelSupportsReasoning(provider, model);
     items.push({
       id,
       object: 'model',
       created,
       owned_by: provider,
-      provider_label: PROVIDER_META[provider]?.label || provider,
+      provider_label: meta?.label || provider,
+      free_only: true,
       context_length: getModelMaxContext(provider, model),
       max_output_tokens: extra.max_output_tokens || 8192,
       ...extra,
       reasoning,
       supports_reasoning_effort: reasoning,
-      capabilities: { reasoning, tool_use: Boolean(PROVIDER_META[provider]?.supportsTools) },
+      capabilities: { reasoning, tool_use: Boolean(meta?.supportsTools) },
       ...(reasoning ? { supported_reasoning_levels: ['low', 'medium', 'high'] } : {})
     });
   };
@@ -450,6 +465,7 @@ function buildModelsList() {
     owned_by: 'gateway-auto',
     description: 'Smart Auto-Router — automatically selects the optimal free model, tools, and skills per query.',
     section: 'Auto Mode',
+    free_only: true,
     context_length: 128000,
     max_output_tokens: 16384,
     reasoning: true,
@@ -459,7 +475,7 @@ function buildModelsList() {
   });
   seen.add('auto');
 
-  // List all free curated chat/coding/reasoning/vision/media models across every provider
+  // List all free curated chat/coding/reasoning/vision/media models across active free providers
   for (const [groupId, group] of Object.entries(GROUPS)) {
     const { candidates } = resolveCandidates(groupId, groupId);
     for (const c of candidates) {
@@ -474,10 +490,16 @@ function buildModelsList() {
   for (const c of AUDIO_CANDIDATES) pushModel(c.provider, c.model, { modality: 'audio', max_output_tokens: 0 });
   for (const c of TTS_CANDIDATES) pushModel(c.provider, c.model, { modality: 'tts', max_output_tokens: 0 });
 
-  // List all dynamically synced free models across every connected provider
+  // Custom KV free providers' configured default models
   const dyn = getDynamicCatalog();
+  for (const cp of Object.values(getCustomProvidersSnapshot())) {
+    const mod = cp.defaultModel || dyn.liveProviderModels?.[cp.id]?.[0];
+    if (mod) pushModel(cp.id, mod, { modality: 'chat' });
+  }
+
+  // List all dynamically synced free models across active free providers (paid/unsubscribed hidden)
   for (const [prov, models] of Object.entries(dyn.liveProviderModels || {})) {
-    if (prov === 'puter') continue; // paid (user-pays) catalog removed under free-only policy
+    if (prov === 'puter') continue;
     const modality = modalityForProvider(prov);
     for (const m of models || []) {
       pushModel(prov, m, { modality, ...(modality === 'chat' ? {} : { max_output_tokens: 0 }) });
@@ -485,11 +507,8 @@ function buildModelsList() {
   }
   for (const m of dyn.discoveredFreeModels?.openrouter || []) pushModel('openrouter', m, { modality: 'chat' });
   for (const m of dyn.discoveredFreeModels?.xkiro || []) pushModel('xkiro', m, { modality: 'chat' });
-  for (const m of dyn.discoveredFreeModels?.github || []) pushModel('github', m, { modality: 'chat' });
 
-  // Puter (paid/user-pays) catalog intentionally not listed: free-only server.
-
-  return { object: 'list', data: items };
+  return { object: 'list', principle: FREE_ONLY_PRINCIPLE, data: items };
 }
 
 function applySkillToPayload(request, body, forcedGroup) {
@@ -1485,6 +1504,7 @@ export default {
         service: 'unified-ai-gateway',
         runtime: 'cloudflare-workers',
         alwaysOn: true,
+        principle: FREE_ONLY_PRINCIPLE,
         bindings: {
           workersAI: Boolean(env?.AI),
           kvState: Boolean(env?.GATEWAY_KV)
@@ -1596,12 +1616,12 @@ export default {
     }
 
     if (request.method === 'GET' && path === '/v1/models') {
-      return jsonResponse(buildModelsList());
+      return jsonResponse(buildModelsList(env));
     }
 
     if (request.method === 'GET' && path.startsWith('/v1/models/')) {
       const reqId = decodeURIComponent(path.slice('/v1/models/'.length));
-      const found = buildModelsList().data.find(m => m.id === reqId);
+      const found = buildModelsList(env).data.find(m => m.id === reqId);
       if (!found) {
         return jsonResponse({ error: { message: `Model not found: ${reqId}`, type: 'invalid_request_error', param: 'model', code: 'model_not_found' } }, 404);
       }
@@ -1614,14 +1634,15 @@ export default {
 
     if (request.method === 'POST' && path === '/v1/sync') {
       if (!authCtx.isAdmin) return jsonResponse({ error: { message: 'Admin token required' } }, 403);
-      const synced = await syncDynamicCatalog(env);
+      const scan = await scanFreeProviders(env, ctx, { probeKeys: false });
+      const synced = getDynamicCatalog();
       const evolved = await runServerEvolutionCycle(env);
-      return jsonResponse({ ok: true, synced, evolved: evolved.summary });
+      return jsonResponse({ ok: true, principle: FREE_ONLY_PRINCIPLE, scan, synced, evolved: evolved.summary });
     }
 
     if (request.method === 'GET' && path === '/v1/sync/clients') {
       const origin = new URL(request.url).origin;
-      const modelsList = buildModelsList();
+      const modelsList = buildModelsList(env);
       const opencodeModels = {};
       for (const m of modelsList.data || []) {
         // Chat pickers must only receive text/vision chat models; media and
@@ -1694,6 +1715,115 @@ export default {
         } catch (err) {
           return jsonResponse({ error: { message: err.message } }, 400);
         }
+      }
+      if (request.method === 'POST' && path === '/v1/admin/keys/probe') {
+        let body;
+        try { body = await request.json(); } catch { return jsonResponse({ error: { message: 'Invalid JSON' } }, 400); }
+        const prov = String(body?.provider || '').trim().toLowerCase();
+        if (prov === 'puter') {
+          return jsonResponse({ ok: false, error: `Blocked by ${FREE_ONLY_PRINCIPLE.name}` }, 400);
+        }
+        const meta = getProviderMeta(prov);
+        const baseUrl = String(body?.baseUrl || meta?.baseUrl || '').trim().replace(/\/+$/, '');
+        const protocol = body?.protocol || meta?.protocol || 'openai';
+        const apiKey = String(body?.apiKey || '').trim();
+        const testModel = String(body?.model || meta?.defaultModel || '').trim();
+        if (!baseUrl || !apiKey) {
+          return jsonResponse({ error: { message: 'baseUrl (or known provider) and apiKey are required' } }, 400);
+        }
+        const t0 = Date.now();
+        try {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 8000);
+          let probeRes;
+          if (protocol === 'gemini') {
+            probeRes = await fetch(`${baseUrl}/models?key=${encodeURIComponent(apiKey)}`, { signal: ctrl.signal });
+          } else {
+            const modelsUrl = prov === 'github' ? 'https://models.github.ai/catalog/models' : `${baseUrl}/models`;
+            probeRes = await fetch(modelsUrl, {
+              headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
+              signal: ctrl.signal
+            });
+          }
+          clearTimeout(timer);
+          const text = await probeRes.text();
+          let json = null;
+          try { json = JSON.parse(text); } catch {}
+          const modelsList = Array.isArray(json?.data)
+            ? json.data.map(m => m.id)
+            : (Array.isArray(json?.models) ? json.models.map(m => m.name || m.id) : (Array.isArray(json) ? json.map(m => m.id || m.name) : []));
+          let chatTest = null;
+          if (probeRes.ok && testModel && protocol === 'openai') {
+            const cr = await fetch(`${baseUrl}/chat/completions`, {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ model: testModel, messages: [{ role: 'user', content: 'OK' }], max_tokens: 5 })
+            });
+            chatTest = { status: cr.status, ok: cr.ok };
+          }
+          const isSubErr = probeRes.status === 401 || probeRes.status === 402 || probeRes.status === 403;
+          if (prov && meta) {
+            setProviderSubscriptionStatus(prov, isSubErr
+              ? { status: 'unsubscribed', code: probeRes.status, reason: `Probe HTTP ${probeRes.status}` }
+              : (probeRes.ok ? { status: 'active', code: 200 } : { status: 'error', code: probeRes.status }));
+          }
+          return jsonResponse({
+            ok: probeRes.ok && (!chatTest || chatTest.ok),
+            status: probeRes.status,
+            latencyMs: Date.now() - t0,
+            subscriptionOk: !isSubErr,
+            modelsCount: modelsList.length,
+            sampleModels: modelsList.slice(0, 12),
+            chatTest,
+            error: probeRes.ok ? null : text.slice(0, 220)
+          });
+        } catch (err) {
+          return jsonResponse({ ok: false, status: 0, latencyMs: Date.now() - t0, error: err?.message || 'Probe failed' });
+        }
+      }
+      if (request.method === 'GET' && path === '/v1/admin/providers') {
+        const snap = getStatusSnapshot(env);
+        const kvKeys = getCustomKeysSnapshot();
+        const custom = getCustomProvidersSnapshot();
+        const allMeta = getAllProvidersMeta();
+        const list = Object.entries(allMeta)
+          .filter(([id]) => id !== 'puter')
+          .map(([id, meta]) => ({
+            id,
+            ...meta,
+            kvKeys: kvKeys[id] || [],
+            status: snap.providers?.[id] || {},
+            subscription: getProviderSubscriptionStatus(id),
+            visibleAsFree: isProviderVisibleAsFree(env, id),
+            isCustom: Boolean(custom[id])
+          }));
+        return jsonResponse({
+          ok: true,
+          principle: FREE_ONLY_PRINCIPLE,
+          providers: list,
+          lastScan: getFreeScanReport()
+        });
+      }
+      if (request.method === 'POST' && path === '/v1/admin/providers') {
+        let body;
+        try { body = await request.json(); } catch { return jsonResponse({ error: { message: 'Invalid JSON' } }, 400); }
+        try {
+          const saved = await upsertCustomProvider(env, body || {});
+          return jsonResponse({ ok: true, provider: saved, kvKeys: getCustomKeysSnapshot() });
+        } catch (err) {
+          return jsonResponse({ error: { message: err.message } }, 400);
+        }
+      }
+      const delProv = path.match(/^\/v1\/admin\/providers\/([a-z0-9_-]+)$/i);
+      if (request.method === 'DELETE' && delProv) {
+        const deleted = await deleteCustomProvider(env, delProv[1]);
+        return jsonResponse({ ok: deleted }, deleted ? 200 : 404);
+      }
+      if (request.method === 'POST' && path === '/v1/admin/providers/scan') {
+        let body;
+        try { body = await request.json(); } catch { body = {}; }
+        const report = await scanFreeProviders(env, ctx, { probeKeys: body?.probeKeys !== false });
+        return jsonResponse({ ok: true, report });
       }
       if (request.method === 'GET' && path === '/v1/admin/tokens') {
         return jsonResponse({ ok: true, tokens: listVirtualTokens() });
@@ -2749,10 +2879,14 @@ export default {
       } else {
         beatSubsystem('render_bridge', { ok: true });
       }
-      // 2. Sync dynamic catalog + run Watchdog Self-Heal + 6h arXiv/GitHub Research Evolve
-      await syncDynamicCatalog(env, ctx);
+      // 2. Sync dynamic catalog / Free Provider Scan + Watchdog Self-Heal + 6h Research Evolve
       const nowUtc = new Date();
       const isResearchWindow = nowUtc.getUTCHours() % 6 === 0 && nowUtc.getUTCMinutes() < 12;
+      if (isResearchWindow) {
+        await scanFreeProviders(env, ctx, { probeKeys: true }).catch(() => {});
+      } else {
+        await syncDynamicCatalog(env, ctx);
+      }
       await runWatchdogSelfHealCycle({
         env,
         ctx,

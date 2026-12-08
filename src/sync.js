@@ -1,9 +1,14 @@
-import { GROUPS } from './config.js';
+import { GROUPS, FREE_ONLY_PRINCIPLE, getAllProvidersMeta, isFreeOnlyBlockedCandidate } from './config.js';
 import {
   getDynamicCatalog,
   setDynamicCatalog,
   parseKeysForProvider,
-  clearExpiredDeadModelsForProvider
+  clearExpiredDeadModelsForProvider,
+  getCustomProvidersSnapshot,
+  setProviderSubscriptionStatus,
+  setFreeScanReport,
+  isProviderVisibleAsFree,
+  getServerManagerConfig
 } from './state.js';
 import { emitAlert } from './alerts.js';
 
@@ -106,11 +111,11 @@ export async function syncDynamicCatalog(env, ctx = null) {
   const fmKey = keyFor('freemodel');
   const cohKey = keyFor('cohere');
   const ghKey = keyFor('github');
-  const puterKey = keyFor('puter');
+  const seaKey = keyFor('sealion');
 
   const [
-    orRes, xkRes, groqRes, nvRes, misRes, gemRes, fmRes, cohRes, ghRes,
-    polTxtRes, polImgRes, mnfstRes, freeLlmRes, puterRes
+    orRes, xkRes, groqRes, nvRes, misRes, gemRes, fmRes, cohRes, ghRes, seaRes,
+    polTxtRes, polImgRes, mnfstRes, freeLlmRes
   ] = await Promise.all([
     safeJsonFetch('https://openrouter.ai/api/v1/models'),
     xkKey ? safeJsonFetch('https://api.xkiro.com/v1/models', { Authorization: `Bearer ${xkKey}` }) : null,
@@ -124,12 +129,11 @@ export async function syncDynamicCatalog(env, ctx = null) {
       Authorization: `Bearer ${ghKey}`,
       Accept: 'application/vnd.github+json'
     }) : null,
+    seaKey ? safeJsonFetch('https://api.sea-lion.ai/v1/models', { Authorization: `Bearer ${seaKey}` }) : null,
     safeJsonFetch('https://text.pollinations.ai/models'),
     safeJsonFetch('https://image.pollinations.ai/models'),
     safeJsonFetch('https://raw.githubusercontent.com/mnfst/awesome-free-llm-apis/main/data.json'),
-    safeJsonFetch('https://raw.githubusercontent.com/nejib1/Free-LLM/main/data/providers.json'),
-    // PHASE 7: Puter.js catalogue is public — discover always, route only when a token exists
-    safeJsonFetch('https://api.puter.com/puterai/chat/models/details')
+    safeJsonFetch('https://raw.githubusercontent.com/nejib1/Free-LLM/main/data/providers.json')
   ]);
 
   const discovered = {
@@ -137,7 +141,6 @@ export async function syncDynamicCatalog(env, ctx = null) {
     xkiro: [],
     github: []
   };
-  let puterDiscovered = [];
 
   if (Array.isArray(orRes?.data)) {
     const freeIds = orRes.data
@@ -187,17 +190,35 @@ export async function syncDynamicCatalog(env, ctx = null) {
     sources.push('cohere');
   }
 
-  // PHASE 7: Puter.js catalogue — public endpoint, so discovery always runs. The ids are
-  // exposed as routable models only when at least one PUTER token is configured.
-  if (Array.isArray(puterRes?.models)) {
-    const allPuterIds = puterRes.models.map(m => m.id).filter(Boolean);
-    const chatIds = allPuterIds.filter(id => !NON_CHAT_PATTERN.test(id));
-    puterDiscovered = chatIds.slice(0, 500);
-    if (puterKey) {
-      liveProviderModels.puter = puterDiscovered;
-      sources.push('puter');
-    }
+  if (Array.isArray(seaRes?.data)) {
+    liveProviderModels.sealion = seaRes.data.map(m => m.id).filter(id => id && !NON_CHAT_PATTERN.test(id));
+    sources.push('sealion');
   }
+
+  // Scan custom KV-registered free providers for live models
+  const customProvs = getCustomProvidersSnapshot();
+  await Promise.all(Object.values(customProvs).map(async cp => {
+    const ck = keyFor(cp.id);
+    if (!ck || !cp.baseUrl) return;
+    if (cp.protocol === 'gemini') {
+      const gj = await safeJsonFetch(`${cp.baseUrl}/models?key=${encodeURIComponent(ck)}`, {}, 6000);
+      if (Array.isArray(gj?.models)) {
+        liveProviderModels[cp.id] = gj.models.map(m => m.name.replace('models/', '')).filter(id => id && !NON_CHAT_PATTERN.test(id));
+        sources.push(cp.id);
+      }
+    } else {
+      const mj = await safeJsonFetch(`${cp.baseUrl}/models`, { Authorization: `Bearer ${ck}` }, 6000);
+      const list = Array.isArray(mj?.data) ? mj.data : (Array.isArray(mj) ? mj : []);
+      const ids = list.map(m => m.id || m.name).filter(id => id && !NON_CHAT_PATTERN.test(id));
+      if (ids.length) {
+        liveProviderModels[cp.id] = ids;
+        sources.push(cp.id);
+      } else if (cp.defaultModel) {
+        liveProviderModels[cp.id] = [cp.defaultModel];
+        sources.push(cp.id);
+      }
+    }
+  }));
 
   const ghList = Array.isArray(ghRes) ? ghRes : (Array.isArray(ghRes?.models) ? ghRes.models : null);
   if (ghList) {
@@ -250,12 +271,14 @@ export async function syncDynamicCatalog(env, ctx = null) {
 
   const addCandidate = (group, provider, model) => {
     if (!discoveredByGroup[group]) return;
+    if (isFreeOnlyBlockedCandidate(provider, model)) return;
+    if (!isProviderVisibleAsFree(env, provider)) return;
     if (discoveredByGroup[group].some(c => c.provider === provider && c.model === model)) return;
     discoveredByGroup[group].push({ provider, model });
   };
 
   // Prioritize providers where all listed models are free or filtered to free
-  const autoProviders = ['xkiro', 'openrouter', 'groq', 'freemodel', 'pollinations_image'];
+  const autoProviders = ['xkiro', 'openrouter', 'groq', 'freemodel', 'sealion', 'pollinations_image', ...Object.keys(customProvs)];
   for (const prov of autoProviders) {
     for (const id of liveProviderModels[prov] || []) {
       for (const g of classifyModelGroups(prov, id)) {
@@ -304,7 +327,11 @@ export async function syncDynamicCatalog(env, ctx = null) {
     liveProviderModels,
     discoveredByGroup,
     discoveredFreeModels: discovered,
-    puterModels: puterDiscovered,
+    puterModels: [],
+    communityDirectories: {
+      mnfstProviders: (mnfstRes?.providers || []).map(p => ({ name: p.name || p.id || p.baseUrl, baseUrl: p.baseUrl, modelsCount: (p.models || []).length })).slice(0, 40),
+      freeLlmProviders: (freeLlmRes?.providers || []).map(p => ({ name: p.name || p.base_url, baseUrl: p.base_url, modelsCount: (p.models || []).length })).slice(0, 40)
+    },
     changes: {
       added,
       pruned
@@ -344,6 +371,117 @@ export async function syncDynamicCatalog(env, ctx = null) {
   } catch {}
 
   return next;
+}
+
+export async function scanFreeProviders(env, ctx = null, { probeKeys = true } = {}) {
+  const catalog = await syncDynamicCatalog(env, ctx);
+  const allMeta = getAllProvidersMeta();
+  const mgr = getServerManagerConfig();
+  const disabled = new Set(mgr.disabledProviders || []);
+
+  const activeFreeProviders = [];
+  const hiddenProviders = [
+    {
+      provider: 'puter',
+      label: 'Puter.js (User-Pays)',
+      reason: 'paid_only_blocked',
+      status: 403,
+      detail: `Blocked by ${FREE_ONLY_PRINCIPLE.name}: user-pays provider always hidden`
+    }
+  ];
+
+  // Probe key-backed text/chat providers cleanly when requested
+  const probeTargets = Object.entries(allMeta).filter(([id, meta]) => (
+    id !== 'puter' &&
+    !meta.bindingKey &&
+    !meta.keyless &&
+    meta.protocol === 'openai' &&
+    meta.baseUrl &&
+    !disabled.has(id)
+  ));
+
+  if (probeKeys) {
+    await Promise.all(probeTargets.map(async ([id, meta]) => {
+      const keys = parseKeysForProvider(env, id);
+      if (!keys.length) return;
+      const key = keys[0];
+      const probeUrl = id === 'github'
+        ? 'https://models.github.ai/catalog/models'
+        : `${meta.baseUrl}/models`;
+      try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 5000);
+        const r = await fetch(probeUrl, {
+          headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
+          signal: ctrl.signal
+        });
+        clearTimeout(t);
+        if (r.status === 401 || r.status === 402 || r.status === 403) {
+          setProviderSubscriptionStatus(id, {
+            status: 'unsubscribed',
+            code: r.status,
+            reason: `HTTP ${r.status} from ${id} — no active free tier or subscription`
+          });
+        } else if (r.ok) {
+          if (id === 'github') {
+            const txt = await r.text();
+            try {
+              const j = JSON.parse(txt);
+              if (!Array.isArray(j) && !Array.isArray(j?.models)) {
+                setProviderSubscriptionStatus(id, { status: 'unsubscribed', code: 502, reason: 'Non-JSON catalog response from GitHub Models' });
+                return;
+              }
+            } catch {
+              setProviderSubscriptionStatus(id, { status: 'unsubscribed', code: 502, reason: 'Non-JSON catalog response from GitHub Models' });
+              return;
+            }
+          }
+          setProviderSubscriptionStatus(id, { status: 'active', code: 200 });
+        }
+      } catch {}
+    }));
+  }
+
+  for (const [id, meta] of Object.entries(allMeta)) {
+    if (id === 'puter') continue;
+    const keys = parseKeysForProvider(env, id);
+    const liveModels = catalog.liveProviderModels?.[id] || [];
+    if (disabled.has(id)) {
+      hiddenProviders.push({ provider: id, label: meta.label, reason: 'disabled', status: 0, detail: 'Disabled in Server Manager' });
+      continue;
+    }
+    if (!meta.bindingKey && !meta.keyless && !keys.length) {
+      hiddenProviders.push({ provider: id, label: meta.label, reason: 'no_keys', status: 0, detail: 'No API key configured (hidden until free key added)' });
+      continue;
+    }
+    if (!isProviderVisibleAsFree(env, id)) {
+      hiddenProviders.push({ provider: id, label: meta.label, reason: 'unsubscribed', status: 402, detail: 'Subscription/credits missing or key rejected (401/402/403) — paid models hidden' });
+      continue;
+    }
+    activeFreeProviders.push({
+      provider: id,
+      label: meta.label,
+      protocol: meta.protocol,
+      custom: Boolean(meta.custom),
+      keyless: Boolean(meta.keyless),
+      binding: Boolean(meta.bindingKey),
+      keysCount: keys.length,
+      liveModelsCount: liveModels.length
+    });
+  }
+
+  const report = {
+    scannedAt: new Date().toISOString(),
+    principle: FREE_ONLY_PRINCIPLE,
+    activeFreeCount: activeFreeProviders.length,
+    hiddenCount: hiddenProviders.length,
+    activeFreeProviders,
+    hiddenProviders,
+    sources: catalog.sources,
+    communityDirectories: catalog.communityDirectories || { mnfstProviders: [], freeLlmProviders: [] }
+  };
+  await setFreeScanReport(env, report);
+  return report;
 }
 
 export async function hydrateCatalogFromCache() {
