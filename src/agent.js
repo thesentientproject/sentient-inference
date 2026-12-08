@@ -1203,6 +1203,13 @@ export async function runWatchdogSelfHealCycle({
   const recentAnyLogs = getFilteredDebugLogs({ limit: 15 });
 
   // 3. Deterministic Self-Heal & Subsystem Revive
+  if (!snap.renderBridge?.configured || !snap.renderBridge?.enabled) {
+    const rbHb = subs.render_bridge;
+    if (rbHb && (rbHb.status !== 'healthy' || (rbHb.consecutiveErrors || 0) > 0)) {
+      await forceReviveSubsystem(env, 'render_bridge');
+      actions.push('revived_unconfigured:render_bridge');
+    }
+  }
   for (const [subName, hb] of Object.entries(subs)) {
     if (hb.status === 'recovering') {
       await forceReviveSubsystem(env, subName);
@@ -1263,8 +1270,11 @@ export async function runWatchdogSelfHealCycle({
     : 'All subsystems operating normally.';
   let activatedUpgrade = null;
 
+  const activeDegradedSubs = Object.values(getSubsystemsSnapshot()).filter(s => (
+    s.status !== 'healthy' && !(s.name === 'render_bridge' && (!snap.renderBridge?.configured || !snap.renderBridge?.enabled))
+  ));
   const shouldInvokeWatcherAi =
-    withAi && (errorLogs.length > 0 || withResearch || Object.values(subs).some(s => s.status !== 'healthy'));
+    withAi && (errorLogs.length > 0 || withResearch || activeDegradedSubs.length > 0);
 
   if (shouldInvokeWatcherAi) {
     const watcherSchema = {
@@ -1291,7 +1301,7 @@ export async function runWatchdogSelfHealCycle({
     const brief = {
       trigger,
       failRate: Number(failRate.toFixed(3)),
-      degradedSubsystems: Object.values(subs).filter(s => s.status !== 'healthy'),
+      degradedSubsystems: activeDegradedSubs,
       recentErrors: errorLogs.slice(0, 6).map(l => ({ src: l.source, grp: l.group, prov: l.provider, mdl: l.model, st: l.status, msg: l.message })),
       recentEvents: recentAnyLogs.slice(0, 5).map(l => `${l.level}:${l.source}:${l.message}`),
       arxivTitles: (research?.arxivPapers || []).map(p => p.title).slice(0, 3),

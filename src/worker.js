@@ -2740,11 +2740,14 @@ export default {
     await hydrateSkillsAndMcpsFromKV(env);
     await hydratePipelinesFromKV(env);
     ctx.waitUntil((async () => {
-      // 1. Keep Render companion warm within 750h/mo single-service budget
+      // 1. Keep Render companion warm only when Render Bridge is actually configured & enabled
       const mgr = getServerManagerConfig();
-      if (mgr.renderBridge?.keepWarm !== false) {
+      const rbStatus = getRenderBridgeStatus(env);
+      if (rbStatus.configured && rbStatus.enabled && mgr.renderBridge?.keepWarm !== false) {
         const ping = await pingRenderHealth({ env }).catch(() => ({ ok: false }));
         beatSubsystem('render_bridge', { ok: Boolean(ping?.ok), latencyMs: ping?.latencyMs ?? null, error: ping?.error || null });
+      } else {
+        beatSubsystem('render_bridge', { ok: true });
       }
       // 2. Sync dynamic catalog + run Watchdog Self-Heal + 6h arXiv/GitHub Research Evolve
       await syncDynamicCatalog(env, ctx);

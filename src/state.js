@@ -284,6 +284,16 @@ export async function hydrateFromKV(env) {
           if (wdRaw.subsystems[sub]) subsystemHeartbeats[sub] = { ...subsystemHeartbeats[sub], ...wdRaw.subsystems[sub] };
         }
       }
+      const rbStatus = getRenderBridgeStatus(env);
+      if (!rbStatus.configured || !rbStatus.enabled) {
+        subsystemHeartbeats.render_bridge = {
+          ...subsystemHeartbeats.render_bridge,
+          status: 'healthy',
+          consecutiveErrors: 0,
+          quarantinedUntil: 0,
+          isolatedReason: null
+        };
+      }
     }
     if (evRaw && typeof evRaw === 'object') {
       evolutionState = {
@@ -725,6 +735,16 @@ export async function updateServerManagerConfig(env, patch = {}) {
   if (env?.GATEWAY_KV) {
     await env.GATEWAY_KV.put('manager:v1', JSON.stringify(serverManagerConfig));
     kvLoadedAt = Date.now();
+  }
+  const rbStatusAfter = getRenderBridgeStatus(env);
+  if (!rbStatusAfter.configured || !rbStatusAfter.enabled) {
+    subsystemHeartbeats.render_bridge = {
+      ...subsystemHeartbeats.render_bridge,
+      status: 'healthy',
+      consecutiveErrors: 0,
+      quarantinedUntil: 0,
+      isolatedReason: null
+    };
   }
   return getServerManagerConfig();
 }

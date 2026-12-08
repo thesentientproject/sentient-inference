@@ -28,19 +28,25 @@ const EMAIL = process.env.CF_EMAIL || '';
 const GKEY = process.env.CF_GLOBAL_API_KEY || cf.globalApiKey || '';
 const WORKER = 'ai-gateway';
 const KV_NS = process.env.CF_KV_NAMESPACE_ID || cf.kvNamespaceId || '';
+const D1_ID = process.env.CF_D1_DATABASE_ID || cf.d1DatabaseId || '5cb7385f-ba87-44df-848e-9ce1b533fccc';
 const COMPAT_DATE = '2026-12-01';
 const COMPAT_FLAGS = ['streams_enable_constructors'];
 
 console.log('STEP 1/3 — bundling source...');
-execSync(`node ${join(TMP, 'bundle', 'bundle.mjs')}`, { stdio: 'inherit' });
+execSync(`node ${join(__dirname, 'bundle.mjs')}`, { stdio: 'inherit' });
 const size = existsSync(BUNDLE) ? execSync(`wc -c < ${BUNDLE}`).toString().trim() : '?';
 console.log(`  bundled: ${size} bytes\n`);
 
 console.log('STEP 2/3 — deploying to Cloudflare...');
+const bindings = [
+  { type: 'ai', name: 'AI' },
+  { type: 'kv_namespace', name: 'GATEWAY_KV', namespace_id: KV_NS },
+  ...(D1_ID ? [{ type: 'd1', name: 'SOUL_DB', id: D1_ID }] : [])
+];
 const deploy = execSync(
   `curl -s -X PUT "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/workers/scripts/${WORKER}" ` +
   `-H "X-Auth-Email: ${EMAIL}" -H "X-Auth-Key: ${GKEY}" ` +
-  `-F 'metadata={"main_module":"worker.js","compatibility_date":"${COMPAT_DATE}","compatibility_flags":${JSON.stringify(COMPAT_FLAGS)},"bindings":[{"type":"ai","name":"AI"},{"type":"kv_namespace","name":"GATEWAY_KV","namespace_id":"${KV_NS}"}]};type=application/json' ` +
+  `-F 'metadata={"main_module":"worker.js","compatibility_date":"${COMPAT_DATE}","compatibility_flags":${JSON.stringify(COMPAT_FLAGS)},"bindings":${JSON.stringify(bindings)}};type=application/json' ` +
   `-F 'worker.js=@${BUNDLE};type=application/javascript+module;filename=worker.js'`
 ).toString();
 const dj = JSON.parse(deploy);

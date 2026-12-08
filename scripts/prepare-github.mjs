@@ -111,6 +111,7 @@ if (existsSync(join(ROOT, 'render'))) {
 // 2. Scripts (drop the deploy/backup helpers that need live credentials by default?
 //    they read from env now, so keep them — but flag the two that talk to Cloudflare)
 const KEEP_SCRIPTS = new Set([
+  'bundle.mjs',
   'deploy-and-backup.mjs',
   'backup-to-cloudflare.mjs',
   'puter-auth.mjs',

@@ -267,7 +267,7 @@ async function probeGemini(key) {
   const models = mRes.ok && Array.isArray(mRes.json?.models)
     ? mRes.json.models.map(m => m.name.replace('models/', ''))
     : [];
-  const chatModel = models.find(m => m.includes('gemini-2.5-flash')) || models.find(m => m.includes('gemini-2.0-flash')) || 'gemini-2.0-flash';
+  const chatModel = models.find(m => m.includes('gemini-3.5-flash-lite')) || models.find(m => m.includes('gemini-3.6-flash')) || 'gemini-3.5-flash-lite';
   const cRes = await fetchWithTimeout(
     `https://generativelanguage.googleapis.com/v1beta/models/${chatModel}:generateContent?key=${encodeURIComponent(key)}`,
     {

@@ -264,7 +264,7 @@ async function runTunerBot(env, ctx) {
   }
 
   const slowModels = (snap.modelLeaderboard || [])
-    .filter(m => (m.samples || 0) >= 5 && (m.ewmaSuccess || 0) < 0.5)
+    .filter(m => !String(m.target || '').startsWith('puter::') && (m.samples || 0) >= 5 && (m.ewmaSuccess || 0) < 0.5)
     .slice(0, 5)
     .map(m => ({ target: m.target, samples: m.samples, ewmaSuccess: m.ewmaSuccess, ewmaLatencyMs: m.ewmaLatencyMs }));
 

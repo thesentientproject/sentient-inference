@@ -55,12 +55,12 @@ export const GROUPS = {
       { provider: 'groq', model: 'openai/gpt-oss-120b' },
       { provider: 'openrouter', model: 'openrouter/free' },
       { provider: 'workers_ai', model: '@cf/qwen/qwen3.8-27b' },
-      { provider: 'gemini', model: 'gemini-3.8-flash' },
+      { provider: 'gemini', model: 'gemini-3.6-flash' },
+      { provider: 'gemini', model: 'gemini-3.5-flash-lite' },
       { provider: 'cohere', model: 'command-a-03-2025' },
-      { provider: 'freemodel', model: 'gpt-6-luna' },
-      { provider: 'github', model: 'openai/gpt-4o-mini' },
-      { provider: 'nvidia', model: 'z-ai/glm-5.3-flash' },
+      { provider: 'nvidia', model: 'nvidia/nemotron-3.5-lightning-30b-a3b' },
       { provider: 'workers_ai', model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast' },
+      { provider: 'freemodel', model: 'glm-5.3-flash' },
       { provider: 'pollinations_text', model: 'openai-fast' }
     ]
   },
@@ -75,11 +75,12 @@ export const GROUPS = {
       { provider: 'cohere', model: 'command-a-plus-05-2026' },
       { provider: 'workers_ai', model: '@cf/openai/gpt-oss-120b' },
       { provider: 'openrouter', model: 'nvidia/nemotron-3.5-super-vl:free' },
-      { provider: 'gemini', model: 'gemini-3.8-flash' },
-      { provider: 'nvidia', model: 'moonshotai/kimi-k3.1-pro' },
-      { provider: 'freemodel', model: 'gpt-6.2-astra' },
+      { provider: 'gemini', model: 'gemini-3.6-flash' },
+      { provider: 'gemini', model: 'gemini-3.5-flash-lite' },
+      { provider: 'nvidia', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b' },
       { provider: 'xkiro', model: 'qwen/qwen3.8-max:free' },
       { provider: 'workers_ai', model: '@cf/zai-org/glm-5.3' },
+      { provider: 'freemodel', model: 'deepseek-v4.1-flash-1017' },
       { provider: 'openrouter', model: 'openrouter/free' }
     ]
   },
@@ -95,12 +96,13 @@ export const GROUPS = {
       { provider: 'openrouter', model: 'nvidia/nemotron-3.5-super-vl:free' },
       { provider: 'cohere', model: 'command-a-plus-05-2026' },
       { provider: 'mistral', model: 'codestral-latest' },
-      { provider: 'gemini', model: 'gemini-3.8-flash' },
+      { provider: 'gemini', model: 'gemini-3.6-flash' },
+      { provider: 'gemini', model: 'gemini-3.5-flash-lite' },
       { provider: 'workers_ai', model: '@cf/deepseek-ai/deepseek-v4.1-flash-1017' },
       { provider: 'groq', model: 'qwen/qwen3.8-27b' },
       { provider: 'xkiro', model: 'qwen/qwen3-coder-plus:free' },
+      { provider: 'nvidia', model: 'nvidia/nemotron-3.5-lightning-30b-a3b' },
       { provider: 'freemodel', model: 'deepseek-v4.1-flash-1017' },
-      { provider: 'nvidia', model: 'z-ai/glm-5.3-flash' },
       { provider: 'workers_ai', model: '@cf/qwen/qwen2.5-coder-32b-instruct' },
       { provider: 'openrouter', model: 'openrouter/free' }
     ]
@@ -119,9 +121,9 @@ export const GROUPS = {
       { provider: 'groq', model: 'allam-2-7b' },
       { provider: 'openrouter', model: 'nvidia/nemotron-3.5-lightning:free' },
       { provider: 'nvidia', model: 'nvidia/nemotron-3.5-lightning-30b-a3b' },
-      { provider: 'freemodel', model: 'glm-5.3-flash' },
+      { provider: 'gemini', model: 'gemini-3.5-flash-lite' },
       { provider: 'workers_ai', model: '@cf/google/gemma-4-26b-a4b-it' },
-      { provider: 'gemini', model: 'gemini-3.8-flash' },
+      { provider: 'freemodel', model: 'glm-5.3-flash' },
       { provider: 'pollinations_text', model: 'openai-fast' }
     ]
   },
@@ -224,11 +226,11 @@ export const MODEL_ALIASES = {
 };
 
 export const VISION_CANDIDATES = [
-  { provider: 'gemini', model: 'gemini-3.8-flash' },
+  { provider: 'gemini', model: 'gemini-3.6-flash' },
+  { provider: 'gemini', model: 'gemini-3.5-flash-lite' },
   { provider: 'openrouter', model: 'nvidia/nemotron-3.5-super-vl:free' },
   { provider: 'nvidia', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b' },
   { provider: 'workers_ai', model: '@cf/meta/llama-3.2-11b-vision-instruct' },
-  { provider: 'github', model: 'openai/gpt-4o-mini' },
   { provider: 'cohere', model: 'command-a-vision-07-2025' }
 ];
 
@@ -267,12 +269,12 @@ export const VERIFIED_TOOL_MODELS = new Set([
   'workers_ai:@cf/deepseek-ai/deepseek-v4.1-flash-1017',
   'openrouter:nvidia/nemotron-3.5-super-vl:free',
   'openrouter:nvidia/nemotron-3-ultra-550b-a55b:free',
+  'gemini:gemini-3.6-flash',
+  'gemini:gemini-3.5-flash-lite',
   'gemini:gemini-3.8-flash',
-  'gemini:gemini-2.5-flash',
-  'gemini:gemini-2.5-pro',
   'xkiro:qwen/qwen3-coder-plus:free',
   'xkiro:qwen/qwen3.8-max:free',
-  'nvidia:moonshotai/kimi-k3.1-pro'
+  'nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b'
 ]);
 
 export function getModelMaxContext(provider, model = '') {
@@ -394,7 +396,7 @@ export const PROVIDER_META = {
     baseUrl: 'https://integrate.api.nvidia.com/v1',
     envKey: 'NVIDIA_KEYS',
     supportsTools: true,
-    timeoutMs: 8000
+    timeoutMs: 6000
   },
   mistral: {
     label: 'Mistral / Codestral',
