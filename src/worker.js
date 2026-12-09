@@ -1223,6 +1223,8 @@ function conciseTelegramReply(rawReply, allowSources = false) {
   text = text
     .replace(/\n*\[[a-zA-Z0-9_.\/-]+\/[a-zA-Z0-9_.\/-]+(?:\s*·\s*\d+\s+tool\(s\))?\]\s*$/i, '')
     .replace(/\n*\[[a-zA-Z0-9_.\/-]+\s*·\s*\d+\s+tool\(s\)\]\s*$/i, '')
+    .replace(/\s*✿\s*/g, ' ')
+    .replace(/\s*(?:ehehe~|ooh nice!)\s*/gi, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
@@ -1411,7 +1413,7 @@ async function processTelegramUpdate({ env, ctx, update }) {
   if (useAgent) {
     const skilled = applySkillToPayload(new Request('https://gateway.internal/tg'), {
       model: sess.model,
-      persona: sess.persona,
+      persona: wantsSources ? sess.persona : 'off',
       ...(sess.skill !== 'auto' && sess.skill !== 'off' ? { skill: sess.skill } : {}),
       messages: msgsPayload
     }, null);
