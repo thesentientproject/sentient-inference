@@ -23,6 +23,70 @@ export function wantsSourceOutputFromMessages(messages = []) {
   return userTurns.length ? wantsSourceOutput(userTurns[userTurns.length - 1]) : false;
 }
 
+function splitTableRow(line) {
+  return String(line || '')
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map(cell => cell.trim());
+}
+
+function isTableSeparator(line) {
+  if (!String(line || '').includes('|')) return false;
+  const cells = splitTableRow(line);
+  return cells.length > 0 && cells.every(cell => /^:?-{3,}:?$/.test(cell.replace(/\s+/g, '')));
+}
+
+function markdownTablesToBullets(text) {
+  const lines = String(text || '').split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.trim().startsWith('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+      const header = splitTableRow(line);
+      const rows = [];
+      let j = i + 2;
+      while (j < lines.length && lines[j].trim().startsWith('|')) {
+        const cells = splitTableRow(lines[j]);
+        if (cells.some(Boolean)) rows.push(cells);
+        j++;
+      }
+      if (rows.length) {
+        for (const cells of rows) {
+          const parts = cells
+            .map((cell, index) => cell ? `${header[index] || `Column ${index + 1}`}: ${cell}` : '')
+            .filter(Boolean);
+          if (parts.length) out.push(`• ${parts.join('; ')}`);
+        }
+        i = j - 1;
+        continue;
+      }
+    }
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
+function markdownToPlainBullets(text, allowSources = false) {
+  return markdownTablesToBullets(text)
+    .replace(/```(?:[a-zA-Z0-9_-]+)?\n?[\s\S]*?```/g, '$1')
+    .replace(/```[\s\S]*?```/g, '$1')
+    .replace(/^\s*>?\s?/gm, '')
+    .replace(/^\s*#{1,6}\s+/gm, '')
+    .replace(/^\s*\*\s+/gm, '• ')
+    .replace(/^\s*[-+]\s+/gm, '• ')
+    .replace(/^\s*\d+[.)]\s+/gm, '• ')
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1')
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+    .replace(/__([^_\n]+)__/g, '$1')
+    .replace(/~~([^~\n]+)~~/g, '$1')
+    .replace(/\*([^\n\*]+)\*(?!\*)/g, '$1')
+    .replace(/_([^_\n]+)_(?!_)/g, '$1')
+    .replace(/`([^\n`]+)`/g, '$1');
+}
+
 export function conciseReply(rawReply, allowSources = false) {
   let text = String(rawReply || '').trim();
   if (!text) return '';
@@ -51,13 +115,15 @@ export function conciseReply(rawReply, allowSources = false) {
     }
     text = outputLines.join('\n').trim();
 
-    text = text
+    text = markdownToPlainBullets(text)
       .replace(/【[^】]+】/g, '')
       .replace(/\s*\[\^[^\]]+\]/g, '')
       .replace(/\s*\[\d+(?:†[^\]]+)?\]/g, '')
       .replace(/\s*\[[a-zA-Z0-9_-]+†[^\]]+\]/g, '')
       .replace(/\s*\[[a-zA-Z0-9_-]+\s*†[^\]]+\]/g, '')
       .trim();
+  } else {
+    text = markdownToPlainBullets(text);
   }
 
   // Remove generated provider/model/tool-count trailer regardless of output style.
