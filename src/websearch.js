@@ -6,7 +6,7 @@
 //   • GitHub repository search via the public REST API
 //   • DuckDuckGo instant-answer JSON
 //   • DuckDuckGo HTML-lite fallback (best-effort scraping)
-//   • Microsoft Bing: keyless RSS search (https://www.bing.com/search?format=rss)
+//   • Microsoft Bing: keyless HTML result extraction
 //     OR Bing Web Search API v7 when a key is configured
 //     (env.BING_SEARCH_API_KEY / env.BING_API_KEY; Ocp-Apim-Subscription-Key).
 //   • SearXNG metasearch: GET <SEARXNG_URL>/search?q=…&format=json; no key needed,
@@ -188,12 +188,48 @@ async function searxngSearch(query, limit, baseUrl, { maxInstances = 5, instance
   return [];
 }
 
-function stripXml(s) {
-  return stripTags(String(s || '').replace(/<!\[CDATA\[/g, '').replace(/\]\]>/g, ''));
+// Bing wraps result targets in /ck/a?...&u=a1<base64url-target>. Unwrap those
+// links so callers receive the actual source URL rather than a tracking URL.
+function decodeBingRedirect(rawLink) {
+  const link = decodeEntities(rawLink || '');
+  try {
+    const u = new URL(link, 'https://www.bing.com');
+    const packed = u.searchParams.get('u');
+    if (!packed) return link;
+    let b64 = packed.startsWith('a1') ? packed.slice(2) : packed;
+    b64 = b64.replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) b64 += '=';
+    return atob(b64) || link;
+  } catch {
+    return link;
+  }
+}
+
+// Keyless Bing HTML search. The RSS endpoint can return unrelated results for
+// otherwise valid queries; normal result blocks are `<li class="b_algo">`.
+async function bingHtmlSearch(query, limit) {
+  const url = `https://www.bing.com/search?q=${encodeURIComponent(query)}&setlang=en-US&safesearch=Strict`;
+  const html = await fetchText(url, 9000, { 'Accept': 'text/html,application/xhtml+xml' });
+  if (!html) return [];
+  const results = [];
+  const itemRe = /<li[^>]+class="[^"]*\bb_algo\b[^"]*"[\s\S]*?<\/li>/gi;
+  let item;
+  while ((item = itemRe.exec(html)) && results.length < limit) {
+    const block = item[0];
+    const h2 = block.match(/<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>\s*<\/h2>/i);
+    if (!h2) continue;
+    const title = stripTags(h2[2]).slice(0, 200);
+    const url = decodeBingRedirect(h2[1]);
+    if (!title || !/^https?:\/\//i.test(url)) continue;
+    const p = block.match(/<p[^>]*>([\s\S]*?)<\/p>/i);
+    const snippet = stripTags(p?.[1] || '').slice(0, 300);
+    results.push({ title, url, snippet, source: 'bing' });
+  }
+  return results;
 }
 
 // Microsoft Bing. If `apiKey` is present use Bing Web Search API v7
-// (`Ocp-Apim-Subscription-Key`); otherwise use keyless Bing RSS search.
+// (`Ocp-Apim-Subscription-Key`); otherwise use keyless Bing HTML search.
 async function bingSearch(query, limit, apiKey) {
   // 1) Official Bing Web Search API v7 (requires Microsoft key; no paid fallback assumed).
   if (apiKey) {
@@ -208,25 +244,8 @@ async function bingSearch(query, limit, apiKey) {
     })).filter(r => r.url);
   }
 
-  // 2) Keyless Bing RSS search.
-  const rssUrl = `https://www.bing.com/search?q=${encodeURIComponent(query)}&format=rss&mkt=en-US&setlang=en-US`;
-  const xml = await fetchText(rssUrl, 9000, { 'Accept': 'application/rss+xml,application/xml,text/xml,*/*' });
-  if (!xml) return [];
-  const results = [];
-  const itemRe = /<item>([\s\S]*?)<\/item>/gi;
-  let m;
-  while ((m = itemRe.exec(xml)) && results.length < limit) {
-    const block = m[1];
-    const pick = (tag) => {
-      const t = block.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'i'));
-      return t ? stripXml(t[1]).slice(0, 300) : '';
-    };
-    const title = pick('title');
-    const link = pick('link');
-    const snippet = pick('description');
-    if (link && title) results.push({ title: title.slice(0, 200), url: link, snippet, source: 'bing' });
-  }
-  return results;
+  // 2) Keyless Bing HTML search.
+  return await bingHtmlSearch(query, limit);
 }
 
 function dedupe(results) {
@@ -243,7 +262,7 @@ function dedupe(results) {
 
 // Main entry. `sources` can restrict backends; default runs all in parallel.
 // `bingApiKey` (or env.BING_SEARCH_API_KEY / env.BING_API_KEY) enables Bing API v7;
-// otherwise `bing` uses keyless Bing RSS.
+// otherwise `bing` uses keyless Bing HTML result extraction.
 export async function webSearch(query, { limit = 8, sources = ['searxng', 'github', 'duckduckgo', 'bing'], bingApiKey = null, searxngUrl = null } = {}, env = null) {
   const q = String(query || '').trim();
   if (!q) return { query: q, results: [], sourcesTried: [], note: 'empty query' };
