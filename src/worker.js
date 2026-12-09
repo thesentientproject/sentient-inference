@@ -612,7 +612,10 @@ function conciseChatCompletion(json, body = {}) {
   if (typeof message.content !== 'string' || !message.content.trim()) return json;
   const allowSources = wantsSourceOutputFromMessages(body.messages || []);
   const nextChoices = [...json.choices];
-  nextChoices[0] = { ...choice, message: { ...message, content: conciseReply(message.content, allowSources) } };
+  const nextMessage = { ...message, content: conciseReply(message.content, allowSources) };
+  if (typeof nextMessage.reasoning === 'string') nextMessage.reasoning = conciseReply(nextMessage.reasoning, allowSources);
+  if (typeof nextMessage.reasoning_content === 'string') nextMessage.reasoning_content = conciseReply(nextMessage.reasoning_content, allowSources);
+  nextChoices[0] = { ...choice, message: nextMessage };
   return { ...json, choices: nextChoices };
 }
 
