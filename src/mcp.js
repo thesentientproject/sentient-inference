@@ -14,6 +14,7 @@ import {
 } from './state.js';
 import { listSkills, getSkill, listRemoteMcps } from './skills.js';
 import { webSearch } from './websearch.js';
+import { conciseReply, wantsSourceOutput } from './output.js';
 import {
   runGatewayAgentLoop,
   listPipelines,
@@ -287,9 +288,8 @@ export async function handleMCPRequest(request, env, ctx, authCtx, routeChatFn) 
         forcedGroup: skill.group
       });
       if (!res.ok) return rpcError(id, -32000, res.error || 'Upstream error');
-      return rpcResult(id, {
-        content: [{ type: 'text', text: `[skill:${skill.id} | ${res.provider}/${res.model}]\n${res.json?.choices?.[0]?.message?.content || ''}` }]
-      });
+      const reply = conciseReply(res.json?.choices?.[0]?.message?.content || '', wantsSourceOutput(args.input));
+      return rpcResult(id, { content: [{ type: 'text', text: reply }] });
     }
 
     if (toolName === 'gateway_agent_run') {
@@ -304,7 +304,8 @@ export async function handleMCPRequest(request, env, ctx, authCtx, routeChatFn) 
         group: grp,
         skillId: args.skill || null,
         useMcps: args.useMcps || null,
-        maxSteps: args.maxSteps || 4
+        maxSteps: args.maxSteps || 4,
+        conciseOutput: args.conciseOutput !== false
       });
       if (!res.ok) return rpcError(id, -32000, res.error || 'Agent execution failed');
       return rpcResult(id, {
@@ -338,10 +339,9 @@ export async function handleMCPRequest(request, env, ctx, authCtx, routeChatFn) 
         forcedGroup: grp
       });
       if (!res.ok) return rpcError(id, -32000, res.error || 'Upstream error');
-      const reply = res.json?.choices?.[0]?.message?.content || '';
-      return rpcResult(id, {
-        content: [{ type: 'text', text: `[${res.provider}/${res.model} ${res.latencyMs}ms]\n${reply}` }]
-      });
+      const rawReply = res.json?.choices?.[0]?.message?.content || '';
+      const reply = conciseReply(rawReply, wantsSourceOutput(args.prompt));
+      return rpcResult(id, { content: [{ type: 'text', text: reply }] });
     }
 
     if (toolName === 'gateway_generate_image') {

@@ -188,6 +188,7 @@ import {
   decideSoulPlanApproval,
   cancelSoulPlan
 } from './agent.js';
+import { conciseReply, wantsSourceOutput, wantsSourceOutputFromMessages } from './output.js';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -600,6 +601,21 @@ function applySkillToPayload(request, body, forcedGroup) {
   };
 }
 
+function conciseChatCompletion(json, body = {}) {
+  if (body?.conciseOutput === false || body?.stream) return json;
+  const responseFormatType = body?.response_format?.type || body?.text?.format?.type;
+  if (responseFormatType === 'json_object' || responseFormatType === 'json_schema') return json;
+  if (!Array.isArray(json?.choices) || !json.choices.length) return json;
+  const choice = json.choices[0];
+  const message = choice?.message || {};
+  if (Array.isArray(message.tool_calls) && message.tool_calls.length) return json;
+  if (typeof message.content !== 'string' || !message.content.trim()) return json;
+  const allowSources = wantsSourceOutputFromMessages(body.messages || []);
+  const nextChoices = [...json.choices];
+  nextChoices[0] = { ...choice, message: { ...message, content: conciseReply(message.content, allowSources) } };
+  return { ...json, choices: nextChoices };
+}
+
 async function handleChat(request, env, ctx, forcedGroup = null) {
   let rawBody;
   try {
@@ -635,7 +651,7 @@ async function handleChat(request, env, ctx, forcedGroup = null) {
     const cached = await readEdgeCache(cacheKeyUrl);
     if (cached) {
   recordTelemetry(env, ctx, { group: forcedGroup || 'assistant', ok: true, cacheHit: true, latencyMs: 1, usage: cached.usage });
-      return jsonResponse(cached, 200, {
+      return jsonResponse(conciseChatCompletion(cached, body), 200, {
         'X-Gateway-Group': forcedGroup || String(body.model || 'assistant'),
         'X-Gateway-Cache': 'HIT',
         'X-Gateway-Session': sessionKey || 'none'
@@ -653,7 +669,7 @@ async function handleChat(request, env, ctx, forcedGroup = null) {
     if (semCached) {
       const { _cachedAt, ...cachedData } = semCached;
   recordTelemetry(env, ctx, { group: forcedGroup || 'assistant', ok: true, cacheHit: true, latencyMs: 1, usage: cachedData.usage });
-      return jsonResponse(cachedData, 200, {
+      return jsonResponse(conciseChatCompletion(cachedData, body), 200, {
         'X-Gateway-Group': forcedGroup || String(body.model || 'assistant'),
         'X-Gateway-Cache': 'SEMANTIC-HIT',
         'X-Gateway-Session': sessionKey || 'none'
@@ -753,10 +769,11 @@ async function handleChat(request, env, ctx, forcedGroup = null) {
     });
   }
 
-  if (cacheKeyUrl) writeEdgeCache(ctx, cacheKeyUrl, result.json);
+  const outputJson = conciseChatCompletion(result.json, body);
+  if (cacheKeyUrl) writeEdgeCache(ctx, cacheKeyUrl, outputJson);
   // PHASE 5 (Option B): Write semantic cache
-  if (semCacheKey && result.ok) writeSemanticCache(ctx, semCacheKey, result.json);
-  return jsonResponse(result.json, 200, metaHeaders);
+  if (semCacheKey && result.ok) writeSemanticCache(ctx, semCacheKey, outputJson);
+  return jsonResponse(outputJson, 200, metaHeaders);
 }
 
 async function handleAnthropicMessages(request, env, ctx, forcedGroup = 'coding') {
@@ -831,7 +848,8 @@ async function handleAnthropicMessages(request, env, ctx, forcedGroup = 'coding'
     });
   }
 
-  return jsonResponse(openAIToAnthropicResponse(result.json, requestedModel), 200, metaHeaders);
+  const outputJson = conciseChatCompletion(result.json, { ...body, messages: rawOpenAI.messages || body.messages || [] });
+  return jsonResponse(openAIToAnthropicResponse(outputJson, requestedModel), 200, metaHeaders);
 }
 
 async function handleAnthropicCountTokens(request) {
@@ -891,7 +909,12 @@ async function handleResponses(request, env, ctx) {
       }
     });
   }
-  return jsonResponse(openAIToResponsesResponse(result.json, body?.model || 'auto'), 200, metaHeaders);
+  const outputJson = conciseChatCompletion(result.json, {
+    ...body,
+    messages: rawOpenAI.messages || openaiPayload.messages || body.messages || [],
+    response_format: body.response_format || body.text?.format || null
+  });
+  return jsonResponse(openAIToResponsesResponse(outputJson, body?.model || 'auto'), 200, metaHeaders);
 }
 
 async function handleImages(request, env, ctx) {
@@ -1182,55 +1205,6 @@ function tgUint8ToBase64(bytes) {
   return btoa(binary);
 }
 
-function conciseTelegramReply(rawReply, allowSources = false) {
-  let text = String(rawReply || '').trim();
-  if (!text) return '';
-
-  if (!allowSources) {
-    const outputLines = [];
-    for (const line of text.replace(/\r/g, '').split('\n')) {
-      const normalized = line
-        .trim()
-        .replace(/^[#>\s]+/, '')
-        .replace(/[*_]/g, '')
-        .trim()
-        .toLowerCase();
-      if (
-        normalized === 'sources' || normalized === 'source' ||
-        normalized === 'sources:' || normalized === 'source:' ||
-        normalized === 'references' || normalized === 'reference' ||
-        normalized === 'references:' || normalized === 'reference:' ||
-        normalized === 'citations' || normalized === 'citation' ||
-        normalized === 'citations:' || normalized === 'citation:' ||
-        normalized.startsWith('sources:') || normalized.startsWith('source:') ||
-        normalized.startsWith('references:') || normalized.startsWith('reference:') ||
-        normalized.startsWith('citations:') || normalized.startsWith('citation:')
-      ) break;
-      outputLines.push(line);
-    }
-    text = outputLines.join('\n').trim();
-
-    text = text
-      .replace(/【[^】]+】/g, '')
-      .replace(/\s*\[\^[^\]]+\]/g, '')
-      .replace(/\s*\[\d+(?:†[^\]]+)?\]/g, '')
-      .replace(/\s*\[[a-zA-Z0-9_-]+†[^\]]+\]/g, '')
-      .replace(/\s*\[[a-zA-Z0-9_-]+\s*†[^\]]+\]/g, '')
-      .trim();
-  }
-
-  // Remove generated provider/model/tool-count trailer regardless of output style.
-  text = text
-    .replace(/\n*\[[a-zA-Z0-9_.\/-]+\/[a-zA-Z0-9_.\/-]+(?:\s*·\s*\d+\s+tool\(s\))?\]\s*$/i, '')
-    .replace(/\n*\[[a-zA-Z0-9_.\/-]+\s*·\s*\d+\s+tool\(s\)\]\s*$/i, '')
-    .replace(/\s*✿\s*/g, ' ')
-    .replace(/\s*(?:ehehe~|ooh nice!)\s*/gi, ' ')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-
-  return text;
-}
-
 async function processTelegramUpdate({ env, ctx, update }) {
   const { token, ownerChatId } = getTelegramBotCreds(env);
   if (!token) return;
@@ -1409,7 +1383,7 @@ async function processTelegramUpdate({ env, ctx, update }) {
   const useAgent = !attachedImageUrl && (sess.agentic || hasUrl);
 
   let reply = '';
-  const wantsSources = /\b(?:with sources?|show sources?|sources? please|references?|citations?|cite|source links?|what are your sources)\b/i.test(text);
+  const wantsSources = wantsSourceOutput(text);
   if (useAgent) {
     const skilled = applySkillToPayload(new Request('https://gateway.internal/tg'), {
       model: sess.model,
@@ -1434,7 +1408,7 @@ async function processTelegramUpdate({ env, ctx, update }) {
     }
     beatSubsystem('telegram_bot', { ok: true });
     recordDebugLog({ source: 'telegram', group: 'agent', provider: agRes.provider, model: agRes.model, ok: true, message: `Telegram agent reply (${agRes.steps || 1} steps)` }, env);
-    reply = conciseTelegramReply(agRes.reply || '(done)', wantsSources);
+    reply = conciseReply(agRes.reply || '(done)', wantsSources);
   } else {
     const skilled = applySkillToPayload(new Request('https://gateway.internal/tg'), {
       model: sess.model,
@@ -1456,7 +1430,7 @@ async function processTelegramUpdate({ env, ctx, update }) {
       return;
     }
     beatSubsystem('telegram_bot', { ok: true, latencyMs: res.latencyMs });
-    reply = conciseTelegramReply(res.json?.choices?.[0]?.message?.content || '(empty reply)', wantsSources);
+    reply = conciseReply(res.json?.choices?.[0]?.message?.content || '(empty reply)', wantsSources);
   }
 
   sess.history.push({ role: 'user', content: typeof userContent === 'string' ? text : `[Image attached] ${text}` });

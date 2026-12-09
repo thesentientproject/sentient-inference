@@ -44,6 +44,7 @@ import {
 import { fetchExternalResearchChannel } from './sync.js';
 import { sendAlertNow } from './alerts.js';
 import { executeStructuredJson } from './structured.js';
+import { conciseReply, wantsSourceOutput, wantsSourceOutputFromMessages } from './output.js';
 import { webSearch } from './websearch.js';
 
 const BUILTIN_AGENT_TOOLS = [
@@ -460,12 +461,14 @@ export async function runGatewayAgentLoop({
   useMcps = null,
   maxSteps = 5,
   sessionKey = null,
-  conciseOutput = false
+  conciseOutput = true
 }) {
   const skill = getSkill(skillId);
   const resolvedGroup = skill?.group || group || 'agent';
 
   const workingMsgs = [...(messages || [])];
+  const sourceRequested = wantsSourceOutputFromMessages(messages || []);
+  const shapeReply = rawReply => conciseOutput ? conciseReply(rawReply, sourceRequested) : rawReply;
   const today = new Date().toISOString().slice(0, 10);
   workingMsgs.unshift({
     role: 'system',
@@ -560,7 +563,7 @@ export async function runGatewayAgentLoop({
         skill: skill?.id || null,
         steps: step,
         toolTrace,
-        reply: msg.content || '',
+        reply: shapeReply(msg.content || ''),
         json: res.json
       };
     }
@@ -610,7 +613,7 @@ export async function runGatewayAgentLoop({
     steps: stepsCap,
     maxStepsReached: true,
     toolTrace,
-    reply: lastResult?.json?.choices?.[0]?.message?.content || '',
+    reply: shapeReply(lastResult?.json?.choices?.[0]?.message?.content || ''),
     json: lastResult?.json
   };
 }
@@ -999,7 +1002,7 @@ async function executeSinglePipelineStep({ env, ctx, step, prompt, vars, session
   }
   return {
     ok: true,
-    output: txt,
+    output: step.type === 'router' ? txt : conciseReply(txt, wantsSourceOutput(prompt)),
     provider: res.provider,
     model: res.model,
     usage: res.json?.usage || null

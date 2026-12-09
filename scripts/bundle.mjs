@@ -27,6 +27,7 @@ const MODULES = [
   'sync.js',
   'skills.js',
   'structured.js',
+  'output.js',
   'websearch.js',
   'agent.js',
   'mcp.js',
