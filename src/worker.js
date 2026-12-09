@@ -1285,6 +1285,20 @@ async function processTelegramUpdate({ env, ctx, update }) {
         '/publish <title> | <text> — Novel Publish Pack',
         '/cron [run <id>] — List or trigger cron jobs',
         '/status — Server, Render & quota health',
+        '/clear — Reset chat memory',
+        '',
+        '🔍 Advanced:',
+        '/websearch <query> — Search web (default tools)',
+        '/fetch <url> — Fetch page content',
+        '/reasoning — Toggle reasoning display',
+        '/verbose — Toggle verbose/logging mode',
+        '',
+        '🛡️ MCP & Reach:',
+        '/mcps — List registered MCP servers',
+        '/reach <query> — Agent Reach search',
+        '',
+        'ℹ️ Info:',
+        '/help — Show this help',
         '/clear — Reset chat memory'
       ].join('\n'), msg.message_id);
       return;
