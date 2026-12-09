@@ -111,12 +111,7 @@ const BUILTIN_AGENT_TOOLS = [
         type: 'object',
         properties: {
           query: { type: 'string', description: 'Specific public-web search query' },
-          limit: { type: 'integer', default: 5, minimum: 1, maximum: 20 },
-          sources: {
-            type: 'array',
-            items: { type: 'string', enum: ['github', 'duckduckgo', 'bing', 'searxng'] },
-            description: 'Optional search backends; default all.'
-          }
+          limit: { type: 'integer', default: 5, minimum: 1, maximum: 20 }
         },
         required: ['query']
       }
@@ -222,8 +217,7 @@ async function executeAgentTool(env, ctx, name, args, remoteToolMap) {
     const query = String(args?.query || '').trim();
     if (!query) return JSON.stringify({ error: 'query is required' });
     const limit = Math.max(1, Math.min(20, Number(args?.limit || 5) || 5));
-    const sources = Array.isArray(args?.sources) ? args.sources : undefined;
-    const out = await webSearch(query, { limit, sources }, env);
+    const out = await webSearch(query, { limit }, env);
     return JSON.stringify(out);
   }
   if (name === 'web_fetch') {
