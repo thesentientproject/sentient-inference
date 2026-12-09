@@ -69,7 +69,7 @@ function markdownTablesToBullets(text) {
 }
 
 function markdownToPlainBullets(text, allowSources = false) {
-  return markdownTablesToBullets(text)
+  let result = markdownTablesToBullets(text)
     .replace(/```(?:[a-zA-Z0-9_-]+)?\n?[\s\S]*?```/g, '$1')
     .replace(/```[\s\S]*?```/g, '$1')
     .replace(/^\s*>?\s?/gm, '')
@@ -85,74 +85,20 @@ function markdownToPlainBullets(text, allowSources = false) {
     .replace(/\*([^\n\*]+)\*(?!\*)/g, '$1')
     .replace(/_([^_\n]+)_(?!_)/g, '$1')
     .replace(/`([^\n`]+)`/g, '$1');
-}
-
-function formatBeautifulReply(text) {
-  // Normalize line endings and collapse over-wide lines
-  text = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   
-  // Split into paragraphs (groups of non-empty lines separated by blank lines)
-  const paragraphs = text.split(/\n\n+/);
-  
-  const out = [];
-  for (const para of paragraphs) {
-    const lines = para.split('\n');
-    const processedLines = [];
-    
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed) {
-        // Add a single blank line paragraph separator
-        if (processedLines.length > 0 && processedLines[processedLines.length - 1] !== '') {
-          processedLines.push('');
-        }
-        continue;
-      }
-      
-      // Handle bullet points - ensure they start with • and have consistent spacing
-      let processed = trimmed;
-      
-      // Convert various list markers to • bullets
-      processed = processed
-        .replace(/^\s*\*\s+/gm, '• ')
-        .replace(/^\s*[-+]\s+/gm, '• ')
-        .replace(/^\s*\d+[.)]\s+/gm, '• ')
-        .replace(/^•\s+/g, '• ');
-      
-      // Strip any remaining Markdown formatting for clean look
-      processed = processed
-        .replace(/\*\*([^*\n]+)\*\*/g, '$1')
-        .replace(/__([^_\n]+)__/g, '$1')
-        .replace(/~~([^~\n]+)~~/g, '$1')
-        .replace(/^\s*\*([^\n\*]+)\*/g, '$1')
-        .replace(/^\s*_([^_\n]+)_/g, '$1')
-        .replace(/```[\s\S]*?```/g, '')
-        .replace(/^#+\s+/gm, '')
-        .replace(/^>\s?/gm, '')
-        .trim();
-      
-      // Capitalize first letter if lowercase
-      if (processed && processed.length > 0) {
-        processed = processed.charAt(0).toUpperCase() + processed.slice(1);
-      }
-      
-      processedLines.push(processed);
-    }
-    
-    // Join lines within paragraph
-    const paragraphText = processedLines.join(' ');
-    if (paragraphText.trim()) {
-      out.push(paragraphText.trim());
-    }
+  // Split bullets that are on the same line into separate lines
+  if (/\• /.test(result)) {
+    // Split on "• " and rejoin with "• " + newline, but handle leading bullet
+    const parts = result.split('• ');
+    // Remove empty first part if text starts with "• "
+    const startBullet = parts[0] === '' ? '' : '• ';
+    const bullets = parts.slice(1).map(part => '• ' + part).filter(p => p.trim());
+    result = startBullet + bullets.join('• \n');
+    // Ensure no trailing "• " without text after it
+    result = result.replace(/• \n$/, '');
   }
   
-  // Join paragraphs with double newlines, but ensure max 2 blank lines between sections
-  let result = out.join('\n\n');
-  
-  // Ensure no more than 2 consecutive blank lines
-  result = result.replace(/\n{3,}/g, '\n\n');
-  
-  return result.trim();
+  return result;
 }
 
 export function conciseReply(rawReply, allowSources = false) {
@@ -193,9 +139,6 @@ export function conciseReply(rawReply, allowSources = false) {
   } else {
     text = markdownToPlainBullets(text);
   }
-
-  // Format into beautiful reply
-  text = formatBeautifulReply(text);
 
   // Remove generated provider/model/tool-count trailer regardless of output style.
   text = text
