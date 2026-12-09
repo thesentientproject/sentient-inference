@@ -1221,7 +1221,7 @@ async function processTelegramUpdate({ env, ctx, update }) {
 
   let sess = tgChatSessions.get(chatId);
   if (!sess) {
-    sess = { model: 'auto', persona: 'kawaii', skill: 'auto', agentic: true, history: [] };
+    sess = { model: 'auto', persona: 'kawaii', skill: 'auto', agentic: true, talkLikePerson: false, history: [] };
     tgChatSessions.set(chatId, sess);
   }
 
@@ -1270,12 +1270,13 @@ async function processTelegramUpdate({ env, ctx, update }) {
 
     if (cmd === '/start' || cmd === '/help') {
       await tgSendLongMessage(token, chatId, [
-        '✿ Jarvis Telegram Gateway Ready!',
+        'Telegram Gateway Ready!',
         `• Model: ${sess.model} | Persona: ${sess.persona}`,
         `• Skill: ${sess.skill} | Agentic Web/MCP: ${sess.agentic ? 'ON' : 'OFF'}`,
         '',
         'Commands:',
         '/model <id|auto> — Switch model',
+        '/mode person on|off — Natural person talk; off = normal assistant',
         '/persona <kawaii|off> — Switch persona',
         '/skill <id|auto|off> — Pin/auto skill',
         '/agent <on|off> — Toggle Web/Tool agent loop',
@@ -1290,7 +1291,31 @@ async function processTelegramUpdate({ env, ctx, update }) {
     }
     if (cmd === '/clear') {
       sess.history = [];
-      await tgSendLongMessage(token, chatId, '✿ Chat history cleared.', msg.message_id);
+      await tgSendLongMessage(token, chatId, 'Chat history cleared.', msg.message_id);
+      return;
+    }
+    if (cmd === '/mode') {
+      const rawMode = arg.trim().toLowerCase();
+      const modeName = () => sess.talkLikePerson ? 'person' : 'assistant';
+      if (!rawMode) {
+        await tgSendLongMessage(token, chatId, `Mode: ${modeName()}. Use /mode person on, /mode person off, /mode assistant, or /mode normal.`, msg.message_id);
+        return;
+      }
+      const words = rawMode.replace(/-/g, ' ').split(/\s+/).filter(Boolean);
+      const saysOff = words.some(word => [
+        'off', 'false', 'disable', 'disabled', 'assistant', 'normal', 'noraml', 'norma', 'norml',
+        'default', 'chat', 'act', 'assistant-mode', 'noraml-chat-assistant'
+      ].includes(word));
+      const saysOn = words.some(word => [
+        'on', 'true', 'enable', 'enabled', 'person', 'human', 'natural', 'talk', 'persona'
+      ].includes(word));
+      if (saysOff) sess.talkLikePerson = false;
+      else if (saysOn) sess.talkLikePerson = true;
+      else {
+        await tgSendLongMessage(token, chatId, `Unknown mode. Current: ${modeName()}. Use /mode person on, /mode person off, /mode assistant, or /mode normal.`, msg.message_id);
+        return;
+      }
+      await tgSendLongMessage(token, chatId, `Mode set to: ${modeName()}.`, msg.message_id);
       return;
     }
     if (cmd === '/model') {
@@ -1333,7 +1358,7 @@ async function processTelegramUpdate({ env, ctx, update }) {
         await tgSendLongMessage(token, chatId, `Image failed: ${pic.error}`, msg.message_id);
         return;
       }
-      await tgSendPhotoBase64(token, chatId, pic.json.data[0].b64_json, pic.json.data[0].mime_type || 'image/png', `${pic.provider}/${pic.model}`);
+      await tgSendPhotoBase64(token, chatId, pic.json.data[0].b64_json, pic.json.data[0].mime_type || 'image/png', '');
       return;
     }
     if (cmd === '/pipeline') {
@@ -1381,7 +1406,17 @@ async function processTelegramUpdate({ env, ctx, update }) {
     ? [{ type: 'text', text }, { type: 'image_url', image_url: { url: attachedImageUrl } }]
     : text;
 
-  const msgsPayload = [...sess.history, { role: 'user', content: userContent }];
+  const personTalkSystem = [
+    'Conversational style: sound like a thoughtful, warm, practical person, not a corporate or attended-mode assistant.',
+    'Use contractions, natural sentence length, plain words, and a genuine conversational tone; avoid canned openers, excessive hedging, sales language, bullet spam, and formulaic assistant phrasing.',
+    'Do not pretend to be human or claim human feelings; only adjust tone.',
+    'Keep facts accurate, verify current facts when tools are needed, and remain concise.'
+  ].join('\n');
+  const msgsPayload = [
+    ...(sess.talkLikePerson ? [{ role: 'system', content: personTalkSystem }] : []),
+    ...sess.history,
+    { role: 'user', content: userContent }
+  ];
   const hasUrl = /https?:\/\/[^\s]+/i.test(text);
   const useAgent = !attachedImageUrl && (sess.agentic || hasUrl);
 
