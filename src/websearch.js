@@ -5,7 +5,7 @@
 // in-server alternative that needs no API key and no paid provider:
 //   • GitHub repository search via the public REST API
 //   • DuckDuckGo instant-answer JSON
-//   • DuckDuckGo HTML-lite fallback (best-effort scraping)
+//   • DuckDuckGo Lite fallback (best-effort scraping)
 //   • Microsoft Bing: keyless HTML result extraction
 //     OR Bing Web Search API v7 when a key is configured
 //     (env.BING_SEARCH_API_KEY / env.BING_API_KEY; Ocp-Apim-Subscription-Key).
@@ -89,26 +89,27 @@ async function ddgInstantAnswer(query) {
   return out;
 }
 
-// DuckDuckGo HTML-lite scraping fallback. Best effort; returns [] if blocked.
+// DuckDuckGo Lite scraping fallback. Best effort; returns [] if blocked.
 async function ddgHtmlSearch(query, limit) {
-  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-  const html = await fetchText(url);
+  const url = `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}`;
+  const html = await fetchText(url, 9000, { 'User-Agent': 'Mozilla/5.0', 'Accept': 'text/html,application/xhtml+xml' });
   if (!html) return [];
   const results = [];
-  // <a class="result__a" href="URL">TITLE</a> ... <a class="result__snippet"...>SNIPPET</a>
-  const re = /<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+  // Lite uses `<a class="result-link"...>` plus `<td class="result-snippet">`.
+  const re = /<a[^>]+class=(?:"[^"]*\bresult-link\b[^"]*"|'[^']*\bresult-link\b[^']*')[^>]*>([\s\S]*?)<\/a>/gi;
   let m;
   while ((m = re.exec(html)) && results.length < limit) {
-    let link = decodeEntities(m[1]);
+    const tag = m[0].match(/<a[^>]*>/i)?.[0] || '';
+    let link = decodeEntities(tag.match(/href=["']([^"']+)["']/i)?.[1] || '');
     // DuckDuckGo wraps target in /l/?uddg=...
     const ud = link.match(/[?&]uddg=([^&]+)/);
     if (ud) { try { link = decodeURIComponent(ud[1]); } catch {} }
     if (link.startsWith('//')) link = 'https:' + link;
-    const title = stripTags(m[2]).slice(0, 200);
-    if (link && title) results.push({ title, url: link, snippet: '', source: 'duckduckgo' });
+    const title = stripTags(m[1]).slice(0, 200);
+    if (/^https?:\/\//i.test(link) && title) results.push({ title, url: link, snippet: '', source: 'duckduckgo' });
   }
   // attach snippets
-  const snipRe = /class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>/gi;
+  const snipRe = /class=(?:"[^"]*\bresult-snippet\b[^"]*"|'[^']*\bresult-snippet\b[^']*')[^>]*>([\s\S]*?)<\/td>/gi;
   const snips = [];
   let s;
   while ((s = snipRe.exec(html))) snips.push(stripTags(s[1]).slice(0, 300));
@@ -260,6 +261,60 @@ function dedupe(results) {
   return out;
 }
 
+const SEARCH_STOP_WORDS = new Set([
+  'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'for', 'from', 'how',
+  'in', 'is', 'it', 'of', 'on', 'or', 'that', 'the', 'this', 'to', 'was',
+  'were', 'what', 'when', 'where', 'which', 'who', 'will', 'with', 'you', 'your'
+]);
+
+function queryTerms(query) {
+  return [...new Set(String(query || '').toLowerCase().match(/[a-z0-9]+/g) || [])]
+    .filter(term => term.length > 2 && !SEARCH_STOP_WORDS.has(term));
+}
+
+function termMatches(haystack, term) {
+  if (haystack.includes(term)) return true;
+  // Light stemming + common senior/video synonyms; no external data needed.
+  if (term.endsWith('s') && haystack.includes(term.slice(0, -1))) return true;
+  if (term === 'videos' && haystack.includes('video')) return true;
+  if (term === 'elders' && /\belders?\b|\belderly\b|\bseniors?\b/.test(haystack)) return true;
+  if (term === 'seniors' && /\belders?\b|\belderly\b|\bseniors?\b/.test(haystack)) return true;
+  if (term === 'senior' && /\belders?\b|\belderly\b|\bseniors?\b/.test(haystack)) return true;
+  return false;
+}
+
+function rankResults(results, query, limit) {
+  const terms = queryTerms(query);
+  if (!terms.length) return results.slice(0, limit);
+  const phrase = String(query || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const scored = results.map((result, index) => {
+    const title = String(result.title || '').toLowerCase();
+    const snippet = String(result.snippet || '').toLowerCase();
+    const url = String(result.url || '').toLowerCase();
+    const haystack = `${title} ${snippet} ${url}`;
+    let score = phrase.length > 3 && haystack.includes(phrase) ? 5 : 0;
+    let matchedTerms = 0;
+    for (const term of terms) {
+      const inTitle = termMatches(title, term);
+      const inSnippet = termMatches(snippet, term);
+      const inUrl = termMatches(url, term);
+      if (inTitle || inSnippet || inUrl) {
+        matchedTerms++;
+        score += inTitle ? 4 : inSnippet ? 2 : 1;
+      }
+    }
+    return { result, index, score, matchedTerms };
+  });
+  // Do not let unrelated pages from one backend crowd out relevant results.
+  // Require two matching query terms when the query has enough useful terms.
+  const requiredMatches = terms.length >= 3 ? 2 : 1;
+  return scored
+    .filter(item => item.matchedTerms >= requiredMatches || (item.score >= 5 && item.matchedTerms > 0))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .slice(0, limit)
+    .map(item => item.result);
+}
+
 // Main entry. `sources` can restrict backends; default runs all in parallel.
 // `bingApiKey` (or env.BING_SEARCH_API_KEY / env.BING_API_KEY) enables Bing API v7;
 // otherwise `bing` uses keyless Bing HTML result extraction.
@@ -284,7 +339,7 @@ export async function webSearch(query, { limit = 8, sources = ['searxng', 'githu
   const settled = await Promise.allSettled(tasks);
   let results = [];
   for (const s of settled) if (s.status === 'fulfilled') results.push(...s.value);
-  results = dedupe(results).slice(0, lim);
+  results = rankResults(dedupe(results), q, lim);
   return {
     query: q,
     results,
