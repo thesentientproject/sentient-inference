@@ -77,26 +77,67 @@ function markdownToPlainBullets(text, allowSources = false) {
     .replace(/^\s*\*\s+/gm, '• ')
     .replace(/^\s*[-+]\s+/gm, '• ')
     .replace(/^\s*\d+[.)]\s+/gm, '• ')
-    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, (_, label, url) => allowSources ? `${label} - ${url}` : label)
     .replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1')
     .replace(/\*\*([^*\n]+)\*\*/g, '$1')
     .replace(/__([^_\n]+)__/g, '$1')
     .replace(/~~([^~\n]+)~~/g, '$1')
-    .replace(/\*([^\n\*]+)\*(?!\*)/g, '$1')
-    .replace(/_([^_\n]+)_(?!_)/g, '$1')
+    .replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, '$1')
+    .replace(/(?<!_)_([^_\n]+)_(?!_)/g, '$1')
     .replace(/`([^\n`]+)`/g, '$1');
   
-  // Split bullets that are on the same line into separate lines
-  if (/\• /.test(result)) {
-    // Split on "• " and rejoin with "• " + newline, but handle leading bullet
-    const parts = result.split('• ');
-    // Remove empty first part if text starts with "• "
-    const startBullet = parts[0] === '' ? '' : '• ';
-    const bullets = parts.slice(1).map(part => '• ' + part).filter(p => p.trim());
-    result = startBullet + bullets.join('• \n');
-    // Ensure no trailing "• " without text after it
-    result = result.replace(/• \n$/, '');
+  // Step 1: Remove any duplicate "• " at the start of lines
+  // Replace "• • " with just "• "
+  result = result.replace(/^• \s*• /gm, '• ');
+  
+  // Step 2: Remove any "• " that appears alone on a line (orphan bullets)
+  // Replace standalone "• " (with nothing meaningful after it) 
+  result = result.replace(/^• \n/gm, '');
+  
+  // Step 3: Now split - each bullet should be on its own line starting with "• "
+  // First, normalize: ensure every bullet line starts with "• "
+  // Find lines that contain "• " and make sure each is on its own line
+  const lines = result.split('\n');
+  const bulletLines = [];
+  let currentBullet = '';
+  
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('•')) {
+      // This is a bullet point - start or continue a bullet
+      if (currentBullet) {
+        // Save previous bullet and start new one
+        bulletLines.push(currentBullet);
+        currentBullet = trimmed;
+      } else {
+        currentBullet = trimmed;
+      }
+    } else if (trimmed && currentBullet) {
+      // Non-bullet text after a bullet - add to current bullet
+      currentBullet += ' ' + trimmed;
+    } else if (trimmed) {
+      // Non-bullet text without a current bullet - just add as-is
+      bulletLines.push(trimmed);
+    }
+    // If empty line and we have a bullet, save it
+    if (!trimmed && currentBullet) {
+      bulletLines.push(currentBullet);
+      currentBullet = '';
+    }
   }
+  if (currentBullet) bulletLines.push(currentBullet);
+  
+  // Now join bullet lines with newlines, ensuring each starts with "• "
+  result = bulletLines.map(line => {
+    if (line.startsWith('•')) return line;
+    return '• ' + line;
+  }).join('\n');
+  
+  // Ensure no blank lines between bullets, but allow between sections
+  result = result.replace(/\n{3,}/g, '\n\n');
+  
+  // Trim trailing newlines
+  result = result.replace(/\n+$/, '');
   
   return result;
 }
