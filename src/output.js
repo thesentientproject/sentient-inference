@@ -23,13 +23,16 @@ export function wantsSourceOutputFromMessages(messages = []) {
   return userTurns.length ? wantsSourceOutput(userTurns[userTurns.length - 1]) : false;
 }
 
-// Minimal formatting - just basic cleanup, no bullet/number conversion
+// Minimal formatting - just basic cleanup, preserve original format
 function simpleFormat(text) {
-  // Just normalize whitespace, remove excessive blank lines
+  // Normalize whitespace
   text = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  // Remove 3+ blank lines, keep max 2
-  text = text.replace(/\n{3,}/g, '\n\n');
-  return text.trim();
+  // Split into lines, trim each line, rejoin
+  const lines = text.split('\n');
+  const trimmedLines = lines.map(line => line.trim());
+  // Remove empty lines at start/end, but preserve internal structure
+  // Just rejoin with newlines
+  return trimmedLines.join('\n');
 }
 
 export function conciseReply(rawReply, allowSources = false) {
@@ -60,7 +63,6 @@ export function conciseReply(rawReply, allowSources = false) {
     }
     text = outputLines.join('\n').trim();
 
-    // Minimal formatting - just cleanup, preserve original format
     text = simpleFormat(text);
   } else {
     text = simpleFormat(text);
