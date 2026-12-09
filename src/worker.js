@@ -1182,6 +1182,53 @@ function tgUint8ToBase64(bytes) {
   return btoa(binary);
 }
 
+function conciseTelegramReply(rawReply, allowSources = false) {
+  let text = String(rawReply || '').trim();
+  if (!text) return '';
+
+  if (!allowSources) {
+    const outputLines = [];
+    for (const line of text.replace(/\r/g, '').split('\n')) {
+      const normalized = line
+        .trim()
+        .replace(/^[#>\s]+/, '')
+        .replace(/[*_]/g, '')
+        .trim()
+        .toLowerCase();
+      if (
+        normalized === 'sources' || normalized === 'source' ||
+        normalized === 'sources:' || normalized === 'source:' ||
+        normalized === 'references' || normalized === 'reference' ||
+        normalized === 'references:' || normalized === 'reference:' ||
+        normalized === 'citations' || normalized === 'citation' ||
+        normalized === 'citations:' || normalized === 'citation:' ||
+        normalized.startsWith('sources:') || normalized.startsWith('source:') ||
+        normalized.startsWith('references:') || normalized.startsWith('reference:') ||
+        normalized.startsWith('citations:') || normalized.startsWith('citation:')
+      ) break;
+      outputLines.push(line);
+    }
+    text = outputLines.join('\n').trim();
+
+    text = text
+      .replace(/【[^】]+】/g, '')
+      .replace(/\s*\[\^[^\]]+\]/g, '')
+      .replace(/\s*\[\d+(?:†[^\]]+)?\]/g, '')
+      .replace(/\s*\[[a-zA-Z0-9_-]+†[^\]]+\]/g, '')
+      .replace(/\s*\[[a-zA-Z0-9_-]+\s*†[^\]]+\]/g, '')
+      .trim();
+  }
+
+  // Remove generated provider/model/tool-count trailer regardless of output style.
+  text = text
+    .replace(/\n*\[[a-zA-Z0-9_.\/-]+\/[a-zA-Z0-9_.\/-]+(?:\s*·\s*\d+\s+tool\(s\))?\]\s*$/i, '')
+    .replace(/\n*\[[a-zA-Z0-9_.\/-]+\s*·\s*\d+\s+tool\(s\)\]\s*$/i, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  return text;
+}
+
 async function processTelegramUpdate({ env, ctx, update }) {
   const { token, ownerChatId } = getTelegramBotCreds(env);
   if (!token) return;
@@ -1360,7 +1407,7 @@ async function processTelegramUpdate({ env, ctx, update }) {
   const useAgent = !attachedImageUrl && (sess.agentic || hasUrl);
 
   let reply = '';
-  let footer = '';
+  const wantsSources = /\b(?:with sources?|show sources?|sources? please|references?|citations?|cite|source links?|what are your sources)\b/i.test(text);
   if (useAgent) {
     const skilled = applySkillToPayload(new Request('https://gateway.internal/tg'), {
       model: sess.model,
@@ -1374,7 +1421,8 @@ async function processTelegramUpdate({ env, ctx, update }) {
       messages: skilled.body.messages,
       group: 'agent',
       maxSteps: 5,
-      sessionKey: `tg:${chatId}`
+      sessionKey: `tg:${chatId}`,
+      conciseOutput: !wantsSources
     });
     if (!agRes.ok) {
       beatSubsystem('telegram_bot', { ok: false, error: agRes.error });
@@ -1384,8 +1432,7 @@ async function processTelegramUpdate({ env, ctx, update }) {
     }
     beatSubsystem('telegram_bot', { ok: true });
     recordDebugLog({ source: 'telegram', group: 'agent', provider: agRes.provider, model: agRes.model, ok: true, message: `Telegram agent reply (${agRes.steps || 1} steps)` }, env);
-    reply = agRes.reply || '(done)';
-    footer = `\n\n[${agRes.provider}/${agRes.model}${agRes.toolTrace?.length ? ` · ${agRes.toolTrace.length} tool(s)` : ''}]`;
+    reply = conciseTelegramReply(agRes.reply || '(done)', wantsSources);
   } else {
     const skilled = applySkillToPayload(new Request('https://gateway.internal/tg'), {
       model: sess.model,
@@ -1407,15 +1454,14 @@ async function processTelegramUpdate({ env, ctx, update }) {
       return;
     }
     beatSubsystem('telegram_bot', { ok: true, latencyMs: res.latencyMs });
-    reply = res.json?.choices?.[0]?.message?.content || '(empty reply)';
-    footer = `\n\n[${res.provider}/${res.model} · ${res.latencyMs}ms]`;
+    reply = conciseTelegramReply(res.json?.choices?.[0]?.message?.content || '(empty reply)', wantsSources);
   }
 
   sess.history.push({ role: 'user', content: typeof userContent === 'string' ? text : `[Image attached] ${text}` });
   sess.history.push({ role: 'assistant', content: reply });
   if (sess.history.length > 16) sess.history = sess.history.slice(-16);
 
-  await tgSendLongMessage(token, chatId, `${reply}${footer}`, msg.message_id);
+  await tgSendLongMessage(token, chatId, reply, msg.message_id);
 }
 
 export default {

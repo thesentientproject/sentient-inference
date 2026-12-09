@@ -318,7 +318,7 @@ function rankResults(results, query, limit) {
 // Main entry. `sources` can restrict backends; default runs all in parallel.
 // `bingApiKey` (or env.BING_SEARCH_API_KEY / env.BING_API_KEY) enables Bing API v7;
 // otherwise `bing` uses keyless Bing HTML result extraction.
-export async function webSearch(query, { limit = 8, sources = ['searxng', 'github', 'duckduckgo', 'bing'], bingApiKey = null, searxngUrl = null } = {}, env = null) {
+async function webSearchOnce(query, { limit = 8, sources = ['searxng', 'github', 'duckduckgo', 'bing'], bingApiKey = null, searxngUrl = null } = {}, env = null) {
   const q = String(query || '').trim();
   if (!q) return { query: q, results: [], sourcesTried: [], note: 'empty query' };
   const lim = Math.max(1, Math.min(20, Number(limit) || 8));
@@ -345,5 +345,96 @@ export async function webSearch(query, { limit = 8, sources = ['searxng', 'githu
     results,
     sourcesTried: [...(wantGh ? ['github'] : []), ...(wantDdg ? ['duckduckgo'] : []), ...(wantBing ? ['bing'] : []), ...(wantSearxng ? ['searxng'] : [])],
     count: results.length
+  };
+}
+
+const WEBSEARCH_SOURCES = ['searxng', 'github', 'duckduckgo', 'bing'];
+
+function queryVariants(query) {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  const variants = [q];
+  const normalized = q
+    .replace(/\bUSA\b/gi, 'United States')
+    .replace(/\bU\.S\.A\.\b/gi, 'United States')
+    .replace(/\bU\.S\.\b/gi, 'United States');
+  variants.push(normalized);
+  variants.push(q.replace(/\bcurrent\s+president\b/i, 'President'));
+  if (/\bpresident\b/i.test(q)) {
+    variants.push(q.replace(/\bcurrent\s+president\b/i, 'President'));
+    variants.push(`President of United States ${new Date().getFullYear()}`);
+  }
+  const stripped = q
+    .replace(/^(?:who's|who is|whos)\s+/i, '')
+    .replace(/\bcurrent\b/i, '')
+    .replace(/\bof\b/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  variants.push(stripped);
+  variants.push(`${normalized} ${new Date().getFullYear()}`);
+  return [...new Set(variants.filter(Boolean))].slice(0, 5);
+}
+
+// One backend returning [] or throwing must not prevent other backends/query
+// variants. Preserve explicitly restricted `sources`; otherwise use all.
+export async function webSearch(query, options = {}, env = null) {
+  const originalQuery = String(query || '').trim();
+  if (!originalQuery) return { query: originalQuery, results: [], sourcesTried: [], note: 'empty query' };
+  const limit = Math.max(1, Math.min(20, Number(options.limit || 8) || 8));
+  const explicitSources = Array.isArray(options.sources);
+  const requestedSources = explicitSources
+    ? options.sources.filter(source => WEBSEARCH_SOURCES.includes(source))
+    : WEBSEARCH_SOURCES;
+  const sources = requestedSources.length ? requestedSources : (explicitSources ? [] : WEBSEARCH_SOURCES);
+  const baseOptions = { ...options, limit, sources };
+  const sourcesTried = new Set();
+  let lastResult = null;
+
+  for (const variant of queryVariants(originalQuery)) {
+    let out;
+    try { out = await webSearchOnce(variant, baseOptions, env); } catch { out = null; }
+    if (out?.sourcesTried) for (const source of out.sourcesTried) sourcesTried.add(source);
+    lastResult = out || lastResult;
+    if (out?.results?.length) {
+      return {
+        ...out,
+        query: originalQuery,
+        results: out.results.slice(0, limit),
+        sourcesTried: [...sourcesTried],
+        count: Math.min(out.results.length, limit),
+        fallbackQuery: variant === originalQuery ? undefined : variant,
+        fallbackUsed: variant !== originalQuery
+      };
+    }
+  }
+
+  // Last-resort per-backend attempts. All are independently isolated.
+  if (!explicitSources || sources.length === WEBSEARCH_SOURCES.length) {
+    for (const source of sources) {
+      let out;
+      try { out = await webSearchOnce(originalQuery, { ...baseOptions, sources: [source] }, env); } catch { out = null; }
+      if (out?.sourcesTried) for (const tried of out.sourcesTried) sourcesTried.add(tried);
+      lastResult = out || lastResult;
+      if (out?.results?.length) {
+        return {
+          ...out,
+          query: originalQuery,
+          results: out.results.slice(0, limit),
+          sourcesTried: [...sourcesTried],
+          count: Math.min(out.results.length, limit),
+          fallbackUsed: true,
+          fallbackSource: source
+        };
+      }
+    }
+  }
+
+  return {
+    query: originalQuery,
+    results: [],
+    sourcesTried: [...sourcesTried],
+    count: 0,
+    note: 'No backend returned relevant results; inspect per-backend errors or configure additional self-hosted MCP sources.',
+    lastError: lastResult?.error || null
   };
 }
