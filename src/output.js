@@ -74,10 +74,9 @@ function markdownToPlainBullets(text, allowSources = false) {
     .replace(/```[\s\S]*?```/g, '$1')
     .replace(/^\s*>?\s?/gm, '')
     .replace(/^\s*#{1,6}\s+/gm, '')
-    .replace(/^\s*\*\s+/gm, '• ')
+    .replace(/^\s*\*\s*/gm, '')
     .replace(/^\s*[-+]\s+/gm, '• ')
-    // Keep numbered list items with their numbers (change from • to preserve number)
-    .replace(/^\s*\d+[.)]\s+/gm, '• $&')
+    .replace(/^\s*\d+[.)]\s+/gm, '$1')
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, (_, label, url) => allowSources ? `${label} - ${url}` : label)
     .replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1')
     .replace(/\*\*([^*\n]+)\*\*/g, '$1')
@@ -87,48 +86,33 @@ function markdownToPlainBullets(text, allowSources = false) {
     .replace(/(?<!_)_([^_\n]+)_(?!_)/g, '$1')
     .replace(/`([^\n`]+)`/g, '$1');
   
-  // Step 1: Remove duplicate "• " at start of lines
-  result = result.replace(/^• \s*• /gm, '• ');
-  
-  // Step 2: Remove orphan "• " on lines by themselves
+  // Step 1: Remove orphan "• " on lines by themselves
   result = result.replace(/^• \n/gm, '');
   
-  // Step 3: Split into individual bullet/numbered lines
+  // Step 2: Check if result looks like a bullet list and convert to numbering
   const lines = result.split('\n');
-  const bulletLines = [];
-  let currentBullet = '';
+  const hasBullets = lines.some(line => line.trim().startsWith('•'));
   
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith('•') || trimmed.match(/^\d+\./)) {
-      // This is a bullet or numbered item
-      if (currentBullet) {
-        bulletLines.push(currentBullet);
-        currentBullet = trimmed;
-      } else {
-        currentBullet = trimmed;
+  if (hasBullets) {
+    // Convert bullet list to numbered list
+    const numberedLines = lines.map((line, index) => {
+      const trimmed = line.trim();
+      if (trimmed.startsWith('•')) {
+        const text = trimmed.slice(2).trim();
+        return `${index + 1}. ${text}`;
       }
-    } else if (trimmed && currentBullet) {
-      // Non-bullet text after a bullet/numbered item - add to current
-      currentBullet += ' ' + trimmed;
-    } else if (trimmed) {
-      // Non-bullet text without a current bullet
-      bulletLines.push(trimmed);
-    }
-    if (!trimmed && currentBullet) {
-      bulletLines.push(currentBullet);
-      currentBullet = '';
-    }
+      return trimmed;
+    });
+    result = numberedLines.join('\n');
   }
-  if (currentBullet) bulletLines.push(currentBullet);
   
-  // Join ensuring each line starts with • or number
-  result = bulletLines.map(l => {
-    if (l.startsWith('•') || l.match(/^\d+\./)) return l;
-    return '• ' + l;
-  }).join('\n');
+  // Step 3: Ensure proper spacing - number followed by space and text
+  result = result.replace(/^(\d+)\.(\S)/gm, '$1. $2');
   
-  // Ensure no blank lines between bullets/numbered items, but allow between sections
+  // Step 4: Remove any remaining "• " markers
+  result = result.replace(/^• /gm, '');
+  
+  // Step 5: Ensure no blank lines between items, but allow between sections
   result = result.replace(/\n{3,}/g, '\n\n');
   
   result = result.replace(/\n+$/, '');
