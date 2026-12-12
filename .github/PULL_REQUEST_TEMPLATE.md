@@ -7,7 +7,7 @@
 - [ ] `gateway/`
 - [ ] `web/`
 - [ ] `mobile/`
-- [ ] docs / monorepo tooling
+- [ ] docs / repository tooling
 
 ## Verification
 

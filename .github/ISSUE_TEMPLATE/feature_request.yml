@@ -11,7 +11,7 @@ body:
         - gateway (edge AI router / API)
         - web (React frontend)
         - mobile (Expo / React Native app)
-        - docs / monorepo tooling
+        - docs / repository tooling
     validations:
       required: true
   - type: textarea

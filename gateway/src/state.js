@@ -860,7 +860,10 @@ export async function updateServerManagerConfig(env, patch = {}) {
   serverManagerConfig = next;
 
   if (env?.GATEWAY_KV) {
-    await env.GATEWAY_KV.put('manager:v1', JSON.stringify(serverManagerConfig));
+    // KV free tier caps at 1k writes/day; once exhausted the put() rejects and an
+    // unhandled rejection takes the whole isolate down (Cloudflare error 1101).
+    // Config is already live in module memory, so a failed persist must not 500.
+    await env.GATEWAY_KV.put('manager:v1', JSON.stringify(serverManagerConfig)).catch(() => {});
     kvLoadedAt = Date.now();
   }
   const rbStatusAfter = getRenderBridgeStatus(env);

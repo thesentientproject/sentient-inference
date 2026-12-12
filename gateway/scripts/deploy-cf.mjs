@@ -100,6 +100,11 @@ async function main() {
     { type: 'ai', name: 'AI' },
     { type: 'kv_namespace', name: 'GATEWAY_KV', namespace_id: kvId },
     ...(d1Id ? [{ type: 'd1', name: 'SOUL_DB', id: d1Id }] : [])
+    // NOTE: RENDER_URL / RENDER_SHARED_SECRET are NOT added here on purpose —
+    // buildWorkerEnv() (step 2 below) already syncs secrets.render.* as secrets,
+    // and a duplicate plain_text binding collides with them (error 10053).
+    // Secrets are readable as env.RENDER_URL at runtime, so no KV write and no
+    // plain-text binding is needed for the Render Bridge to survive restarts.
   ];
   form.append('metadata', new Blob([JSON.stringify({
     main_module: 'worker.js',

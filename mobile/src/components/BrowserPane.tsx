@@ -90,7 +90,7 @@ const BOOKMARKS = [
   { label: "Search", url: "https://duckduckgo.com" },
   { label: "Local :3000", url: "http://127.0.0.1:3000" },
   { label: "Vite :5173", url: "http://127.0.0.1:5173" },
-  { label: "GitHub", url: "https://github.com/kashyap-digital" },
+  { label: "GitHub", url: "https://github.com/xyro-nyx" },
   { label: "Gateway", url: "https://ai-gateway.shashikantkashyap900.workers.dev" },
 ];
 

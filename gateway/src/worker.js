@@ -1601,7 +1601,7 @@ async function executeScheduleItem({ env, ctx, sched }) {
   let out;
   try {
     if (sched.taskType === 'probe_all') {
-      const off = await tryOffloadToRender({ env, ctx, path: '/internal/probe-all', body: { pushToGateway: true }, timeoutMs: 15000 });
+      const off = await tryOffloadToRender({ env, ctx, path: '/internal/probe-all', body: { pushToGateway: true }, timeoutMs: 45000 });
       if (off.offloaded) {
         await applyProbeReportToState(env, off.json?.report);
         out = { ok: true, via: 'render', summary: `Probed ${off.json?.report?.totalChecked || 0} models (${off.json?.report?.healthyCount || 0} healthy)` };
@@ -2168,6 +2168,11 @@ async function processTelegramUpdate({ env, ctx, update }) {
 
 export default {
   async fetch(request, env, ctx) {
+    // Global error boundary: an unhandled rejection anywhere below (most often a
+    // KV put rejecting once the free tier's 1k daily writes are spent) otherwise
+    // surfaces as Cloudflare error 1101 — an HTML-ish body that OpenAI clients
+    // cannot parse ("stream ended without finish_reason"). Convert it to JSON.
+    try {
     if (request.method === 'OPTIONS') {
       const reqHeaders = request.headers.get('access-control-request-headers');
       return new Response(null, {
@@ -2998,7 +3003,7 @@ export default {
         return jsonResponse({ ok: true, renderBridge: getRenderBridgeStatus(env) });
       }
       if (request.method === 'POST' && path === '/v1/admin/render/probe') {
-        const off = await tryOffloadToRender({ env, ctx, path: '/internal/probe-all', body: { pushToGateway: true }, timeoutMs: 15000 });
+        const off = await tryOffloadToRender({ env, ctx, path: '/internal/probe-all', body: { pushToGateway: true }, timeoutMs: 45000 });
         if (off.offloaded) {
           await applyProbeReportToState(env, off.json?.report);
           return jsonResponse({ ok: true, via: 'render', latencyMs: off.latencyMs, report: off.json?.report });
@@ -4167,6 +4172,12 @@ export default {
     }
 
     return jsonResponse({ error: { message: `Route not found: ${request.method} ${path}` } }, 404);
+    } catch (err) {
+      const msg = String(err?.message || err || 'internal error').slice(0, 300);
+      return jsonResponse({
+        error: { message: `Gateway internal error: ${msg}`, type: 'gateway_internal_error', code: 'internal_error' }
+      }, 500);
+    }
   },
 
   async scheduled(_event, env, ctx) {

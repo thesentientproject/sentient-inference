@@ -9,7 +9,13 @@ import {
   SoulPlan,
 } from "../types";
 
-export const DEFAULT_GATEWAY_URL = "https://ai-gateway.shashikantkashyap900.workers.dev";
+type ProcessEnv = { process?: { env?: Record<string, string | undefined> } };
+const envGatewayUrl = (globalThis as ProcessEnv).process?.env?.EXPO_PUBLIC_GATEWAY_URL;
+
+export const DEFAULT_GATEWAY_URL =
+  envGatewayUrl && /^https?:\/\//i.test(envGatewayUrl)
+    ? envGatewayUrl.replace(/\/+$/, "")
+    : "https://ai-gateway.shashikantkashyap900.workers.dev";
 export const CORE_MODELS = ["auto", "coding", "agent", "assistant", "text"];
 
 export const BUILTIN_PERSONALITIES: CustomPersonality[] = [

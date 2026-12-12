@@ -330,7 +330,9 @@ export async function savePersonaConfig(env, next) {
     autoSkills: next?.autoSkills !== undefined ? Boolean(next.autoSkills) : personaConfig.autoSkills
   };
   if (env?.GATEWAY_KV) {
-    await env.GATEWAY_KV.put('persona:v1', JSON.stringify(personaConfig));
+    // See updateServerManagerConfig: a rejected KV put (daily write quota) must
+    // never bubble up as an unhandled rejection and 500 the request.
+    await env.GATEWAY_KV.put('persona:v1', JSON.stringify(personaConfig)).catch(() => {});
     loadedAt = Date.now();
   }
   return getPersonaConfig();

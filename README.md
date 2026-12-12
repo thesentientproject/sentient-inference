@@ -4,7 +4,7 @@
 
 <h1>The Sentient Project</h1>
 
-<h3>One monorepo for resilient, zero-cost, edge-native AI infrastructure.</h3>
+<h3>One repository for resilient, zero-cost, edge-native AI infrastructure.</h3>
 
 <p>
   <a href="https://thesentientproject.github.io/"><img src="https://img.shields.io/badge/Portal-thesentientproject.github.io-6366f1.svg" alt="Project Portal" /></a>
@@ -28,8 +28,8 @@
 ## What is this?
 
 **The Sentient Project** builds zero-cost, edge-native AI infrastructure and coding-agent tooling.
-This repository is the home of the whole stack — a single **monorepo** containing the gateway,
-the web frontend, and the mobile client, so they can be versioned, reviewed, and released together.
+This repository is the home of the whole stack: the gateway, the web frontend, and the mobile
+client, versioned, reviewed, and released together.
 
 The core idea: eliminate single-provider bottlenecks so tools like **OpenCode**, **Claude Code**,
 **Codex CLI**, and **MCP clients** stay fast, autonomous, and resilient on free tiers.
@@ -43,6 +43,7 @@ The core idea: eliminate single-provider bottlenecks so tools like **OpenCode**,
 | **Gateway** | [`gateway/`](gateway/) | JavaScript · Cloudflare Workers · Node ≥18 | Zero-pause free AI inference API & coding-agent router. OpenAI / Anthropic / Responses / MCP compatible across 20+ free providers, on Workers, Docker, Linux, macOS, Windows, Raspberry Pi & Termux. |
 | **Web** | [`web/`](web/) | React 18 · TypeScript · Vite · Tailwind | Chat, workspace & agent-studio frontend that streams from the gateway (OpenAI-compatible chat + MCP). |
 | **Mobile** | [`mobile/`](mobile/) | Expo · React Native · TypeScript | Cross-platform iOS/Android client for the gateway, with voice, notifications and Bluetooth device support. |
+| **Config** | [`config/`](config/) | Templates · Docker · Wrangler · Render | Sanitized, ready-to-copy configuration templates (env vars, `wrangler.toml`, Render, Docker) for self-hosting the gateway.
 
 ---
 
@@ -53,6 +54,7 @@ sentient/
 ├── gateway/     # Cloudflare Worker + Node runtime + deploy tooling
 ├── web/         # React + Vite + Tailwind web client
 ├── mobile/      # Expo / React Native app
+├── config/      # Sanitized self-hosting templates
 ├── LICENSE
 └── README.md
 ```
@@ -64,7 +66,7 @@ work on one package without touching the others.
 
 ## Quick Start
 
-Clone the monorepo, then work inside the package you need.
+Clone the repository, then work inside the package you need.
 
 ```bash
 git clone https://github.com/xyro-nyx/sentient.git
@@ -106,6 +108,19 @@ pnpm start         # Expo dev server (or: pnpm android / pnpm ios)
 
 ---
 
+## Configuration
+
+Ready-to-copy, secret-free templates live in [`config/`](config/):
+
+- `config/.env.example` — every environment variable, with placeholders only
+- `config/wrangler.toml.example` — Cloudflare Workers bindings (KV, D1, AI, cron)
+- `config/render.yaml.example` — optional Render companion for probe offload
+- `config/docker-compose.yml` — self-hosted Docker stack
+
+Copy a template, fill in your own values, and keep the filled file out of git.
+
+---
+
 ## Deployment
 
 | Package | Target | Notes |
@@ -125,7 +140,7 @@ pnpm start         # Expo dev server (or: pnpm android / pnpm ios)
 - **Maintainer** — [@xyro-nyx](https://github.com/xyro-nyx)
 
 > The private credentials/source mirror (`sentient-config`) is intentionally **not** part of this
-> public monorepo. It holds secrets and stays private.
+> public repository. It holds secrets and stays private.
 
 ---
 
