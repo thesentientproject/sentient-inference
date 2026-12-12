@@ -421,6 +421,10 @@ export function renderDashboardHTML(initialTab = 'chat') {
           <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="mgrRedact" type="checkbox" checked style="width:auto"> Secret Redact</label>
           <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="mgrVerified" type="checkbox" checked style="width:auto"> Verified Tools Gate</label>
           <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="mgrLowReason" type="checkbox" checked style="width:auto"> Fast Thinking</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="mgrAutoSwap" type="checkbox" checked style="width:auto"> Auto-Swap Exhausted Pinned</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="mgrWarmBaton" type="checkbox" checked style="width:auto"> Warm-Baton Spreader</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="mgrAdaptiveRunway" type="checkbox" checked style="width:auto"> Adaptive Runway</label>
+          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="mgrStreamShield" type="checkbox" checked style="width:auto"> Stream Shield</label>
         </div>
         <label>Enabled Endpoints</label>
         <div class="row" style="gap:10px;font-size:0.82rem;margin-top:4px">
@@ -552,7 +556,10 @@ export function renderDashboardHTML(initialTab = 'chat') {
     <div class="row">
       <button onclick="toggleQuotaSaver(true)">Enable Quota Saver</button>
       <button class="sec" onclick="toggleQuotaSaver(false)">Disable Quota Saver</button>
+      <button class="sec" onclick="runCanaryHealerUI()">Run Canary Healer</button>
+      <button class="sec" onclick="recommendCodingModelUI()">Check Live Runway</button>
     </div>
+    <pre id="quotaCanaryOut" style="display:none;margin-top:8px"></pre>
   </div>
 
   <div class="card" style="margin-bottom:16px">
@@ -807,6 +814,27 @@ async function toggleQuotaSaver(enabled) {
   refreshAll();
 }
 
+async function runCanaryHealerUI() {
+  const out = $('quotaCanaryOut');
+  out.style.display = 'block';
+  out.textContent = 'Running Canary Healer probes on parked models...';
+  try {
+    const r = await fetch('/v1/admin/quota/canary', { method: 'POST', headers: headers(), body: JSON.stringify({ maxProbes: 3 }) });
+    out.textContent = JSON.stringify(await r.json(), null, 2);
+    refreshAll();
+  } catch (e) { out.textContent = 'Error: ' + e.message; }
+}
+
+async function recommendCodingModelUI() {
+  const out = $('quotaCanaryOut');
+  out.style.display = 'block';
+  out.textContent = 'Checking live runway & best coding model...';
+  try {
+    const r = await fetch('/v1/quota/recommend?group=coding&tools=1', { headers: headers() });
+    out.textContent = JSON.stringify(await r.json(), null, 2);
+  } catch (e) { out.textContent = 'Error: ' + e.message; }
+}
+
 async function loadSkillsAndMcps() {
   try {
     const [skR, mcR] = await Promise.all([
@@ -998,6 +1026,10 @@ async function loadManagerAndPipelines() {
       $('mgrRedact').checked = m.secretRedactionEnabled !== false;
       $('mgrVerified').checked = m.verifiedToolsOnly !== false;
       $('mgrLowReason').checked = m.autoReasoningLow !== false;
+      $('mgrAutoSwap').checked = m.autoSwapExhaustedPinned !== false;
+      $('mgrWarmBaton').checked = m.tpmHeadroomSpreader !== false;
+      $('mgrAdaptiveRunway').checked = m.adaptiveRunwayMode !== false;
+      $('mgrStreamShield').checked = m.streamContinuationGuard !== false;
       for (const k of ['chat', 'anthropic', 'responses', 'agent', 'pipelines', 'mcp', 'pics', 'videos']) {
         const el = $('ep_' + k);
         if (el) el.checked = m.enabledEndpoints?.[k] !== false;
@@ -1033,6 +1065,10 @@ async function saveManagerUI() {
     secretRedactionEnabled: $('mgrRedact').checked,
     verifiedToolsOnly: $('mgrVerified').checked,
     autoReasoningLow: $('mgrLowReason').checked,
+    autoSwapExhaustedPinned: $('mgrAutoSwap').checked,
+    tpmHeadroomSpreader: $('mgrWarmBaton').checked,
+    adaptiveRunwayMode: $('mgrAdaptiveRunway').checked,
+    streamContinuationGuard: $('mgrStreamShield').checked,
     globalRpmLimit: Number($('mgrGlobalRpm').value) || 0,
     defaultTimeoutMs: Number($('mgrTimeoutMs').value) || 60000,
     maxCandidatesPerRequest: Number($('mgrMaxCands').value) || 12,

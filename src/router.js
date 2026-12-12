@@ -19,6 +19,7 @@ import {
 } from './config.js';
 import {
   pickAvailableKeys,
+  parseKeysForProvider,
   markKeyResult,
   getDynamicCatalog,
   getCustomProvidersSnapshot,
@@ -59,8 +60,14 @@ import {
   classifyQuotaExhaustion,
   recordQuotaExhaustion,
   clearQuotaCooldown,
+  clearProviderKeyRests,
   getQuotaCooldown,
+  getQuotaCooldowns,
   getModelQuotaView,
+  getProviderHeadroomScore,
+  getGroupRunwayStatus,
+  noteProviderDispatched,
+  getProviderRecentDispatchCount,
   restKeyUntil,
   getQuotaSnapshot
 } from './quota.js';
@@ -597,9 +604,10 @@ export function resolveCandidates(requestedModel, forcedGroup = null, intent = n
 
     const finalPool = filtered.length ? filtered : activeBase.filter(c => !isModelDead(c.provider, c.model));
 
-    // Adaptive sort controlled by Server Manager & Dynamic Evolution Registry
+    // Adaptive sort controlled by Server Manager, Warm-Baton headroom, and Dynamic Evolution Registry
     const rMode = mgr.routingMode || 'adaptive';
     const preferVerified = mgr.verifiedToolsOnly !== false && Boolean(intent?.hasTools);
+    const useWarmBaton = mgr.tpmHeadroomSpreader !== false;
     const toolsCount = Array.isArray(payloadForAuto?.tools) ? payloadForAuto.tools.length : 0;
     const scored = finalPool.map((c, idx) => {
       const mKey = `${c.provider}:${c.model}`;
@@ -607,12 +615,22 @@ export function resolveCandidates(requestedModel, forcedGroup = null, intent = n
       const isVerified = preferVerified && !isQuarantined && (VERIFIED_TOOL_MODELS.has(mKey) || isDynamicallyVerifiedTool(c.provider, c.model));
       const pMeta = getProviderMeta(c.provider);
       const fitsAllTools = !toolsCount || !pMeta?.maxTools || toolsCount <= pMeta.maxTools ? 1 : 0;
+      const headroom = getProviderHeadroomScore(c.provider);
+      const downgradeDemoted = useWarmBaton && (shouldDowngradeModel(c.provider) || headroom < 0.25);
+      const recentBurst = useWarmBaton ? getProviderRecentDispatchCount(c.provider) : 0;
+      const rawScore = rMode === 'quality' ? null : getModelPerfScore(c.provider, c.model, rMode);
+      // Warm-Baton spread adjustment: keeps top-scoring healthy peers rotating smoothly
+      // so burst coding sessions don't drain one provider into 429 before touching peers.
+      const batonPenalty = useWarmBaton ? (recentBurst * 0.015) - (headroom * 0.06) : 0;
       return {
         c,
         idx,
         fitsAllTools,
+        headroomTier: downgradeDemoted ? 0 : 1,
         prio: priorityMap.get(c.provider) || 0,
-        score: rMode === 'quality' ? null : getModelPerfScore(c.provider, c.model, rMode),
+        score: rawScore !== null ? Number((rawScore - batonPenalty).toFixed(4)) : null,
+        headroom,
+        recentBurst,
         verified: isQuarantined ? -1 : (isVerified ? 1 : 0),
       };
     });
@@ -623,8 +641,10 @@ export function resolveCandidates(requestedModel, forcedGroup = null, intent = n
       scored.sort((a, b) => {
         if (a.verified !== b.verified) return b.verified - a.verified;
         if (a.fitsAllTools !== b.fitsAllTools) return b.fitsAllTools - a.fitsAllTools;
+        if (a.headroomTier !== b.headroomTier) return b.headroomTier - a.headroomTier;
         if (a.prio !== b.prio) return b.prio - a.prio;
         if (a.score !== null && b.score !== null) return b.score - a.score;
+        if (useWarmBaton && a.headroom !== b.headroom) return b.headroom - a.headroom;
         return a.idx - b.idx;
       });
     }
@@ -718,46 +738,69 @@ export async function routeChatCompletion({
   const effectiveForcedGroup = autoDecision ? autoDecision.group : (forcedGroup === 'auto' ? null : forcedGroup);
   const preGroup = effectiveForcedGroup || (GROUPS[safePayload?.model] ? safePayload.model : MODEL_ALIASES[safePayload?.model] || 'assistant');
   let intent = { ...preIntent, group: preGroup };
-  const saverRes = applyQuotaSaver(safePayload, preGroup, intent, GROUPS[preGroup]?.defaultMaxTokens || 4096);
+  const saverRes = applyQuotaSaver(safePayload, preGroup, intent, GROUPS[preGroup]?.defaultMaxTokens || 4096, {
+    adaptiveRunway: mgr.adaptiveRunwayMode !== false
+  });
   const savedPayload = saverRes.payload;
   if (saverRes.compacted) {
     intent = analyzeRequestIntent(savedPayload, preGroup);
   }
 
   const { group, candidates } = resolveCandidates(savedPayload.model, effectiveForcedGroup, intent, savedPayload);
+  const attempts = [];
+  let swappedFrom = null;
+  let routeCandidates = candidates;
 
-  // Quota-aware visibility: fail fast when an explicitly pinned model is EXHAUSTED.
+  // Track 1: Seamless Model Auto-Swap when an explicitly pinned model is exhausted.
+  // Unless the caller requested strict pinning (`_strictModel`), swap cleanly to
+  // the best healthy fallback candidate instead of breaking coding-agent turns with 429.
   if (group === 'direct' && candidates.length) {
     const pinned = candidates[0];
     const pinnedView = getModelQuotaView(pinned.provider, pinned.model);
     if (pinnedView.status === 'EXHAUSTED') {
-      const alt = candidates.slice(1).find(c => getModelQuotaView(c.provider, c.model).status !== 'EXHAUSTED');
-      const suggested = alt ? `${alt.provider}:${alt.model}` : 'auto';
-      return {
-        ok: false,
-        status: 429,
-        type: 'quota_exhausted',
-        code: 'MODEL_QUOTA_EXHAUSTED',
-        group,
-        provider: pinned.provider,
-        model: pinned.model,
-        reset_at: pinnedView.reset_at,
-        suggested_model: suggested,
-        error: `Model ${pinned.provider}:${pinned.model} is quota-exhausted until ${pinnedView.reset_at || 'its next reset'}. Suggested alternative: ${suggested}.`,
-        attempts: []
-      };
+      const alt = candidates.slice(1).find(c =>
+        getModelQuotaView(c.provider, c.model).status !== 'EXHAUSTED'
+        && !isFreeOnlyBlockedCandidate(c.provider, c.model)
+        && pickAvailableKeys(env, c.provider).length > 0
+      ) || candidates.slice(1).find(c => getModelQuotaView(c.provider, c.model).status !== 'EXHAUSTED');
+      if (!safePayload._strictModel && mgr.autoSwapExhaustedPinned !== false && alt) {
+        swappedFrom = {
+          provider: pinned.provider,
+          model: pinned.model,
+          reason: pinnedView.reason_hidden || 'quota_exhausted'
+        };
+        attempts.push({
+          provider: pinned.provider,
+          model: pinned.model,
+          skipped: 'quota_exhausted_autoswap',
+          reason: swappedFrom.reason,
+          swappedTo: `${alt.provider}:${alt.model}`
+        });
+        routeCandidates = [...candidates.slice(1), pinned];
+      } else {
+        const suggested = alt ? `${alt.provider}:${alt.model}` : 'auto';
+        return {
+          ok: false,
+          status: 429,
+          type: 'quota_exhausted',
+          code: 'MODEL_QUOTA_EXHAUSTED',
+          group,
+          provider: pinned.provider,
+          model: pinned.model,
+          reset_at: pinnedView.reset_at,
+          suggested_model: suggested,
+          error: `Model ${pinned.provider}:${pinned.model} is quota-exhausted until ${pinnedView.reset_at || 'its next reset'}. Suggested alternative: ${suggested}.`,
+          attempts: []
+        };
+      }
     }
   }
-
-  // PHASE 6 (Option E): Check for active A/B test for this group
-  // (A/B test selection is done via /v1/admin/ab-tests endpoint, not auto-applied to routing)
-  const attempts = [];
 
   // Scope sticky pin by resolved group so switching tasks in auto mode switches models cleanly
   const scopedSessionKey = sessionKey ? `${sessionKey}:${group}` : null;
 
   // Apply sticky session pin if healthy & compatible with current request intent
-  const orderedCandidates = [...candidates];
+  const orderedCandidates = [...routeCandidates];
   if (isWorkersAISoftCapped()) {
     // Preserve remaining Workers AI Neurons as emergency reserve by moving workers_ai behind external pools
     orderedCandidates.sort((a, b) => (a.provider === 'workers_ai' ? 1 : 0) - (b.provider === 'workers_ai' ? 1 : 0));
@@ -829,8 +872,9 @@ export async function routeChatCompletion({
     const k = `${cappedCandidates[i].provider}::${cappedCandidates[i].model}`;
     freshAfter[i] = freshAfter[i + 1] || !parkedCd.has(k);
   }
-  // A client that named the model itself gets it tried first, parked or not.
-  const explicitDirect = group === 'direct';
+  // A client that named the model itself gets it tried first, parked or not,
+  // unless Track 1 already auto-swapped it to healthy fallbacks above.
+  const explicitDirect = group === 'direct' && !swappedFrom;
 
   let deadlineExceeded = false;
   for (let candIdx = 0; candIdx < cappedCandidates.length; candIdx++) {
@@ -889,7 +933,7 @@ export async function routeChatCompletion({
       }
     }
 
-    const maxKeysForProvider = candIdx === 0 ? Math.min(keySlots.length, 2) : 1;
+    const maxKeysForProvider = candIdx === 0 ? Math.min(keySlots.length, 5) : Math.min(keySlots.length, 2);
     // Two-tier budget: `effectiveTimeout` is the generous payload-aware default
     // (raised so reasoning finishes), while a per-provider `timeoutMs` hint can
     // still shrink it to fast-fail a known-hanging provider. Hard ceiling is
@@ -1211,6 +1255,7 @@ export async function routeChatCompletion({
 
         if (res.ok) {
           markKeyResult(activeCand.provider, activeSlot.index, { ok: true, status: 200, latencyMs });
+          noteProviderDispatched(activeCand.provider);
           // A working answer proves the bucket is not spent — undo any parking
           // decision for this provider+model, including one made earlier in
           // this same request by a different key.
@@ -1270,8 +1315,23 @@ export async function routeChatCompletion({
               }
               if (peek.body) res.body = peek.body;
             }
+            if (mgr.streamContinuationGuard !== false && !uncensoredActive) {
+              res.body = withStreamContinuationShield(res.body, {
+                env,
+                payload: perCandPayload,
+                candidates: cappedCandidates,
+                initialProvider: activeCand.provider,
+                initialModel: activeCand.model,
+                deadlineAt: routeDeadlineAt
+              });
+            }
             res.body = withStreamKeepalive(res.body);
           }
+          const finalSwappedFrom = swappedFrom || (
+            group === 'direct' && candidates[0] && `${activeCand.provider}:${activeCand.model}` !== `${candidates[0].provider}:${candidates[0].model}`
+              ? { provider: candidates[0].provider, model: candidates[0].model, reason: attempts[attempts.length - 1]?.recovery || 'upstream_failover' }
+              : null
+          );
           return {
             ok: true,
             group,
@@ -1284,6 +1344,9 @@ export async function routeChatCompletion({
             intent,
             quotaSavedTokens: saverRes.savedTokens,
             clampedMaxTokens: saverRes.clampedMaxTokens,
+            runwayMode: saverRes.runwayMode || 'healthy',
+            adaptiveToolCap: saverRes.adaptiveToolCap || null,
+            swappedFrom: finalSwappedFrom,
             redactedCount: scrubRes.redactedCount,
             loopDetected: loopRes.loopDetected,
             stickyHit: Boolean(pin && pin.provider === activeCand.provider && pin.model === activeCand.model),
@@ -1849,5 +1912,353 @@ export async function routeTTS({ env, input, voice = 'autumn', timeoutMs = 20000
     ...(deadlineExceeded ? { type: 'gateway_upstream_unavailable', code: 'upstream_timeout' } : {}),
     error: deadlineExceeded ? 'Gateway exceeded its route deadline waiting for a TTS provider. Retry.' : 'All TTS providers failed.',
     attempts
+  };
+}
+
+// ── Track 5: Mid-Stream Continuation & Premature Drop Shield ───────────────
+// Protects OpenAI SSE streams from hitting finish_reason="length" or premature
+// mid-turn drops without emitting [DONE]: seamlessly stitches up to 2 server-side
+// continuation turns using the next healthy provider, keeping coding-agent turns alive.
+export function withStreamContinuationShield(body, {
+  env = null,
+  payload = null,
+  candidates = [],
+  initialProvider = '',
+  initialModel = '',
+  deadlineAt = Date.now() + 24000,
+  maxContinuations = 2,
+  continuationCaller = null
+} = {}) {
+  if (!body || typeof body.getReader !== 'function') return body;
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+
+  let activeReader = body.getReader();
+  let currentProvider = initialProvider;
+  let currentModel = initialModel;
+  let lineBuf = '';
+  let emittedText = '';
+  let sawToolCall = false;
+  let sawDone = false;
+  let lastFinishReason = null;
+  let continuationCount = 0;
+  let overlapCheckedForCont = true;
+  let cancelled = false;
+  let closed = false;
+
+  const trimOverlapPrefix = (chunkText, tailText) => {
+    if (!chunkText || !tailText) return chunkText;
+    const probe = tailText.slice(-32);
+    for (let len = Math.min(probe.length, chunkText.length); len >= 8; len--) {
+      if (chunkText.startsWith(probe.slice(-len))) {
+        return chunkText.slice(len);
+      }
+    }
+    return chunkText;
+  };
+
+  const openContinuationReader = async (reason) => {
+    const remaining = deadlineAt - Date.now();
+    if (remaining < 4500 || continuationCount >= maxContinuations) return null;
+    continuationCount += 1;
+
+    const tailSlice = emittedText.slice(-1800);
+    const baseMsgs = Array.isArray(payload?.messages) ? payload.messages : [];
+    const contMessages = [
+      ...baseMsgs,
+      { role: 'assistant', content: tailSlice },
+      {
+        role: 'user',
+        content: reason === 'length'
+          ? 'Continue seamlessly from the exact character/line where your previous output stopped. Do not repeat already-written text or restart explanations.'
+          : 'The previous response stream dropped mid-output. Continue seamlessly from the exact character/line where it left off without repeating text.'
+      }
+    ];
+    const contPayload = {
+      ...(payload || {}),
+      messages: contMessages,
+      stream: true
+    };
+    delete contPayload.tools;
+    delete contPayload.tool_choice;
+
+    // On premature drop / error, rotate to a DIFFERENT healthy candidate first;
+    // on length cutoff, prefer candidates with larger headroom or next healthy peer.
+    const ordered = [];
+    for (const c of candidates) {
+      if (c.provider === currentProvider && reason !== 'length') continue;
+      ordered.push(c);
+    }
+    if (reason !== 'length') {
+      const same = candidates.find(c => c.provider === currentProvider);
+      if (same) ordered.push(same);
+    }
+
+    for (const cand of ordered) {
+      if ((deadlineAt - Date.now()) < 3500) break;
+      const caller = continuationCaller || (async () => {
+        if (isFreeOnlyBlockedCandidate(cand.provider, cand.model)) return null;
+        if (getQuotaCooldown(cand.provider, cand.model)) return null;
+        const slots = pickAvailableKeys(env, cand.provider);
+        if (!slots.length) return null;
+        const maxCtx = getModelMaxContext(cand.provider, cand.model);
+        const fitted = fitPayloadToContext(contPayload, maxCtx, { keepTail: 6 });
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), Math.min(12000, Math.max(2000, deadlineAt - Date.now() - 1000)));
+        try {
+          const out = await callChatProvider({
+            env,
+            provider: cand.provider,
+            model: cand.model,
+            key: slots[0].key,
+            payload: fitted,
+            signal: ctrl.signal
+          });
+          clearTimeout(t);
+          if (out?.ok && out.stream && out.body) {
+            currentProvider = cand.provider;
+            currentModel = cand.model;
+            return out.body.getReader();
+          }
+          return null;
+        } catch {
+          clearTimeout(t);
+          return null;
+        }
+      });
+      const rdr = await caller(cand, contPayload, reason);
+      if (rdr) return rdr;
+    }
+    return null;
+  };
+
+  return new ReadableStream({
+    async pull(controller) {
+      while (!cancelled && !closed) {
+        let read;
+        try {
+          read = await activeReader.read();
+        } catch {
+          read = { done: true };
+        }
+
+        if (!read.done) {
+          const decoded = decoder.decode(read.value, { stream: true });
+          lineBuf += decoded;
+          const lines = lineBuf.split('\n');
+          lineBuf = lines.pop() || '';
+          const outLines = [];
+
+          for (const rawLine of lines) {
+            const trimmed = rawLine.trim();
+            if (!trimmed.startsWith('data:')) {
+              outLines.push(rawLine);
+              continue;
+            }
+            const dataStr = trimmed.slice(5).trim();
+            if (dataStr === '[DONE]') {
+              sawDone = true;
+              // Hold [DONE] until we confirm no length continuation is needed
+              continue;
+            }
+            let parsed = null;
+            try { parsed = JSON.parse(dataStr); } catch {}
+            if (!parsed) {
+              outLines.push(rawLine);
+              continue;
+            }
+            const ch0 = parsed.choices?.[0];
+            const delta = ch0?.delta || {};
+            if (Array.isArray(delta.tool_calls) && delta.tool_calls.length) sawToolCall = true;
+            if (typeof delta.content === 'string' && delta.content.length) {
+              let deltaText = delta.content;
+              if (continuationCount > 0 && !overlapCheckedForCont) {
+                deltaText = trimOverlapPrefix(deltaText, emittedText);
+                overlapCheckedForCont = true;
+                if (deltaText !== delta.content) {
+                  parsed.choices[0].delta = { ...delta, content: deltaText };
+                }
+              }
+              emittedText = (emittedText + deltaText).slice(-2400);
+            }
+            if (ch0?.finish_reason) lastFinishReason = ch0.finish_reason;
+            if (ch0?.finish_reason === 'length' && !sawToolCall && emittedText.trim().length > 20 && continuationCount < maxContinuations && (deadlineAt - Date.now()) > 5000) {
+              parsed.choices[0].finish_reason = null;
+              outLines.push(`data: ${JSON.stringify(parsed)}`);
+              continue;
+            }
+            outLines.push(`data: ${JSON.stringify(parsed)}`);
+          }
+
+          if (outLines.length) {
+            controller.enqueue(encoder.encode(outLines.join('\n') + '\n'));
+            return;
+          }
+          continue;
+        }
+
+        // Flush remaining line buffer
+        if (lineBuf.trim()) {
+          const t = lineBuf.trim();
+          if (t === 'data: [DONE]') sawDone = true;
+          else controller.enqueue(encoder.encode(lineBuf + '\n'));
+          lineBuf = '';
+        }
+
+        // Decide whether to seamlessly continue via another candidate
+        const needsLengthCont = lastFinishReason === 'length';
+        const needsDropCont = !sawDone && lastFinishReason === null;
+        const canContinue = !sawToolCall
+          && emittedText.trim().length > 20
+          && continuationCount < maxContinuations
+          && (deadlineAt - Date.now()) > 5000
+          && (needsLengthCont || needsDropCont);
+
+        if (canContinue) {
+          try { await activeReader.cancel(); } catch {}
+          const nextReader = await openContinuationReader(needsLengthCont ? 'length' : 'eof');
+          if (nextReader) {
+            activeReader = nextReader;
+            sawDone = false;
+            lastFinishReason = null;
+            overlapCheckedForCont = false;
+            continue;
+          }
+        }
+
+        if (!closed) {
+          if (sawDone || !needsDropCont) {
+            controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+          } else {
+            controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+          }
+          closed = true;
+          controller.close();
+        }
+        return;
+      }
+    },
+    cancel() {
+      cancelled = true;
+      activeReader.cancel().catch(() => {});
+    }
+  });
+}
+
+// ── Track 3: Live Best-Model Recommender (/v1/quota/recommend) ─────────────
+export function recommendBestModel(env, { group = 'coding', hasTools = false, hasImages = false, limit = 6 } = {}) {
+  const effectiveGroup = GROUPS[group] ? group : (MODEL_ALIASES[group] || 'coding');
+  const { candidates } = resolveCandidates(effectiveGroup, effectiveGroup, {
+    hasTools: Boolean(hasTools),
+    hasImages: Boolean(hasImages),
+    estimatedTokens: 2000
+  }, { messages: [] });
+
+  const healthy = [];
+  const parked = [];
+  for (const c of candidates) {
+    if (isFreeOnlyBlockedCandidate(c.provider, c.model) || isModelDead(c.provider, c.model)) continue;
+    const pMeta = getProviderMeta(c.provider);
+    const configuredKeys = parseKeysForProvider(env, c.provider);
+    if (!pMeta?.keyless && !pMeta?.bindingKey && configuredKeys.length === 0) continue;
+    const keys = pickAvailableKeys(env, c.provider);
+    const view = getModelQuotaView(c.provider, c.model);
+    const cd = getQuotaCooldown(c.provider, c.model);
+    const entry = {
+      id: `${c.provider}:${c.model}`,
+      provider: c.provider,
+      model: c.model,
+      headroom: getProviderHeadroomScore(c.provider),
+      availableKeys: keys.length,
+      quotaStatus: view.status,
+      resetAt: view.reset_at || null,
+      contextLength: getModelMaxContext(c.provider, c.model)
+    };
+    if (cd || view.status === 'EXHAUSTED' || keys.length === 0) {
+      parked.push({ ...entry, reason: cd?.reason || (keys.length === 0 ? 'all_keys_resting' : view.reason_hidden || 'exhausted') });
+    } else {
+      healthy.push(entry);
+    }
+  }
+
+  return {
+    ok: true,
+    group: effectiveGroup,
+    runway: getGroupRunwayStatus(),
+    recommended: healthy[0] || null,
+    backups: healthy.slice(1, Math.max(1, limit)),
+    healthyCount: healthy.length,
+    parkedCount: parked.length,
+    parked: parked.slice(0, 10),
+    virtualAliases: ['auto', 'coding', 'gateway-coder', 'gateway-agent', 'gateway-fast']
+  };
+}
+
+// ── Track 4: Canary Healer (Cron & Admin On-Demand Recovery) ───────────────
+// Tests up to `maxProbes` parked/cooling models with tiny 1-token pings.
+// Un-parks any refilled bucket immediately and resets stale key rests.
+export async function runQuotaCanaryHealer(env, { maxProbes = 3 } = {}) {
+  const cooldowns = getQuotaCooldowns();
+  const now = Date.now();
+  const candidates = cooldowns
+    .filter(cd => !isFreeOnlyBlockedCandidate(cd.provider, cd.model) && !isModelDead(cd.provider, cd.model))
+    .filter(cd => {
+      const remainingMs = (cd.until || 0) - now;
+      const ageMs = now - (cd.at || cd.firstAt || now);
+      return remainingMs <= 15 * 60_000 || ageMs >= 15 * 60_000;
+    })
+    .slice(0, Math.max(1, Math.min(6, maxProbes)));
+
+  const results = [];
+  for (const cd of candidates) {
+    const keys = parseKeysForProvider(env, cd.provider);
+    if (!keys.length) {
+      results.push({ provider: cd.provider, model: cd.model, action: 'skipped_no_keys' });
+      continue;
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    try {
+      const res = await callChatProvider({
+        env,
+        provider: cd.provider,
+        model: cd.model,
+        key: keys[0],
+        payload: {
+          model: cd.model,
+          messages: [{ role: 'user', content: 'ping' }],
+          max_tokens: 1,
+          temperature: 0,
+          stream: false
+        },
+        signal: ctrl.signal
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        await clearQuotaCooldown(env, cd.provider, cd.model);
+        await clearProviderKeyRests(env, cd.provider);
+        markKeyResult(cd.provider, 0, { ok: true, status: 200, latencyMs: 50 });
+        results.push({ provider: cd.provider, model: cd.model, action: 'healed_unparked', status: 200 });
+      } else {
+        results.push({
+          provider: cd.provider,
+          model: cd.model,
+          action: 'still_cooling',
+          status: res.status || 0,
+          error: String(res.error || '').slice(0, 120)
+        });
+      }
+    } catch (err) {
+      clearTimeout(timer);
+      results.push({ provider: cd.provider, model: cd.model, action: 'probe_error', error: err?.message || 'timeout' });
+    }
+  }
+
+  return {
+    ok: true,
+    activeCooldowns: cooldowns.length,
+    probed: results.length,
+    healed: results.filter(r => r.action === 'healed_unparked').length,
+    results
   };
 }

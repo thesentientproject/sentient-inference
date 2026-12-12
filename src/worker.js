@@ -116,7 +116,9 @@ import {
   routeAudioTranscription,
   routeTTS,
   resolveCandidates,
-  injectPersonaSystem
+  injectPersonaSystem,
+  recommendBestModel,
+  runQuotaCanaryHealer
 } from './router.js';
 import { runMaintenanceBots, getMaintenanceSnapshot, applyMaintenanceProposal, dismissMaintenanceProposal } from './maintenance.js';
 import { syncDynamicCatalog, hydrateCatalogFromCache, scanFreeProviders } from './sync.js';
@@ -162,6 +164,7 @@ import {
   clearAllQuotaCooldowns,
   clearProviderKeyRests,
   getModelQuotaView,
+  getGroupRunwayStatus,
   applyQuotaVisibility,
   maybeRefreshProviderQuotas,
   refreshProviderQuotas,
@@ -926,7 +929,8 @@ async function handleChat(request, env, ctx, forcedGroup = null, authCtx = null)
   const noRedact = request.headers.get('x-no-redact') === 'true';
   const useRace = Boolean(body.race) || String(body.model || '').startsWith('race/') || request.headers.get('x-gateway-race') === 'true';
   const useHedge = Boolean(body.hedge) || request.headers.get('x-gateway-hedge') === 'true';
-  if (useHedge) body = { ...body, _hedge: true };
+  const strictModel = Boolean(body.strict_model) || request.headers.get('x-gateway-strict-model') === 'true';
+  if (useHedge || strictModel) body = { ...body, ...(useHedge ? { _hedge: true } : {}), ...(strictModel ? { _strictModel: true } : {}) };
   const rfType = body.response_format?.type;
   const wantsJsonEnforce = !body.stream && (rfType === 'json_object' || rfType === 'json_schema');
 
@@ -990,6 +994,13 @@ async function handleChat(request, env, ctx, forcedGroup = null, authCtx = null)
     'X-Gateway-Group': result.group,
     'X-Gateway-Provider': result.provider,
     'X-Gateway-Model': result.model,
+    'X-Gateway-Requested-Model': String(body.model || ''),
+    'X-Gateway-Runway': result.runwayMode || 'healthy',
+    ...(result.swappedFrom ? {
+      'X-Gateway-Model-Swapped': 'true',
+      'X-Gateway-Swapped-From': `${result.swappedFrom.provider}:${result.swappedFrom.model}`,
+      'X-Gateway-Swap-Reason': String(result.swappedFrom.reason || 'quota_exhausted')
+    } : {}),
     'X-Gateway-Latency-Ms': String(result.latencyMs),
     'X-Gateway-Auto-Mode': result.autoMode ? 'ON' : 'OFF',
     ...(result.autoTask ? { 'X-Gateway-Auto-Task': result.autoTask, 'X-Gateway-Auto-Reason': result.autoReason || '' } : {}),
@@ -1045,7 +1056,10 @@ async function handleAnthropicMessages(request, env, ctx, forcedGroup = 'coding'
     : (forcedGroup || (hasExplicitProvider ? null : (GROUPS[requestedModel] ? requestedModel : MODEL_ALIASES[requestedModel] || 'coding')));
   const rawOpenAI = anthropicToOpenAI(body, requestedModel);
   const skilled = applySkillToPayload(request, rawOpenAI, resolvedGroup === 'auto' ? null : resolvedGroup);
-  const openaiPayload = skilled.body;
+  let openaiPayload = skilled.body;
+  if (request.headers.get('x-gateway-strict-model') === 'true' || body?.strict_model) {
+    openaiPayload = { ...openaiPayload, _strictModel: true };
+  }
   const finalGroup = skilled.forcedGroup || (resolvedGroup === 'auto' ? 'auto' : resolvedGroup);
   if (finalGroup === 'coding' || isCodingAgentRequest(request, openaiPayload)) {
     markCodingTraffic();
@@ -1080,6 +1094,13 @@ async function handleAnthropicMessages(request, env, ctx, forcedGroup = 'coding'
     'X-Gateway-Group': result.group,
     'X-Gateway-Provider': result.provider,
     'X-Gateway-Model': result.model,
+    'X-Gateway-Requested-Model': String(requestedModel || ''),
+    'X-Gateway-Runway': result.runwayMode || 'healthy',
+    ...(result.swappedFrom ? {
+      'X-Gateway-Model-Swapped': 'true',
+      'X-Gateway-Swapped-From': `${result.swappedFrom.provider}:${result.swappedFrom.model}`,
+      'X-Gateway-Swap-Reason': String(result.swappedFrom.reason || 'quota_exhausted')
+    } : {}),
     'X-Gateway-Latency-Ms': String(result.latencyMs),
     'X-Gateway-Auto-Mode': result.autoMode ? 'ON' : 'OFF',
     ...(result.autoTask ? { 'X-Gateway-Auto-Task': result.autoTask, 'X-Gateway-Auto-Reason': result.autoReason || '' } : {}),
@@ -1123,7 +1144,10 @@ async function handleResponses(request, env, ctx) {
   }
   const rawOpenAI = responsesToOpenAI(body, body?.model || 'auto');
   const skilled = applySkillToPayload(request, rawOpenAI, null);
-  const openaiPayload = skilled.body;
+  let openaiPayload = skilled.body;
+  if (request.headers.get('x-gateway-strict-model') === 'true' || body?.strict_model) {
+    openaiPayload = { ...openaiPayload, _strictModel: true };
+  }
   const finalGroup = skilled.forcedGroup || null;
   if (finalGroup === 'coding' || isCodingAgentRequest(request, openaiPayload)) {
     markCodingTraffic();
@@ -1145,6 +1169,13 @@ async function handleResponses(request, env, ctx) {
     'X-Gateway-Group': result.group,
     'X-Gateway-Provider': result.provider,
     'X-Gateway-Model': result.model,
+    'X-Gateway-Requested-Model': String(body?.model || 'auto'),
+    'X-Gateway-Runway': result.runwayMode || 'healthy',
+    ...(result.swappedFrom ? {
+      'X-Gateway-Model-Swapped': 'true',
+      'X-Gateway-Swapped-From': `${result.swappedFrom.provider}:${result.swappedFrom.model}`,
+      'X-Gateway-Swap-Reason': String(result.swappedFrom.reason || 'quota_exhausted')
+    } : {}),
     'X-Gateway-Latency-Ms': String(result.latencyMs),
     'X-Gateway-Auto-Mode': result.autoMode ? 'ON' : 'OFF',
     ...(result.autoTask ? { 'X-Gateway-Auto-Task': result.autoTask, 'X-Gateway-Auto-Reason': result.autoReason || '' } : {}),
@@ -2392,7 +2423,15 @@ export default {
     }
 
     if (request.method === 'GET' && path === '/v1/status') {
-      return jsonResponse(getStatusSnapshot(env));
+      return jsonResponse({ ...getStatusSnapshot(env), runway: getGroupRunwayStatus() });
+    }
+
+    if (request.method === 'GET' && path === '/v1/quota/recommend') {
+      const group = url.searchParams.get('group') || 'coding';
+      const hasTools = url.searchParams.get('tools') !== '0';
+      const hasImages = url.searchParams.get('vision') === '1';
+      const limit = Math.min(20, Math.max(1, Number(url.searchParams.get('limit') || 6)));
+      return jsonResponse(recommendBestModel(env, { group, hasTools, hasImages, limit }));
     }
 
     if (request.method === 'POST' && path === '/v1/sync') {
@@ -2699,6 +2738,13 @@ export default {
         try { body = await request.json(); } catch {}
         const provider = String(body?.provider || '').trim().toLowerCase() || null;
         return jsonResponse({ ok: true, cleared: await clearProviderKeyRests(env, provider) });
+      }
+      if (request.method === 'POST' && path === '/v1/admin/quota/canary') {
+        let body = {};
+        try { body = await request.json(); } catch {}
+        const maxProbes = Math.min(6, Math.max(1, Number(body?.maxProbes || 3)));
+        const report = await runQuotaCanaryHealer(env, { maxProbes });
+        return jsonResponse(report);
       }
       // PHASE 2: Usage analytics endpoints
       if (request.method === 'GET' && path === '/v1/admin/analytics') {
@@ -4154,6 +4200,8 @@ export default {
         withAi: !isCodingLaneHot(),
         withResearch: isResearchWindow
       }).catch(() => {});
+      // Canary Healer: probe up to 3 parked models to un-park refilled buckets early
+      await runQuotaCanaryHealer(env, { maxProbes: 3 }).catch(() => {});
       // 3. Execute due durable KV cron schedules (delegating heavy jobs to Render or running on Edge)
       const due = getDueSchedules(nowUtc);
       for (const sched of due.slice(0, 5)) {

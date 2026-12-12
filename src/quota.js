@@ -1811,11 +1811,142 @@ export function relevantExcerpt(text, queryTerms, { budgetChars = 900 } = {}) {
   return out.join('\n');
 }
 
-export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096) {
+// ── Track 2 & Track 5: Warm-Baton Headroom Scoring & Adaptive Runway ───────
+const recentDispatchTimestamps = new Map(); // provider -> [ts, ...]
+const DISPATCH_WINDOW_MS = 60_000;
+
+export function noteProviderDispatched(provider) {
+  const p = String(provider || '').trim();
+  if (!p) return;
+  const now = Date.now();
+  const list = (recentDispatchTimestamps.get(p) || []).filter(ts => now - ts < DISPATCH_WINDOW_MS);
+  list.push(now);
+  recentDispatchTimestamps.set(p, list.slice(-40));
+}
+
+export function getProviderRecentDispatchCount(provider) {
+  const p = String(provider || '').trim();
+  if (!p) return 0;
+  const now = Date.now();
+  const list = (recentDispatchTimestamps.get(p) || []).filter(ts => now - ts < DISPATCH_WINDOW_MS);
+  if (list.length) recentDispatchTimestamps.set(p, list);
+  else recentDispatchTimestamps.delete(p);
+  return list.length;
+}
+
+export function getProviderHeadroomScore(provider) {
+  const p = String(provider || '').trim();
+  if (!p) return 0.5;
+  ensureCurrentDay();
+  const now = Date.now();
+
+  if (p.startsWith('workers_ai') && isWorkersAISoftCapped()) return 0.08;
+  if (shouldDowngradeModel(p)) return 0.16;
+
+  let score = 1.0;
+  const prefix = `${p}#`;
+  let slotCount = 0;
+  let restingSlots = 0;
+  let minSlotRatio = 1.0;
+
+  for (const [k, rec] of Object.entries(quotaState.providers)) {
+    if (!k.startsWith(prefix)) continue;
+    slotCount += 1;
+    if (rec.restUntil && now < rec.restUntil) {
+      restingSlots += 1;
+      continue;
+    }
+    const slotIdx = Number(k.slice(prefix.length));
+    const rpmLimit = quotaConfig.keyRpmLimits?.[p]?.[slotIdx];
+    if (rpmLimit > 0) {
+      const usedMin = (now - (rec.minWindowStart || 0)) < 60_000 ? (rec.reqMin || 0) : 0;
+      const ratio = Math.max(0, (rpmLimit - usedMin) / rpmLimit);
+      if (ratio < minSlotRatio) minSlotRatio = ratio;
+    }
+    if (rec.remainingReq !== null && rec.remainingReq !== undefined) {
+      if (rec.remainingReq <= 1) minSlotRatio = Math.min(minSlotRatio, 0.12);
+      else if (rec.remainingReq <= 5) minSlotRatio = Math.min(minSlotRatio, 0.3);
+    }
+    if (rec.remainingTok !== null && rec.remainingTok !== undefined) {
+      if (rec.remainingTok < 1500) minSlotRatio = Math.min(minSlotRatio, 0.15);
+      else if (rec.remainingTok < 6000) minSlotRatio = Math.min(minSlotRatio, 0.35);
+    }
+  }
+
+  if (slotCount > 0) {
+    if (restingSlots >= slotCount) return 0.05;
+    const availFrac = (slotCount - restingSlots) / slotCount;
+    score = Math.min(score, Math.max(0.1, availFrac * minSlotRatio));
+  }
+
+  const sig = quotaAccountSignals.get(p) || quotaSignals.get(`${p}::`) || null;
+  if (sig && sig.percent_remaining !== null && sig.percent_remaining !== undefined) {
+    const pctFrac = Math.max(0, Math.min(1, Number(sig.percent_remaining) / 100));
+    score = Math.min(score, Math.max(0.08, pctFrac));
+  }
+
+  const b = quotaState.budgets?.providers?.[p];
+  if (b?.daily?.limit > 0) {
+    const budgetRem = Math.max(0, (b.daily.limit - b.daily.used) / b.daily.limit);
+    score = Math.min(score, Math.max(0.05, budgetRem));
+  }
+
+  const preds = getPredictedExhaustions(p);
+  if (preds.some(pr => pr.willExhaustWithinWindow)) {
+    score = Math.min(score, 0.22);
+  }
+
+  return Number(Math.max(0.05, Math.min(1.0, score)).toFixed(3));
+}
+
+export function getGroupRunwayStatus(providersList = null) {
+  ensureCurrentDay();
+  trimQuotaCooldowns();
+  const pool = Array.isArray(providersList) && providersList.length
+    ? providersList
+    : ['groq', 'cerebras', 'nvidia', 'gemini', 'openrouter', 'workers_ai', 'mistral', 'cohere', 'github'];
+
+  let sum = 0;
+  const healthyProviders = [];
+  const lowProviders = [];
+  for (const p of pool) {
+    const hs = getProviderHeadroomScore(p);
+    sum += hs;
+    if (hs >= 0.45) healthyProviders.push(p);
+    else lowProviders.push({ provider: p, headroom: hs });
+  }
+  const avgHeadroom = pool.length ? Number((sum / pool.length).toFixed(3)) : 1.0;
+  const parkedModelsCount = quotaCooldowns.size;
+
+  let mode = 'healthy';
+  if (avgHeadroom < 0.35 || healthyProviders.length <= 2 || parkedModelsCount >= 8) {
+    mode = 'critical';
+  } else if (avgHeadroom < 0.62 || lowProviders.length >= 3 || parkedModelsCount >= 4 || isWorkersAISoftCapped()) {
+    mode = 'conserving';
+  }
+
+  return {
+    mode,
+    avgHeadroom,
+    parkedModelsCount,
+    healthyProviders,
+    lowProviders
+  };
+}
+
+export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096, opts = {}) {
   let working = payload;
   let savedTokens = 0;
   let clampedMaxTokens = false;
   let compacted = false;
+
+  const runway = opts?.adaptiveRunway !== false ? getGroupRunwayStatus() : { mode: 'healthy' };
+  const runwayMode = runway.mode;
+  let adaptiveToolCap = null;
+  if (opts?.adaptiveRunway !== false && runwayMode !== 'healthy' && Array.isArray(working?.tools) && working.tools.length > 24) {
+    adaptiveToolCap = runwayMode === 'critical' ? 24 : 40;
+    working = { ...working, _adaptiveToolCap: adaptiveToolCap };
+  }
 
   // 0. Output budget floor + normalize max_completion_tokens / max_output_tokens into max_tokens
   const rawMax = working.max_tokens ?? working.max_completion_tokens ?? working.max_output_tokens;
@@ -1835,10 +1966,10 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096) 
   }
 
   if (!quotaConfig.enabled) {
-    return { payload: working, savedTokens: 0, clampedMaxTokens: false, compacted: false };
+    return { payload: working, savedTokens: 0, clampedMaxTokens: false, compacted: false, runwayMode, adaptiveToolCap };
   }
 
-  // 1. Smart max_tokens clamp
+  // 1. Smart max_tokens clamp (tightens automatically when runway is conserving/critical)
   if (quotaConfig.clampMaxTokens && working.max_tokens) {
     const curMax = Number(working.max_tokens);
     let cap = curMax;
@@ -1846,6 +1977,9 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096) 
     else if (group === 'assistant' && !intent?.hasTools && curMax > 4096) cap = 4096;
     else if (group === 'coding' && intent?.isLightweight && !intent?.hasTools && curMax > 2048) cap = 2048;
     else if (curMax > 8192 && !intent?.hasTools) cap = 8192;
+
+    if (runwayMode === 'critical' && !intent?.hasTools && cap > 3072) cap = 3072;
+    else if (runwayMode === 'conserving' && !intent?.hasTools && cap > 4096) cap = 4096;
 
     if (cap < curMax) {
       working = { ...working, max_tokens: cap };
@@ -1856,8 +1990,15 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096) 
     }
   }
 
-  // 2. Compact stale middle tool outputs
-  if (quotaConfig.compactHistory && intent?.estimatedTokens > quotaConfig.compactTriggerTokens && Array.isArray(working.messages)) {
+  // 2. Compact stale middle tool outputs (thresholds tighten automatically under tight runway)
+  const effectiveCompactTrigger = runwayMode === 'critical'
+    ? Math.min(quotaConfig.compactTriggerTokens, 9000)
+    : runwayMode === 'conserving'
+      ? Math.min(quotaConfig.compactTriggerTokens, 14000)
+      : quotaConfig.compactTriggerTokens;
+  const toolExcerptBudget = runwayMode === 'critical' ? 380 : (runwayMode === 'conserving' ? 600 : 900);
+
+  if (quotaConfig.compactHistory && intent?.estimatedTokens > effectiveCompactTrigger && Array.isArray(working.messages)) {
     const msgs = working.messages;
     const keepTail = 6;
     const cutoff = Math.max(1, msgs.length - keepTail);
@@ -1865,7 +2006,7 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096) 
     let charsSaved = 0;
     const nextMsgs = msgs.map((m, idx) => {
       if (idx > 0 && idx < cutoff && m.role === 'tool' && typeof m.content === 'string' && m.content.length > 1800) {
-        const compactedStr = relevantExcerpt(m.content, qTerms, { budgetChars: 900 });
+        const compactedStr = relevantExcerpt(m.content, qTerms, { budgetChars: toolExcerptBudget });
         charsSaved += m.content.length - compactedStr.length;
         return { ...m, content: compactedStr };
       }
@@ -1880,24 +2021,21 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096) 
     }
   }
 
-  // 2b. Deep compaction for very large agent transcripts. Hour-long coding
-  // sessions can reach 80k+ tokens; shipping that whole payload to every
-  // candidate provider blows TTFB budgets and TPM rate limits, which the
-  // client then sees as "no answer". Trim oversized middle turns (keeping the
-  // leading system prompt and the recent tail verbatim) when the transcript is
-  // far beyond the compact trigger.
-  const DEEP_COMPACT_TOKENS = 30000;
+  // 2b. Deep compaction for very large agent transcripts.
+  const DEEP_COMPACT_TOKENS = runwayMode === 'critical' ? 12000 : (runwayMode === 'conserving' ? 18000 : 30000);
   if (quotaConfig.compactHistory && intent?.estimatedTokens > DEEP_COMPACT_TOKENS && Array.isArray(working.messages)) {
     const msgs = working.messages;
     const keepTail = 8;
     const cutoff = Math.max(1, msgs.length - keepTail);
     const qTerms = queryTermsFromMessages(msgs);
     let deepSaved = 0;
+    const deepToolBudget = runwayMode === 'critical' ? 320 : 500;
+    const deepMsgBudget = runwayMode === 'critical' ? 1100 : 1900;
     const deepNext = msgs.map((m, idx) => {
       if (idx >= cutoff) return m;
       if (idx === 0 && m.role === 'system') return m;
       if (m.role === 'tool' && typeof m.content === 'string' && m.content.length > 1200) {
-        const c = relevantExcerpt(m.content, qTerms, { budgetChars: 500 });
+        const c = relevantExcerpt(m.content, qTerms, { budgetChars: deepToolBudget });
         deepSaved += m.content.length - c.length;
         return { ...m, content: c };
       }
@@ -1906,7 +2044,7 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096) 
           ? m.content
           : (Array.isArray(m.content) ? m.content.map(p => (typeof p === 'string' ? p : p?.text || '')).join('') : '');
         if (text.length > 4000) {
-          const c = relevantExcerpt(text, qTerms, { budgetChars: 1900 });
+          const c = relevantExcerpt(text, qTerms, { budgetChars: deepMsgBudget });
           deepSaved += text.length - c.length;
           return { ...m, content: c };
         }
@@ -1983,7 +2121,7 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096) 
     }
   }
 
-  return { payload: working, savedTokens, clampedMaxTokens, compacted };
+  return { payload: working, savedTokens, clampedMaxTokens, compacted, runwayMode, adaptiveToolCap };
 }
 
 // Rough token estimate for a whole chat payload. Deliberately cheap: the point

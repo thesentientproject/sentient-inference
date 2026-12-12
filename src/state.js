@@ -124,6 +124,10 @@ const DEFAULT_SERVER_MANAGER = {
   loopGuardEnabled: true,
   verifiedToolsOnly: true,
   autoReasoningLow: true,
+  autoSwapExhaustedPinned: true,
+  tpmHeadroomSpreader: true,
+  adaptiveRunwayMode: true,
+  streamContinuationGuard: true,
   globalRpmLimit: 0,
   renderBridge: {
     enabled: true,
@@ -798,7 +802,8 @@ export async function updateServerManagerConfig(env, patch = {}) {
   const next = { ...serverManagerConfig };
   const boolKeys = [
     'maintenanceMode', 'forceAutoMode', 'edgeCacheEnabled', 'semanticCacheEnabled',
-    'secretRedactionEnabled', 'loopGuardEnabled', 'verifiedToolsOnly', 'autoReasoningLow'
+    'secretRedactionEnabled', 'loopGuardEnabled', 'verifiedToolsOnly', 'autoReasoningLow',
+    'autoSwapExhaustedPinned', 'tpmHeadroomSpreader', 'adaptiveRunwayMode', 'streamContinuationGuard'
   ];
   for (const bk of boolKeys) {
     if (patch[bk] !== undefined) next[bk] = Boolean(patch[bk]);

@@ -331,7 +331,12 @@ export const MODEL_ALIASES = {
   'plan': 'agent',
   'build': 'coding',
   'explore': 'assistant',
-  'general': 'assistant'
+  'general': 'assistant',
+  'gateway-auto': 'auto',
+  'gateway-coder': 'coding',
+  'gateway-agent': 'agent',
+  'gateway-fast': 'text',
+  'gateway-assistant': 'assistant'
 };
 
 export const VISION_CANDIDATES = [

@@ -648,7 +648,8 @@ export function sanitizeOpenAIPayload(payload, model, providerMeta, toolCtx = nu
   }
 
   if (!usePolyfill && ctxTools.tools.length) {
-    out.tools = selectEffectiveTools(ctxTools.tools, messages, providerMeta, 64);
+    const cap = Number(payload?._adaptiveToolCap) > 0 ? Math.min(64, Number(payload._adaptiveToolCap)) : 64;
+    out.tools = selectEffectiveTools(ctxTools.tools, messages, providerMeta, cap);
     if (payload.tool_choice !== undefined && !payload._stripOptional) {
       out.tool_choice = normalizeToolChoice(payload.tool_choice, ctxTools.forwardMap, 'openai');
     }
@@ -738,7 +739,8 @@ function openAIToGeminiRequest(payload, toolCtx = null) {
   if (Object.keys(generationConfig).length) req.generationConfig = generationConfig;
 
   if (ctxTools.tools.length) {
-    const gemTools = selectEffectiveTools(ctxTools.tools, safeMsgs, null, 64);
+    const cap = Number(payload?._adaptiveToolCap) > 0 ? Math.min(64, Number(payload._adaptiveToolCap)) : 64;
+    const gemTools = selectEffectiveTools(ctxTools.tools, safeMsgs, null, cap);
     req.tools = [{
       functionDeclarations: gemTools.map(t => ({
         name: t.function.name,
@@ -1842,7 +1844,8 @@ export async function callChatProvider({ env, provider, model, key, payload, sig
   if (meta.protocol === 'workers-ai') {
     if (!env?.AI) return { ok: false, status: 503, error: 'Workers AI binding not configured' };
     const usePolyfill = hasTools && Boolean(payload._polyfillTools);
-    const workersTools = selectEffectiveTools(toolCtx.tools, payload.messages, meta, 64);
+    const cap = Number(payload?._adaptiveToolCap) > 0 ? Math.min(64, Number(payload._adaptiveToolCap)) : 64;
+    const workersTools = selectEffectiveTools(toolCtx.tools, payload.messages, meta, cap);
     let cleanMessages = sanitizeMessagesForOpenAI(payload.messages, toolCtx.forwardMap);
     if (usePolyfill) cleanMessages = buildToolPolyfillMessages(cleanMessages, workersTools);
     const aiInput = {
