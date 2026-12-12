@@ -5,13 +5,14 @@
 
 import { readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
+import { tmpdir } from 'os';
 import { fileURLToPath } from 'url';
 import { execSync } from 'child_process';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
 const SRC = join(ROOT, 'src');
-const TMP_DIR = process.env.TMPDIR || '/data/user/0/ai.antigem/files/usr/tmp';
+const TMP_DIR = process.env.TMPDIR || tmpdir();
 const TMP_BUNDLE_DIR = join(TMP_DIR, 'bundle');
 const DEPLOY_DIR = join(ROOT, '.deploy');
 

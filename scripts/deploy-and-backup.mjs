@@ -12,12 +12,13 @@
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
+import { tmpdir } from 'os';
 import { fileURLToPath } from 'url';
 import { execSync } from 'child_process';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
-const TMP = '/data/user/0/ai.antigem/files/usr/tmp';
+const TMP = process.env.TMPDIR || tmpdir();
 const BUNDLE = join(TMP, 'bundle', 'worker-bundled.js');
 
 const secrets = JSON.parse(readFileSync(join(ROOT, '.secrets.local.json'), 'utf-8'));
