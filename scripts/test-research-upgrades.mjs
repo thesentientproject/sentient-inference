@@ -1196,7 +1196,33 @@ await at('Track 5: withStreamContinuationShield stitches length cutoff and prema
 
 console.log('--- Cross-Platform Local KV & DotEnv Helpers ---');
 const { createLocalKV } = await import('./local-kv.mjs');
-const { loadDotEnvFile, loadSecrets } = await import('./env-helper.mjs');
+const { loadDotEnvFile, loadSecrets, resolveTmpDir } = await import('./env-helper.mjs');
+
+await at('resolveTmpDir falls back to PREFIX/tmp cleanly when TMPDIR is unset (Termux safe)', async () => {
+  const fsMod = await import('node:fs');
+  const osMod = await import('node:os');
+  const pathMod = await import('node:path');
+  const fakePrefix = fsMod.mkdtempSync(pathMod.join(resolveTmpDir(), 'sg-prefix-'));
+  const prevTmpdir = process.env.TMPDIR;
+  const prevTemp = process.env.TEMP;
+  const prevTmp = process.env.TMP;
+  const prevPrefix = process.env.PREFIX;
+  try {
+    delete process.env.TMPDIR;
+    delete process.env.TEMP;
+    delete process.env.TMP;
+    process.env.PREFIX = fakePrefix;
+    const resolved = resolveTmpDir();
+    assert.equal(resolved, pathMod.join(fakePrefix, 'tmp'));
+    assert.equal(fsMod.existsSync(resolved), true);
+  } finally {
+    if (prevTmpdir !== undefined) process.env.TMPDIR = prevTmpdir; else delete process.env.TMPDIR;
+    if (prevTemp !== undefined) process.env.TEMP = prevTemp; else delete process.env.TEMP;
+    if (prevTmp !== undefined) process.env.TMP = prevTmp; else delete process.env.TMP;
+    if (prevPrefix !== undefined) process.env.PREFIX = prevPrefix; else delete process.env.PREFIX;
+    fsMod.rmSync(fakePrefix, { recursive: true, force: true });
+  }
+});
 
 await at('createLocalKV supports put/get/list/delete, TTL expiry, and disk round-trip', async () => {
   const fsMod = await import('node:fs');

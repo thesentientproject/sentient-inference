@@ -11,7 +11,7 @@
   <a href="https://github.com/xyro-nyx/sentient-gateway/releases"><img src="https://img.shields.io/github/v/release/xyro-nyx/sentient-gateway?color=7c3aed" alt="Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f59e0b.svg" alt="License: MIT" /></a>
   <a href="https://workers.cloudflare.com"><img src="https://img.shields.io/badge/Edge-Cloudflare%20Workers-f38020?logo=cloudflare&logoColor=white" alt="Cloudflare Workers" /></a>
-  <a href="#deploy-anywhere"><img src="https://img.shields.io/badge/Platforms-Linux%20%7C%20macOS%20%7C%20Windows%20%7C%20Docker%20%7C%20RPi-0ea5e9" alt="Cross-Platform" /></a>
+  <a href="#deploy-anywhere"><img src="https://img.shields.io/badge/Platforms-Linux%20%7C%20macOS%20%7C%20Windows%20%7C%20Docker%20%7C%20RPi%20%7C%20Termux-0ea5e9" alt="Cross-Platform" /></a>
   <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/Policy-100%25%20Free--Only-10b981" alt="100% Free-Only" /></a>
   <a href="https://thesentientproject.github.io/"><img src="https://img.shields.io/badge/Portal-thesentientproject.github.io-6366f1" alt="Project Portal" /></a>
 </p>
@@ -135,7 +135,7 @@ node scripts/model-autopilot.mjs --canary --sync-opencode
 
 ## Deploy Anywhere
 
-Zero third-party npm dependencies (`Node.js 18+`). Deploy on Cloudflare's edge or self-host across **Linux, macOS, Windows, Docker, and Raspberry Pi (ARM64/ARMv7)** with persistent file-backed KV state (`.data/gateway-kv.json`) and built-in 10-minute canary recovery.
+Zero third-party npm dependencies (`Node.js 18+`). Deploy on Cloudflare's edge or self-host across **Linux, macOS, Windows, Docker, Raspberry Pi (`arm64`/`armv7`), and Termux (Android)** with persistent file-backed KV state (`.data/gateway-kv.json`) and built-in 10-minute canary recovery.
 
 ```bash
 git clone https://github.com/xyro-nyx/sentient-gateway.git
@@ -185,6 +185,26 @@ $env:HOST="127.0.0.1"; $env:PORT="8787"; npm run serve
 npm run setup && npm run serve
 ```
 
+### Android / Termux (Zero-Root, Pure Node Deploy)
+
+```bash
+pkg install -y nodejs git
+git clone https://github.com/xyro-nyx/sentient-gateway.git
+cd sentient-gateway
+
+# Initialize .env, resolve Termux $PREFIX/tmp safely, and start local gateway
+npm run setup && npm run serve
+
+# Optional: run OpenCode quota auto-sync daemon & deploy to Cloudflare without wrangler native binaries
+npm run autopilot -- --ensure
+npm run deploy:cf
+
+# Optional: auto-start at device boot with Termux:Boot
+mkdir -p ~/.termux/boot
+cp deploy/termux/start-sentient-gateway.sh ~/.termux/boot/
+chmod +x ~/.termux/boot/start-sentient-gateway.sh
+```
+
 <details>
 <summary><strong>Repository Layout</strong></summary>
 
@@ -192,7 +212,9 @@ npm run setup && npm run serve
 sentient-gateway/
 ├── assets/                 # Vector banner and documentation visuals
 ├── command-center/         # Localhost Material 3 management console
-├── deploy/systemd/         # Linux / Raspberry Pi systemd unit template
+├── deploy/
+│   ├── systemd/            # Linux / Raspberry Pi systemd unit template
+│   └── termux/             # Android Termux:Boot startup script
 ├── render/                 # Optional Render companion runner
 ├── scripts/
 │   ├── bundle.mjs          # Zero-dependency Worker module bundler

@@ -14,11 +14,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { loadDotEnvFile } from './env-helper.mjs';
+import { loadDotEnvFile, resolveTmpDir } from './env-helper.mjs';
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const PROJECT_DIR = path.resolve(path.dirname(SCRIPT_PATH), '..');
-const TMP_DIR = process.env.TMPDIR || os.tmpdir();
+const TMP_DIR = resolveTmpDir();
 const PID_FILE = path.join(TMP_DIR, 'gateway-autopilot.pid');
 const LOG_FILE = path.join(TMP_DIR, 'gateway-autopilot.log');
 

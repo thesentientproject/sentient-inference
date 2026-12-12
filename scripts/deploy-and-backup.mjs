@@ -9,14 +9,13 @@
  */
 import { readFileSync, statSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { execSync } from 'node:child_process';
-import { loadSecrets } from './env-helper.mjs';
+import { loadSecrets, resolveTmpDir } from './env-helper.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
-const TMP = process.env.TMPDIR || tmpdir();
+const TMP = resolveTmpDir();
 const BUNDLE = join(TMP, 'bundle', 'worker-bundled.js');
 const DEPLOY_BUNDLE = join(ROOT, '.deploy', 'worker-bundled.js');
 

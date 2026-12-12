@@ -16,15 +16,15 @@
 
 import { readFileSync, readdirSync, writeFileSync, existsSync, statSync } from 'fs';
 import { join, dirname } from 'path';
-import { tmpdir } from 'os';
 import { fileURLToPath } from 'url';
+import { resolveTmpDir } from './env-helper.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
 const SRC = join(ROOT, 'src');
 const SCRIPTS = join(ROOT, 'scripts');
 const SECRETS = join(ROOT, '.secrets.local.json');
-const BUNDLE = join(process.env.TMPDIR || tmpdir(), 'bundle', 'worker-bundled.js');
+const BUNDLE = join(resolveTmpDir(), 'bundle', 'worker-bundled.js');
 
 // Credentials come from the local secrets file first, then the environment —
 // so the script works out of the box locally and stays safe to publish.

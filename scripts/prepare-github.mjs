@@ -73,7 +73,7 @@ function loadKnownSecrets() {
   return [...known];
 }
 
-const TEXT_EXT = new Set(['.js', '.mjs', '.json', '.md', '.txt', '.yml', '.yaml', '.toml', '.example', '.gitignore', '.env', '.html', '.css', '.svg', '.service', '.dockerignore']);
+const TEXT_EXT = new Set(['.js', '.mjs', '.json', '.md', '.txt', '.yml', '.yaml', '.toml', '.example', '.gitignore', '.env', '.html', '.css', '.svg', '.service', '.dockerignore', '.sh']);
 
 function walk(dir, base = dir, out = []) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -220,7 +220,7 @@ writeFileSync(join(OUT, 'package.json'), JSON.stringify({
   version: '2.1.0',
   private: true,
   type: 'module',
-  description: 'Zero-pause free-tier AI inference gateway for Cloudflare Workers, Docker, Linux, macOS, Windows & Raspberry Pi — 20+ free providers, OpenAI/Anthropic/Responses/MCP compatible for OpenCode, Claude Code & Codex.',
+  description: 'Zero-pause free-tier AI inference gateway for Cloudflare Workers, Docker, Linux, macOS, Windows, Raspberry Pi & Termux — 20+ free providers, OpenAI/Anthropic/Responses/MCP compatible.',
   scripts: {
     start: 'node render/server.mjs',
     serve: 'node scripts/local-server.mjs',
@@ -248,6 +248,8 @@ writeFileSync(join(OUT, 'package.json'), JSON.stringify({
     'self-hosted',
     'cross-platform',
     'raspberry-pi',
+    'termux',
+    'android',
     'opencode',
     'claude-code',
     'openai-compatible',

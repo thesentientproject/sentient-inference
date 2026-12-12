@@ -1,6 +1,27 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+
+export function resolveTmpDir() {
+  const candidates = [
+    process.env.TMPDIR,
+    process.env.TEMP,
+    process.env.TMP,
+    process.env.PREFIX ? path.join(process.env.PREFIX, 'tmp') : '',
+    os.tmpdir(),
+    path.join(os.homedir(), '.cache', 'sentient-gateway')
+  ].filter(Boolean);
+
+  for (const dir of candidates) {
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.accessSync(dir, fs.constants.W_OK);
+      return dir;
+    } catch {}
+  }
+  return process.cwd();
+}
 
 function stripQuotes(val) {
   const s = String(val || '').trim();
