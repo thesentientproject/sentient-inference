@@ -1,0 +1,276 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root,
+html[data-theme="claude-dark"] {
+  --bg: #191816;
+  --bg-ambient: radial-gradient(circle at 50% 0%, rgba(217, 119, 87, 0.08), transparent 55%);
+  --sidebar: #141311;
+  --surface: #22211e;
+  --surface-2: #2b2925;
+  --surface-hover: #32302b;
+  --user-pill: #2b2925;
+  --composer: #24231f;
+  --code-bg: #11100f;
+  --border: rgba(243, 241, 235, 0.11);
+  --border-strong: rgba(243, 241, 235, 0.2);
+  --text: #f3f1eb;
+  --text-soft: #cfcbc2;
+  --muted: #9c978d;
+  --accent: #d97757;
+  --accent-soft: rgba(217, 119, 87, 0.15);
+  --accent-ink: #ffffff;
+  --ok: #34d399;
+  --bad: #f87171;
+  --shadow: 0 10px 35px rgba(0, 0, 0, 0.36);
+}
+
+html[data-theme="chatgpt-dark"] {
+  --bg: #212121;
+  --bg-ambient: none;
+  --sidebar: #171717;
+  --surface: #2a2a2a;
+  --surface-2: #303030;
+  --surface-hover: #383838;
+  --user-pill: #2f2f2f;
+  --composer: #2f2f2f;
+  --code-bg: #0d0d0d;
+  --border: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.2);
+  --text: #ececec;
+  --text-soft: #d4d4d4;
+  --muted: #9b9b9b;
+  --accent: #10a37f;
+  --accent-soft: rgba(16, 163, 127, 0.16);
+  --accent-ink: #ffffff;
+  --ok: #22c55e;
+  --bad: #ef4444;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+}
+
+html[data-theme="aurora"] {
+  --bg: #090d16;
+  --bg-ambient: radial-gradient(circle at 22% 8%, rgba(243, 128, 32, 0.11), transparent 46%),
+    radial-gradient(circle at 82% 4%, rgba(124, 58, 237, 0.14), transparent 46%);
+  --sidebar: #060911;
+  --surface: #111829;
+  --surface-2: #172038;
+  --surface-hover: #1d2846;
+  --user-pill: #1b2542;
+  --composer: #101728;
+  --code-bg: #05080f;
+  --border: rgba(148, 163, 184, 0.16);
+  --border-strong: rgba(148, 163, 184, 0.28);
+  --text: #eef2ff;
+  --text-soft: #cfd8f3;
+  --muted: #8b9ac2;
+  --accent: #f38020;
+  --accent-soft: rgba(243, 128, 32, 0.16);
+  --accent-ink: #111111;
+  --ok: #22c55e;
+  --bad: #ef4444;
+  --shadow: 0 14px 40px rgba(0, 0, 0, 0.48);
+}
+
+html[data-theme="sakura"] {
+  --bg: #130b1a;
+  --bg-ambient: radial-gradient(circle at 20% 5%, rgba(244, 114, 182, 0.13), transparent 50%),
+    radial-gradient(circle at 85% 10%, rgba(167, 139, 250, 0.12), transparent 50%);
+  --sidebar: #0d0713;
+  --surface: #1c1127;
+  --surface-2: #251734;
+  --surface-hover: #301f44;
+  --user-pill: #2a1a3d;
+  --composer: #1b1026;
+  --code-bg: #09050d;
+  --border: rgba(244, 114, 182, 0.18);
+  --border-strong: rgba(244, 114, 182, 0.32);
+  --text: #fdf2f8;
+  --text-soft: #ebd5ea;
+  --muted: #be98be;
+  --accent: #f472b6;
+  --accent-soft: rgba(244, 114, 182, 0.16);
+  --accent-ink: #190714;
+  --ok: #34d399;
+  --bad: #fb7185;
+  --shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+}
+
+html[data-theme="daylight"] {
+  --bg: #faf9f5;
+  --bg-ambient: radial-gradient(circle at 50% 0%, rgba(201, 100, 66, 0.06), transparent 50%);
+  --sidebar: #f2f0e8;
+  --surface: #ffffff;
+  --surface-2: #edeae0;
+  --surface-hover: #e5e1d5;
+  --user-pill: #efede5;
+  --composer: #ffffff;
+  --code-bg: #1e1e1e;
+  --border: rgba(26, 25, 23, 0.11);
+  --border-strong: rgba(26, 25, 23, 0.22);
+  --text: #1a1917;
+  --text-soft: #36342f;
+  --muted: #6f6c64;
+  --accent: #c96442;
+  --accent-soft: rgba(201, 100, 66, 0.12);
+  --accent-ink: #ffffff;
+  --ok: #15803d;
+  --bad: #dc2626;
+  --shadow: 0 8px 28px rgba(26, 25, 23, 0.08);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg);
+  background-image: var(--bg-ambient);
+  color: var(--text);
+  font-family: Inter, system-ui, -apple-system, Segoe UI, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  overflow: hidden;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+
+/* Markdown & Code aesthetics (Claude + ChatGPT clarity) */
+.md-prose {
+  font-size: 0.965rem;
+  line-height: 1.7;
+  color: var(--text);
+  word-break: break-word;
+}
+.md-prose > *:first-child {
+  margin-top: 0;
+}
+.md-prose > *:last-child {
+  margin-bottom: 0;
+}
+.md-prose p {
+  margin: 0.65em 0;
+}
+.md-prose h1,
+.md-prose h2,
+.md-prose h3 {
+  margin: 1.1em 0 0.45em;
+  font-weight: 650;
+  line-height: 1.3;
+}
+.md-prose h1 { font-size: 1.3rem; }
+.md-prose h2 { font-size: 1.14rem; }
+.md-prose h3 { font-size: 1.02rem; }
+.md-prose ul,
+.md-prose ol {
+  margin: 0.6em 0;
+  padding-left: 1.45em;
+}
+.md-prose li {
+  margin: 0.25em 0;
+}
+.md-prose blockquote {
+  margin: 0.8em 0;
+  padding: 0.35em 0 0.35em 1em;
+  border-left: 3px solid var(--accent);
+  color: var(--text-soft);
+}
+.md-prose a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.md-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.85em 0;
+  font-size: 0.86rem;
+  display: block;
+  overflow-x: auto;
+}
+.md-prose th,
+.md-prose td {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  text-align: left;
+}
+.md-prose th {
+  background: var(--surface);
+  font-weight: 600;
+}
+.md-prose :not(pre) > code {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.84em;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  padding: 1px 5px;
+  border-radius: 6px;
+}
+
+/* Highlight.js token colors for dark code blocks */
+.hljs-comment,
+.hljs-quote { color: #7f8c8d; font-style: italic; }
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-subst { color: #c792ea; }
+.hljs-number,
+.hljs-literal,
+.hljs-variable,
+.hljs-template-variable { color: #f78c6c; }
+.hljs-string,
+.hljs-doctag { color: #c3e88d; }
+.hljs-title,
+.hljs-section,
+.hljs-selector-id { color: #82aaff; }
+.hljs-type,
+.hljs-class .hljs-title,
+.hljs-built_in { color: #ffcb6b; }
+.hljs-attr,
+.hljs-attribute { color: #89ddff; }
+
+/* Responsive Multi-Device & Aspect Ratio Tweaks */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}
+
+@media (max-height: 520px) {
+  .compact-topbar {
+    min-height: 44px !important;
+    padding-top: 4px !important;
+    padding-bottom: 4px !important;
+  }
+  .compact-composer {
+    padding-top: 4px !important;
+    padding-bottom: max(6px, env(safe-area-inset-bottom)) !important;
+  }
+}
