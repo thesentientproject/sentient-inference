@@ -1,0 +1,13 @@
+.git
+.github
+.data
+.deploy
+.env
+.secrets.local.json
+wrangler.toml
+node_modules
+dist
+bundle
+tmp
+*.log
+.DS_Store

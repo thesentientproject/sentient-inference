@@ -8,8 +8,12 @@ on:
 
 jobs:
   verify:
-    name: Bundle, Unit Tests & Secret Scan
-    runs-on: ubuntu-latest
+    name: Cross-Platform (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
 
     steps:
       - name: Checkout repository
@@ -20,11 +24,47 @@ jobs:
         with:
           node-version: 20
 
-      - name: Verify worker bundle builds cleanly
-        run: npm run bundle
+      - name: Verify cross-platform setup, bundle & script syntax
+        run: node scripts/setup.mjs --check
 
       - name: Run unit test suite
         run: npm run test:unit
 
+      - name: Verify self-hosted server HTTP boot & healthcheck
+        run: |
+          node -e "
+            const { spawn } = require('node:child_process');
+            const os = require('node:os');
+            const path = require('node:path');
+            const fs = require('node:fs');
+            const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-ci-'));
+            const srv = spawn(process.execPath, ['scripts/local-server.mjs', '--port', '18787', '--host', '127.0.0.1', '--data-dir', dataDir, '--no-cron'], {
+              env: { ...process.env, GATEWAY_TOKEN: 'ci_test_token_123456' },
+              stdio: ['ignore', 'pipe', 'pipe']
+            });
+            let out = '', started = false;
+            srv.stdout.on('data', async (d) => {
+              out += d.toString();
+              if (started || !out.includes('listening on')) return;
+              started = true;
+              try {
+                const health = await fetch('http://127.0.0.1:18787/');
+                const modelsUnauth = await fetch('http://127.0.0.1:18787/v1/models');
+                const modelsAuth = await fetch('http://127.0.0.1:18787/v1/models', { headers: { Authorization: 'Bearer ci_test_token_123456' } });
+                if (health.status !== 200) throw new Error('Expected 200 on /');
+                if (modelsUnauth.status !== 401) throw new Error('Expected 401 on unauth /v1/models');
+                if (modelsAuth.status !== 200) throw new Error('Expected 200 on auth /v1/models');
+                console.log('HTTP smoke check passed on ' + process.platform);
+                srv.kill('SIGTERM');
+                process.exit(0);
+              } catch (e) {
+                console.error(e);
+                srv.kill('SIGKILL');
+                process.exit(1);
+              }
+            });
+            setTimeout(() => { console.error('Server boot timeout'); srv.kill('SIGKILL'); process.exit(1); }, 15000);
+          "
+
       - name: Verify public distribution secret scan
-        run: node scripts/prepare-github.mjs /tmp/sentient-gateway-ci-check
+        run: node -e "const os=require('node:os'),path=require('node:path'),{execSync}=require('node:child_process'); execSync('node scripts/prepare-github.mjs ' + JSON.stringify(path.join(os.tmpdir(), 'sg-ci-scan')), { stdio: 'inherit' });"

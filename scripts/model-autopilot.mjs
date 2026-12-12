@@ -14,10 +14,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { loadDotEnvFile } from './env-helper.mjs';
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const PROJECT_DIR = path.resolve(path.dirname(SCRIPT_PATH), '..');
-const TMP_DIR = process.env.TMPDIR || path.join(os.homedir(), '.cache');
+const TMP_DIR = process.env.TMPDIR || os.tmpdir();
 const PID_FILE = path.join(TMP_DIR, 'gateway-autopilot.pid');
 const LOG_FILE = path.join(TMP_DIR, 'gateway-autopilot.log');
 
@@ -25,10 +26,18 @@ function resolveDefaultOpencodeConfig() {
   if (process.env.OPENCODE_CONFIG) return path.resolve(process.env.OPENCODE_CONFIG);
   const bridgeCfg = path.join(os.homedir(), '.antigem_bridge', 'opencode', 'opencode.json');
   if (fs.existsSync(bridgeCfg)) return bridgeCfg;
-  return path.join(os.homedir(), '.config', 'opencode', 'opencode.json');
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    const winCfg = path.join(appData, 'opencode', 'opencode.json');
+    if (fs.existsSync(winCfg)) return winCfg;
+  }
+  const xdgBase = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+  return path.join(xdgBase, 'opencode', 'opencode.json');
 }
 
 function parseArgs(argv) {
+  const dotenv = loadDotEnvFile(path.join(PROJECT_DIR, '.env'));
+  const defaultLocalUrl = `http://127.0.0.1:${process.env.PORT || dotenv.PORT || 8787}`;
   const opts = {
     group: 'coding',
     tools: true,
@@ -41,8 +50,8 @@ function parseArgs(argv) {
     quiet: false,
     watchSec: 0,
     configPath: resolveDefaultOpencodeConfig(),
-    baseUrl: process.env.GATEWAY_URL || 'https://ai-gateway.shashikantkashyap900.workers.dev',
-    token: process.env.GATEWAY_TOKEN || ''
+    baseUrl: (process.env.GATEWAY_URL || dotenv.GATEWAY_URL || defaultLocalUrl).replace(/\/+$/, ''),
+    token: process.env.GATEWAY_TOKEN || dotenv.GATEWAY_TOKEN || ''
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -63,17 +72,15 @@ function parseArgs(argv) {
       opts.watchSec = (next && /^\d+$/.test(next)) ? Number(argv[++i]) : 600;
     }
   }
-  if (!opts.token) {
-    const secretsFile = path.join(PROJECT_DIR, '.secrets.local.json');
-    if (fs.existsSync(secretsFile)) {
-      try {
-        const s = JSON.parse(fs.readFileSync(secretsFile, 'utf8'));
-        if (s.gatewayToken) opts.token = s.gatewayToken;
-        if (s.gatewayUrl && opts.baseUrl === 'https://ai-gateway.shashikantkashyap900.workers.dev') {
-          opts.baseUrl = String(s.gatewayUrl).replace(/\/+$/, '');
-        }
-      } catch {}
-    }
+  const secretsFile = path.join(PROJECT_DIR, '.secrets.local.json');
+  if (fs.existsSync(secretsFile)) {
+    try {
+      const s = JSON.parse(fs.readFileSync(secretsFile, 'utf8'));
+      if (!opts.token && s.gatewayToken) opts.token = s.gatewayToken;
+      if (s.gatewayUrl && opts.baseUrl === defaultLocalUrl) {
+        opts.baseUrl = String(s.gatewayUrl).replace(/\/+$/, '');
+      }
+    } catch {}
   }
   return opts;
 }
@@ -109,6 +116,7 @@ function ensureDaemonRunning(opts) {
   const child = spawn(process.execPath, args, {
     cwd: PROJECT_DIR,
     detached: true,
+    windowsHide: true,
     stdio: ['ignore', outFd, outFd],
     env: { ...process.env }
   });

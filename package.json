@@ -6,14 +6,21 @@
   "description": "Free AI inference API & zero-pause LLM gateway on Cloudflare Workers — 20+ free providers, OpenAI/Anthropic/MCP compatible for OpenCode, Claude Code & Codex.",
   "scripts": {
     "start": "node render/server.mjs",
+    "serve": "node scripts/local-server.mjs",
+    "setup": "node scripts/setup.mjs",
+    "render": "node render/server.mjs",
     "command-center": "node scripts/command-center.mjs",
     "autopilot": "node scripts/model-autopilot.mjs",
     "bundle": "node scripts/bundle.mjs",
     "deploy": "node scripts/deploy-and-backup.mjs",
+    "deploy:cf": "node scripts/deploy-cf.mjs",
     "backup": "node scripts/backup-to-cloudflare.mjs",
     "prepare": "node scripts/prepare-github.mjs",
     "test": "node scripts/test-gateway.mjs",
     "test:unit": "node scripts/test-research-upgrades.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
   },
   "keywords": [
     "free-ai-inference",

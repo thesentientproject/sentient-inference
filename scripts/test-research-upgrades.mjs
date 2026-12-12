@@ -1194,5 +1194,64 @@ await at('Track 5: withStreamContinuationShield stitches length cutoff and prema
   assert.equal((txt.match(/\[DONE\]/g) || []).length, 1);
 });
 
+console.log('--- Cross-Platform Local KV & DotEnv Helpers ---');
+const { createLocalKV } = await import('./local-kv.mjs');
+const { loadDotEnvFile, loadSecrets } = await import('./env-helper.mjs');
+
+await at('createLocalKV supports put/get/list/delete, TTL expiry, and disk round-trip', async () => {
+  const fsMod = await import('node:fs');
+  const osMod = await import('node:os');
+  const pathMod = await import('node:path');
+  const tmpDir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'sg-kv-test-'));
+  try {
+    const kv1 = createLocalKV(tmpDir);
+    await kv1.put('cfg:alpha', JSON.stringify({ ok: true }));
+    await kv1.put('cfg:temp', 'bye', { expirationTtl: -1 });
+    assert.deepEqual(await kv1.get('cfg:alpha', 'json'), { ok: true });
+    assert.equal(await kv1.get('cfg:temp', 'text'), null);
+    const listed = await kv1.list({ prefix: 'cfg:' });
+    assert.equal(listed.keys.length, 1);
+    assert.equal(listed.keys[0].name, 'cfg:alpha');
+    kv1.flushSync();
+
+    const kv2 = createLocalKV(tmpDir);
+    assert.deepEqual(await kv2.get('cfg:alpha', 'json'), { ok: true });
+    await kv2.delete('cfg:alpha');
+    kv2.flushSync();
+
+    const kv3 = createLocalKV(tmpDir);
+    assert.equal(await kv3.get('cfg:alpha', 'text'), null);
+  } finally {
+    fsMod.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+await at('loadDotEnvFile and loadSecrets work standalone with .env (no .secrets.local.json required)', async () => {
+  const fsMod = await import('node:fs');
+  const osMod = await import('node:os');
+  const pathMod = await import('node:path');
+  const tmpRoot = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'sg-env-test-'));
+  try {
+    const envFile = pathMod.join(tmpRoot, '.env');
+    fsMod.writeFileSync(envFile, 'GATEWAY_TOKEN=gw_dotenv_test_99\nGROQ_KEYS="k_one,k_two" # inline comment\nCF_ACCOUNT_ID=acc123\n', 'utf8');
+    const parsed = loadDotEnvFile(envFile);
+    assert.equal(parsed.GATEWAY_TOKEN, 'gw_dotenv_test_99');
+    assert.equal(parsed.GROQ_KEYS, 'k_one,k_two');
+
+    const prevToken = process.env.GATEWAY_TOKEN;
+    delete process.env.GATEWAY_TOKEN;
+    try {
+      const secrets = loadSecrets({ rootDir: tmpRoot, dataDir: pathMod.join(tmpRoot, '.data') });
+      assert.equal(secrets.gatewayToken, 'gw_dotenv_test_99');
+      assert.deepEqual(secrets.providers.groq, ['k_one', 'k_two']);
+      assert.equal(secrets.cloudflare.accountId, 'acc123');
+    } finally {
+      if (prevToken !== undefined) process.env.GATEWAY_TOKEN = prevToken;
+    }
+  } finally {
+    fsMod.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

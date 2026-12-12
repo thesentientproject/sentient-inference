@@ -23,7 +23,7 @@ const DENY_FILES = new Set([
   'wrangler.toml',
   'worker-bundled.js'
 ]);
-const DENY_DIRS = new Set(['node_modules', '.deploy', 'dist', 'bundle', 'tmp', '.git']);
+const DENY_DIRS = new Set(['node_modules', '.deploy', '.data', 'dist', 'bundle', 'tmp', '.git']);
 
 // Generic credential shapes that must never appear in a public repo.
 const SECRET_PATTERNS = [
@@ -73,7 +73,7 @@ function loadKnownSecrets() {
   return [...known];
 }
 
-const TEXT_EXT = new Set(['.js', '.mjs', '.json', '.md', '.txt', '.yml', '.yaml', '.toml', '.example', '.gitignore', '.env', '.html', '.css', '.svg']);
+const TEXT_EXT = new Set(['.js', '.mjs', '.json', '.md', '.txt', '.yml', '.yaml', '.toml', '.example', '.gitignore', '.env', '.html', '.css', '.svg', '.service', '.dockerignore']);
 
 function walk(dir, base = dir, out = []) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -118,8 +118,8 @@ if (existsSync(join(ROOT, 'command-center'))) {
   console.log(`  command-center/ ${readdirSync(join(OUT, 'command-center')).length} files`);
 }
 
-// 1d. GitHub templates/workflows & visual assets
-for (const dir of ['.github', 'assets']) {
+// 1d. GitHub templates/workflows, visual assets & cross-platform deploy files
+for (const dir of ['.github', 'assets', 'deploy']) {
   if (existsSync(join(ROOT, dir))) {
     mkdirSync(join(OUT, dir), { recursive: true });
     for (const f of walk(join(ROOT, dir))) {
@@ -130,16 +130,19 @@ for (const dir of ['.github', 'assets']) {
   }
 }
 
-// 2. Scripts (drop the deploy/backup helpers that need live credentials by default?
-//    they read from env now, so keep them — but flag the two that talk to Cloudflare)
+// 2. Scripts (curated standalone + deploy + autopilot helpers)
 const KEEP_SCRIPTS = new Set([
   'bundle.mjs',
   'command-center.mjs',
   'deploy-and-backup.mjs',
+  'deploy-cf.mjs',
   'backup-to-cloudflare.mjs',
+  'local-kv.mjs',
+  'local-server.mjs',
   'model-autopilot.mjs',
   'nove-pipeline.mjs',
   'probe-keys.mjs',
+  'setup.mjs',
   'test-gateway.mjs',
   'test-research-upgrades.mjs',
   'env-helper.mjs',
@@ -151,8 +154,8 @@ for (const f of walk(join(ROOT, 'scripts'))) {
 }
 console.log(`  scripts/   ${readdirSync(join(OUT, 'scripts')).length} files (curated)`);
 
-// 3. Templates, Contributing Guide, Security Policy & Render Blueprint
-for (const t of ['.gitignore', '.env.example', 'render.yaml', 'CONTRIBUTING.md', 'SECURITY.md']) {
+// 3. Templates, Container Files, Contributing Guide, Security Policy & Render Blueprint
+for (const t of ['.gitignore', '.dockerignore', '.env.example', 'Dockerfile', 'docker-compose.yml', 'render.yaml', 'wrangler.toml.example', 'CONTRIBUTING.md', 'SECURITY.md']) {
   if (existsSync(join(ROOT, t))) {
     copyFileSync(join(ROOT, t), join(OUT, t));
     console.log(`  ${t}`);
@@ -220,14 +223,21 @@ writeFileSync(join(OUT, 'package.json'), JSON.stringify({
   description: 'Free AI inference API & zero-pause LLM gateway on Cloudflare Workers — 20+ free providers, OpenAI/Anthropic/MCP compatible for OpenCode, Claude Code & Codex.',
   scripts: {
     start: 'node render/server.mjs',
+    serve: 'node scripts/local-server.mjs',
+    setup: 'node scripts/setup.mjs',
+    render: 'node render/server.mjs',
     'command-center': 'node scripts/command-center.mjs',
     autopilot: 'node scripts/model-autopilot.mjs',
     bundle: 'node scripts/bundle.mjs',
     deploy: 'node scripts/deploy-and-backup.mjs',
+    'deploy:cf': 'node scripts/deploy-cf.mjs',
     backup: 'node scripts/backup-to-cloudflare.mjs',
     prepare: 'node scripts/prepare-github.mjs',
     test: 'node scripts/test-gateway.mjs',
     'test:unit': 'node scripts/test-research-upgrades.mjs'
+  },
+  engines: {
+    node: '>=18.0.0'
   },
   keywords: [
     'free-ai-inference',

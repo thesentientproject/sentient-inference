@@ -1,5 +1,11 @@
 node_modules/
 package-lock.json
+.data/
+.deploy/
+.env
+.secrets.local.json
+wrangler.toml
+worker-bundled.js
 dist/
 bundle/
 tmp/

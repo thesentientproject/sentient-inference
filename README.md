@@ -11,6 +11,7 @@
   <a href="https://github.com/xyro-nyx/sentient-gateway/releases"><img src="https://img.shields.io/github/v/release/xyro-nyx/sentient-gateway?color=7c3aed" alt="Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f59e0b.svg" alt="License: MIT" /></a>
   <a href="https://workers.cloudflare.com"><img src="https://img.shields.io/badge/Edge-Cloudflare%20Workers-f38020?logo=cloudflare&logoColor=white" alt="Cloudflare Workers" /></a>
+  <a href="#deploy-anywhere"><img src="https://img.shields.io/badge/Platforms-Linux%20%7C%20macOS%20%7C%20Windows%20%7C%20Docker%20%7C%20RPi-0ea5e9" alt="Cross-Platform" /></a>
   <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/Policy-100%25%20Free--Only-10b981" alt="100% Free-Only" /></a>
   <a href="https://thesentientproject.github.io/"><img src="https://img.shields.io/badge/Portal-thesentientproject.github.io-6366f1" alt="Project Portal" /></a>
 </p>
@@ -21,7 +22,7 @@
   <a href="#coding-agents">Coding Agents</a> ·
   <a href="#virtual-models--endpoints">Virtual Models &amp; API</a> ·
   <a href="#quick-start">Quick Start</a> ·
-  <a href="#self-hosting">Self-Hosting</a> ·
+  <a href="#deploy-anywhere">Deploy Anywhere</a> ·
   <a href="https://github.com/xyro-nyx/sentient-web">Web UI</a>
 </p>
 
@@ -132,22 +133,56 @@ node scripts/model-autopilot.mjs --canary --sync-opencode
 
 ---
 
-## Self-Hosting
+## Deploy Anywhere
+
+Zero third-party npm dependencies (`Node.js 18+`). Deploy on Cloudflare's edge or self-host across **Linux, macOS, Windows, Docker, and Raspberry Pi (ARM64/ARMv7)** with persistent file-backed KV state (`.data/gateway-kv.json`) and built-in 10-minute canary recovery.
 
 ```bash
 git clone https://github.com/xyro-nyx/sentient-gateway.git
 cd sentient-gateway
+npm run setup   # Creates .env with auto-generated GATEWAY_TOKEN & verifies bundle
+```
 
-# Configure free-tier provider keys (Groq, Gemini, OpenRouter, NVIDIA, Cohere, Mistral, etc.)
-cp .env.example .env
+### Cloudflare Workers (Edge Serverless)
 
-# Bundle modular src/*.js files and verify all unit tests
-npm run bundle
-npm run test:unit
+```bash
+# Option A: Cross-platform API deployer (reads .env / env vars — no wrangler required)
+npm run deploy:cf   # or npm run deploy
 
-# Verify public secret hygiene, deploy to Cloudflare Workers, and back up state to KV
-node scripts/prepare-github.mjs /tmp/verify-clean
-node scripts/deploy-and-backup.mjs
+# Option B: Wrangler CLI
+cp wrangler.toml.example wrangler.toml
+npx wrangler deploy
+```
+
+### Docker &amp; Docker Compose (`x86_64`, Apple Silicon `arm64`, Raspberry Pi `arm64/armv7`)
+
+```bash
+# Reads keys from .env and persists KV state in Docker volume sentient_data
+docker compose up -d --build
+```
+
+### Linux &amp; Raspberry Pi (Bare-Metal + `systemd`)
+
+```bash
+# Run directly on port 8787 (bind 0.0.0.0 for LAN access)
+HOST=0.0.0.0 PORT=8787 npm run serve
+
+# Or install as a boot-time systemd service (see deploy/systemd/sentient-gateway.service)
+sudo cp deploy/systemd/sentient-gateway.service /etc/systemd/system/
+sudo systemctl enable --now sentient-gateway
+```
+
+### macOS &amp; Windows
+
+```powershell
+# Windows (PowerShell)
+npm run setup
+$env:HOST="127.0.0.1"; $env:PORT="8787"; npm run serve
+```
+
+```bash
+# macOS (Terminal)
+npm run setup && npm run serve
 ```
 
 <details>
@@ -157,13 +192,21 @@ node scripts/deploy-and-backup.mjs
 sentient-gateway/
 ├── assets/                 # Vector banner and documentation visuals
 ├── command-center/         # Localhost Material 3 management console
+├── deploy/systemd/         # Linux / Raspberry Pi systemd unit template
 ├── render/                 # Optional Render companion runner
 ├── scripts/
 │   ├── bundle.mjs          # Zero-dependency Worker module bundler
+│   ├── deploy-cf.mjs       # Cross-platform Cloudflare Workers + KV/D1 deployer
+│   ├── local-kv.mjs        # File-backed Cloudflare KV shim for self-hosting
+│   ├── local-server.mjs    # Standalone HTTP/SSE server + 10m canary cron
 │   ├── model-autopilot.mjs # Headroom monitor & OpenCode auto-sync daemon
 │   ├── prepare-github.mjs  # Sanitised public build + hard secret scanner
+│   ├── setup.mjs           # Cross-platform bootstrapper & syntax verifier
 │   └── test-research-upgrades.mjs
-└── src/                    # Modular Cloudflare Worker runtime (config, router, quota, providers, dashboard)
+├── src/                    # Modular Cloudflare Worker runtime
+├── Dockerfile              # Multi-arch Alpine container image
+├── docker-compose.yml      # One-command container stack with persistent KV volume
+└── wrangler.toml.example   # Wrangler deployment template
 ```
 
 </details>
