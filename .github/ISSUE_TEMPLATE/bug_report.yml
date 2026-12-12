@@ -1,0 +1,41 @@
+name: Bug Report
+description: Report a routing, streaming, protocol compatibility, or quota recovery bug
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Affected Surface
+      options:
+        - OpenAI /v1/chat/completions
+        - Anthropic /v1/messages
+        - OpenAI /v1/responses
+        - MCP /mcp
+        - Quota / Canary / Auto-Swap
+        - Client Sync (OpenCode / Claude Code / Codex)
+        - Studio /app Dashboard or Command Center
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: Coding Agent or Client
+      placeholder: "e.g., OpenCode v1.x, Claude Code, Codex CLI, curl"
+    validations:
+      required: false
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Include error status, response headers (X-Gateway-*), and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal Reproduction
+      placeholder: "Model alias, request snippet (strip tokens!), and unit test output if applicable."
+    validations:
+      required: false

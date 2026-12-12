@@ -73,7 +73,7 @@ function loadKnownSecrets() {
   return [...known];
 }
 
-const TEXT_EXT = new Set(['.js', '.mjs', '.json', '.md', '.txt', '.yml', '.yaml', '.toml', '.example', '.gitignore', '.env', '.html', '.css']);
+const TEXT_EXT = new Set(['.js', '.mjs', '.json', '.md', '.txt', '.yml', '.yaml', '.toml', '.example', '.gitignore', '.env', '.html', '.css', '.svg']);
 
 function walk(dir, base = dir, out = []) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -118,6 +118,18 @@ if (existsSync(join(ROOT, 'command-center'))) {
   console.log(`  command-center/ ${readdirSync(join(OUT, 'command-center')).length} files`);
 }
 
+// 1d. GitHub templates/workflows & visual assets
+for (const dir of ['.github', 'assets']) {
+  if (existsSync(join(ROOT, dir))) {
+    mkdirSync(join(OUT, dir), { recursive: true });
+    for (const f of walk(join(ROOT, dir))) {
+      mkdirSync(dirname(join(OUT, dir, f.rel)), { recursive: true });
+      copyFileSync(f.abs, join(OUT, dir, f.rel));
+    }
+    console.log(`  ${dir}/      ${readdirSync(join(OUT, dir)).length} entries`);
+  }
+}
+
 // 2. Scripts (drop the deploy/backup helpers that need live credentials by default?
 //    they read from env now, so keep them — but flag the two that talk to Cloudflare)
 const KEEP_SCRIPTS = new Set([
@@ -139,8 +151,8 @@ for (const f of walk(join(ROOT, 'scripts'))) {
 }
 console.log(`  scripts/   ${readdirSync(join(OUT, 'scripts')).length} files (curated)`);
 
-// 3. Templates, Contributing Guide & Render Blueprint
-for (const t of ['.gitignore', '.env.example', 'render.yaml', 'CONTRIBUTING.md']) {
+// 3. Templates, Contributing Guide, Security Policy & Render Blueprint
+for (const t of ['.gitignore', '.env.example', 'render.yaml', 'CONTRIBUTING.md', 'SECURITY.md']) {
   if (existsSync(join(ROOT, t))) {
     copyFileSync(join(ROOT, t), join(OUT, t));
     console.log(`  ${t}`);

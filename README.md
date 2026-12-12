@@ -1,129 +1,182 @@
-> **Sentient Gateway (`sentient-gateway`)** — Free AI inference API & zero-pause LLM router on **Cloudflare Workers**. OpenAI, Anthropic, and MCP compatible across 20+ free-tier AI providers for **OpenCode**, **Claude Code**, **Codex**, **Cline**, **Cursor**, and **Aider**.
+<div align="center">
 
-# Sentient Gateway — Free AI Inference on Cloudflare Workers
+<picture>
+  <img src="assets/banner.svg" alt="Sentient Gateway — Zero-Pause Free AI Inference API on Cloudflare Workers" width="100%" />
+</picture>
 
-### Zero-Pause Free AI Inference API & Coding-Agent Router (`OpenAI` · `Anthropic` · `MCP`)
+<h3>Zero-Pause Free AI Inference API &amp; Coding-Agent Router (<code>OpenAI</code> · <code>Anthropic</code> · <code>MCP</code>)</h3>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Platform: Cloudflare Workers](https://img.shields.io/badge/Platform-Cloudflare%20Workers-orange)](https://workers.cloudflare.com)
-[![Free Only](https://img.shields.io/badge/Policy-100%25%20Free--Only-brightgreen)](https://github.com/xyro-nyx/sentient-gateway)
-[![Website](https://img.shields.io/badge/Website-thesentientproject.github.io-purple)](https://thesentientproject.github.io/)
-[![Web UI](https://img.shields.io/badge/Frontend-sentient--web-blue)](https://github.com/xyro-nyx/sentient-web)
-[![PRs Welcome](https://img.shields.io/badge/PRs-Welcome-brightgreen)](CONTRIBUTING.md)
-[![Releases](https://img.shields.io/github/v/release/xyro-nyx/sentient-gateway)](https://github.com/xyro-nyx/sentient-gateway/releases)
+<p>
+  <a href="https://github.com/xyro-nyx/sentient-gateway/actions/workflows/ci.yml"><img src="https://github.com/xyro-nyx/sentient-gateway/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/xyro-nyx/sentient-gateway/releases"><img src="https://img.shields.io/github/v/release/xyro-nyx/sentient-gateway?color=7c3aed" alt="Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f59e0b.svg" alt="License: MIT" /></a>
+  <a href="https://workers.cloudflare.com"><img src="https://img.shields.io/badge/Edge-Cloudflare%20Workers-f38020?logo=cloudflare&logoColor=white" alt="Cloudflare Workers" /></a>
+  <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/Policy-100%25%20Free--Only-10b981" alt="100% Free-Only" /></a>
+  <a href="https://thesentientproject.github.io/"><img src="https://img.shields.io/badge/Portal-thesentientproject.github.io-6366f1" alt="Project Portal" /></a>
+</p>
+
+<p>
+  <a href="#why-sentient-gateway">Why Sentient Gateway</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#coding-agents">Coding Agents</a> ·
+  <a href="#virtual-models--endpoints">Virtual Models &amp; API</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#self-hosting">Self-Hosting</a> ·
+  <a href="https://github.com/xyro-nyx/sentient-web">Web UI</a>
+</p>
+
+</div>
 
 ---
 
 ## Why Sentient Gateway?
 
-Single free-tier API keys break coding sessions with `429` rate limits, context errors, or truncated responses. **Sentient Gateway** acts as a resilient routing brain on Cloudflare's edge:
+Single free-tier API keys break long coding sessions with `429` rate limits, context overflows, or truncated code blocks. **Sentient Gateway** acts as a resilient routing plane on **Cloudflare Workers** that keeps **OpenCode**, **Claude Code**, **Codex**, **Cline**, **Cursor**, **Aider**, and **MCP** clients running smoothly across 20+ zero-cost inference tiers.
 
-| Capability | What it does |
+| Capability | How It Keeps Coding Sessions Unbroken |
 |---|---|
-| **Zero-Pause Model Auto-Swap** | Transparently swaps exhausted pinned models to healthy equivalents with `X-Gateway-Model-Swapped` headers — no interrupted coding loops |
-| **Warm-Baton Headroom Spreader** | Reads `x-ratelimit-*` headers and rotates traffic across healthy free pools *before* hitting `429` |
-| **Cron Canary Healer** | Every 10 minutes (`*/10 * * * *`), probes parked models with 1-token pings and un-parks refilled quota buckets automatically |
-| **Adaptive Runway Stretcher** | Automatically tightens middle-turn compaction & tool selection (`selectEffectiveTools` cap) when pool headroom gets tight |
-| **Mid-Stream Continuation Shield** | Stitches non-tool SSE responses across `finish_reason: "length"` or premature drops cleanly up to 2 continuations |
-| **Coding Agent Native** | Speaks **OpenAI `/v1/chat/completions`**, **Anthropic `/v1/messages`**, **OpenAI `/v1/responses`**, and **MCP `/mcp`** (`18` tools) |
-| **Client Auto-Config Sync** | `GET /v1/sync/clients` generates ready-to-use configs for OpenCode, Claude Code, Codex, Cline/Cursor, Aider & MCP |
-| **Agent Infrastructure** | Includes **Deep Research** (`/v1/research`), **Subagents** (`/v1/agent/subagent`), **Async Jobs & Rewind Checkpoints** (`/v1/agent/jobs`, `/v1/agent/sessions/:id/checkpoints`), **Repo-Map** (`/v1/context/outline`), and **Artifacts Canvas** (`/app`) |
-| **KV Persistence & Disaster Recovery** | Telemetry, quotas, skills, pipelines, and backups live cleanly in Cloudflare KV |
+| **Zero-Pause Model Auto-Swap** | Transparently swaps exhausted pinned models to healthy equivalents with `X-Gateway-Model-Swapped`, `X-Gateway-Swapped-From`, and `X-Gateway-Swap-Reason` headers. |
+| **Warm-Baton Headroom Spreader** | Reads `x-ratelimit-*` headers and balances dispatches across healthy free provider keys *before* hitting `429` exhaustion. |
+| **10-Min Cron Canary Healer** | Cloudflare Cron (`*/10 * * * *`) probes parked providers with 1-token pings and automatically restores refilled quota buckets. |
+| **Adaptive Runway Stretcher** | Dynamically tightens middle-turn compaction and tool selection caps (`selectEffectiveTools`) when pool headroom drops to `conserving` or `critical`. |
+| **Mid-Stream Continuation Shield** | Stitches non-tool SSE responses across `finish_reason: "length"` or premature drops cleanly up to 2 continuations. |
+| **Coding-Agent Native Protocols** | Serves OpenAI `/v1/chat/completions`, Anthropic `/v1/messages`, OpenAI `/v1/responses`, and MCP `/mcp` (`18` tools) from one worker. |
+| **Zero-Touch Client Sync** | `GET /v1/sync/clients` and `scripts/model-autopilot.mjs --ensure` keep local agent configs synchronized automatically. |
+| **Built-In Agent Infrastructure** | Ships Deep Research (`/v1/research`), Subagents (`/v1/agent/subagent`), Async Jobs &amp; Checkpoints (`/v1/agent/jobs`), Repo-Map (`/v1/context/outline`), and Artifacts Canvas (`/app`). |
 
 ---
 
 ## Architecture
 
-```
-Coding Agents (OpenCode / Claude Code / Codex / Cline / Aider / Web UI)
-                         │
-   /v1/chat/completions  │  /v1/messages  │  /v1/responses  │  /mcp
-                         ▼
-        ┌────────────────────────────────────────────┐
-        │   Cloudflare Worker (sentient-gateway)     │
-        │  • Warm-Baton Headroom & Multi-Key Pool    │
-        │  • Zero-429 Auto-Swap + Hedge Stream Race  │
-        │  • Adaptive Compaction & Tool Compression  │
-        │  • Stream Continuation Shield              │
-        │  • MCP Server (18 tools) & /app Studio UI  │
-        └────────────────────┬───────────────────────┘
-                             │ routes across free tiers only
-        ┌──────────┬─────────┴─┬──────────┬──────────┐
-        ▼          ▼           ▼          ▼          ▼
-      Groq      Gemini    OpenRouter   NVIDIA   Workers AI
-     (free)     (free)     (:free)     (free)  (10k/day free)
+```mermaid
+flowchart LR
+  Clients["Coding Agents\nOpenCode · Claude Code · Codex\nCline · Aider · Web UI"]
+  Gateway["Cloudflare Worker (sentient-gateway)\nWarm-Baton Spreader · Auto-Swap\nAdaptive Compaction · Stream Shield\nMCP Server (18 Tools) · /app UI"]
+  KV[("Cloudflare KV + D1\nQuota Telemetry · Skills · Backups")]
+
+  P1["Groq / Cerebras\nLow-Latency Free Pool"]
+  P2["Gemini / NVIDIA / OpenRouter :free\nReasoning · Tool Calling · Vision"]
+  P3["Cloudflare Workers AI\n10,000 Free Neurons / Day"]
+
+  Clients -->|"/v1/chat/completions · /v1/messages\n/v1/responses · /mcp"| Gateway
+  Gateway <--> KV
+  Gateway --> P1
+  Gateway --> P2
+  Gateway --> P3
 ```
 
 ---
 
-## Virtual Models & API Endpoints
+## Coding Agents
 
-Use stable virtual model IDs so client configs never need manual updates when upstream models rotate:
+| Client | Protocol Surface | Recommended Model | Setup Helper |
+|---|---|---|---|
+| **OpenCode** | OpenAI `/v1/chat/completions` | `gateway-coder` | `GET /v1/sync/clients` / `npm run autopilot -- --sync-opencode` |
+| **Claude Code** | Anthropic `/v1/messages` | `gateway-coder` | `ANTHROPIC_BASE_URL=https://YOUR-WORKER.workers.dev` |
+| **Codex CLI** | OpenAI `/v1/responses` | `gateway-agent` | `GET /v1/sync/clients` |
+| **Cline / Roo Code / Cursor** | OpenAI `/v1` | `gateway-coder` | Point base URL to `https://YOUR-WORKER.workers.dev/v1` |
+| **Aider** | OpenAI `/v1` | `gateway-coder` | `OPENAI_API_BASE=https://YOUR-WORKER.workers.dev/v1` |
+| **AntiGem / MCP Clients** | JSON-RPC `POST /mcp` | `18` native tools | Connect remote MCP endpoint `/mcp` |
 
-- **`auto`**: Task-aware classifier (`coding`, `agent`, `text`, `assistant`)
-- **`gateway-coder`** / **`coding`**: Coding & multi-file tool calling pool
-- **`gateway-agent`** / **`agent`**: Deep planning & multi-step reasoning pool
-- **`gateway-fast`** / **`text`**: Low-latency summarization & lightweight chat
-- **Discovery & Autopilot**:
-  - `GET /v1/models` — Free verified catalog with live quota visibility
-  - `GET /v1/quota/recommend?group=coding&tools=1` — Live best model, backups, and runway status
-  - `GET /v1/sync/clients` — Copy-ready client configurations
-  - `POST /v1/admin/quota/canary` — Probe & un-park recovered models on demand
-  - `POST /v1/research`, `POST /v1/context/outline`, `POST /v1/agent/subagent`, `GET/POST /v1/artifacts`
+---
+
+## Virtual Models &amp; Endpoints
+
+Use stable virtual model IDs so client configs never break when individual free-tier upstream models rotate or cool down:
+
+| Virtual Alias | Intended Workload | Behavior |
+|---|---|---|
+| `auto` | Mixed chat &amp; agent workflows | Task-aware classifier (`coding`, `agent`, `text`, `assistant`) |
+| `gateway-coder` / `coding` | Multi-file edits &amp; tool calling | Prioritizes strong tool-calling coding models |
+| `gateway-agent` / `agent` | Architecture &amp; deep planning | Prioritizes reasoning and long-context models |
+| `gateway-fast` / `text` | Summaries &amp; quick utilities | Routes to lowest-latency free inference providers |
+| `gateway-assistant` | General assistant Q&amp;A | Balanced quality and headroom across pools |
+
+<details>
+<summary><strong>Discovery, Quota &amp; Agent API Endpoints</strong></summary>
+
+- `GET /v1/models` — Live catalog of verified free models with availability visibility
+- `GET /v1/quota/recommend?group=coding&tools=1` — Best healthy model, ordered fallbacks, and live runway status
+- `GET /v1/sync/clients` — Copy-ready configuration payloads for OpenCode, Claude Code, Codex, Cline, Aider, and MCP
+- `POST /v1/admin/quota/canary` — Probe parked models on demand and restore recovered capacity
+- `POST /v1/research` — Multi-source deep research synthesis
+- `POST /v1/context/outline` — Compact repository symbol/outline mapper for coding agents
+- `POST /v1/agent/subagent` &amp; `/v1/agent/jobs` — Background agent orchestration &amp; checkpointing
+- `GET /app` — Built-in Studio &amp; Artifacts Canvas web interface
+
+</details>
 
 ---
 
 ## Quick Start
 
-### 1. Chat & Coding Completion
+### 1. Chat &amp; Coding Completion
+
 ```bash
 curl https://YOUR-WORKER.workers.dev/v1/chat/completions \
   -H "Authorization: Bearer YOUR_GATEWAY_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "gateway-coder",
-    "messages": [{"role": "user", "content": "Write a TypeScript retry helper with exponential backoff."}]
+    "messages": [
+      {"role": "user", "content": "Write a TypeScript retry helper with exponential backoff."}
+    ]
   }'
 ```
 
-### 2. Connect OpenCode / Claude Code / Codex
-Fetch pre-built snippets directly from your deployed gateway:
-```bash
-curl https://YOUR-WORKER.workers.dev/v1/sync/clients \
-  -H "Authorization: Bearer YOUR_GATEWAY_TOKEN"
-```
+### 2. Sync OpenCode &amp; Check Live Runway
 
-### 3. Check Live Quota & Auto-Sync Locally
 ```bash
 node scripts/model-autopilot.mjs --canary --sync-opencode
 ```
 
 ---
 
-## Deploy Your Own Copy
+## Self-Hosting
 
 ```bash
 git clone https://github.com/xyro-nyx/sentient-gateway.git
 cd sentient-gateway
 
-# Configure free provider keys (Groq, Gemini, OpenRouter, NVIDIA, Cohere, Mistral, etc.)
+# Configure free-tier provider keys (Groq, Gemini, OpenRouter, NVIDIA, Cohere, Mistral, etc.)
 cp .env.example .env
 
-# Bundle modules and run unit tests
+# Bundle modular src/*.js files and verify all unit tests
 npm run bundle
 npm run test:unit
 
-# Deploy to Cloudflare Workers + KV backup
+# Verify public secret hygiene, deploy to Cloudflare Workers, and back up state to KV
+node scripts/prepare-github.mjs /tmp/verify-clean
 node scripts/deploy-and-backup.mjs
 ```
 
+<details>
+<summary><strong>Repository Layout</strong></summary>
+
+```text
+sentient-gateway/
+├── assets/                 # Vector banner and documentation visuals
+├── command-center/         # Localhost Material 3 management console
+├── render/                 # Optional Render companion runner
+├── scripts/
+│   ├── bundle.mjs          # Zero-dependency Worker module bundler
+│   ├── model-autopilot.mjs # Headroom monitor & OpenCode auto-sync daemon
+│   ├── prepare-github.mjs  # Sanitised public build + hard secret scanner
+│   └── test-research-upgrades.mjs
+└── src/                    # Modular Cloudflare Worker runtime (config, router, quota, providers, dashboard)
+```
+
+</details>
+
 ---
 
-## Related Repositories
+## Ecosystem
 
-- 🌐 **Landing Page**: [thesentientproject.github.io](https://thesentientproject.github.io/)
-- 💬 **Web Frontend**: [xyro-nyx/sentient-web](https://github.com/xyro-nyx/sentient-web) (React + Vite + Tailwind chat UI)
-- 👤 **Author Profile**: [github.com/xyro-nyx](https://github.com/xyro-nyx)
+- **Project Portal**: [thesentientproject.github.io](https://thesentientproject.github.io/)
+- **Web Frontend**: [xyro-nyx/sentient-web](https://github.com/xyro-nyx/sentient-web) — React + TypeScript + Vite + Tailwind web client
+- **Security Policy**: [SECURITY.md](SECURITY.md)
+- **Contributing**: [CONTRIBUTING.md](CONTRIBUTING.md)
+- **Maintainer**: [@xyro-nyx](https://github.com/xyro-nyx) / [@thesentientproject](https://github.com/thesentientproject)
 
 ## License
 
