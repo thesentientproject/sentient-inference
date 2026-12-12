@@ -1,0 +1,49 @@
+{
+  "name": "sentient-gateway",
+  "version": "2.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-pause free-tier AI inference gateway for Cloudflare Workers, Docker, Linux, macOS, Windows, Raspberry Pi & Termux — 20+ free providers, OpenAI/Anthropic/Responses/MCP compatible.",
+  "scripts": {
+    "start": "node render/server.mjs",
+    "serve": "node scripts/local-server.mjs",
+    "setup": "node scripts/setup.mjs",
+    "render": "node render/server.mjs",
+    "command-center": "node scripts/command-center.mjs",
+    "autopilot": "node scripts/model-autopilot.mjs",
+    "bundle": "node scripts/bundle.mjs",
+    "deploy": "node scripts/deploy-and-backup.mjs",
+    "deploy:cf": "node scripts/deploy-cf.mjs",
+    "backup": "node scripts/backup-to-cloudflare.mjs",
+    "prepare": "node scripts/prepare-github.mjs",
+    "test": "node scripts/test-gateway.mjs",
+    "test:unit": "node scripts/test-research-upgrades.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "free-ai-inference",
+    "cloudflare-workers-ai",
+    "ai-gateway",
+    "free-llm-api",
+    "docker",
+    "self-hosted",
+    "cross-platform",
+    "raspberry-pi",
+    "termux",
+    "android",
+    "opencode",
+    "claude-code",
+    "openai-compatible",
+    "anthropic-compatible",
+    "mcp",
+    "llm-router"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xyro-nyx/sentient-gateway.git"
+  },
+  "homepage": "https://thesentientproject.github.io/"
+}

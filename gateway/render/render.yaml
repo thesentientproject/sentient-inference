@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: ai-gateway-render
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: node --check render/server.mjs
+    startCommand: node render/server.mjs
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: GATEWAY_URL
+        sync: false
+      - key: GATEWAY_TOKEN
+        sync: false
+      - key: RENDER_SHARED_SECRET
+        sync: false
