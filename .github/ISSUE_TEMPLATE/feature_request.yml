@@ -1,0 +1,30 @@
+name: Feature Request
+description: Propose a new provider, protocol improvement, UI feature, or routing capability
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: package
+    attributes:
+      label: Affected Package
+      options:
+        - gateway (edge AI router / API)
+        - web (React frontend)
+        - mobile (Expo / React Native app)
+        - docs / monorepo tooling
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Problem & Proposed Improvement
+      description: Describe the workflow gap this solves and how it should integrate with the Sentient stack.
+    validations:
+      required: true
+  - type: checkboxes
+    id: free_only
+    attributes:
+      label: Free-Only Verification
+      options:
+        - label: Works strictly on zero-cost / free-tier API quotas (no credit card required)
+          required: true

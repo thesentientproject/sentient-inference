@@ -11,8 +11,8 @@
 <h3>Zero-Pause Free AI Inference API &amp; Coding-Agent Router (<code>OpenAI</code> · <code>Anthropic</code> · <code>MCP</code>)</h3>
 
 <p>
-  <a href="https://github.com/xyro-nyx/sentient-gateway/actions/workflows/ci.yml"><img src="https://github.com/xyro-nyx/sentient-gateway/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="https://github.com/xyro-nyx/sentient-gateway/releases"><img src="https://img.shields.io/github/v/release/xyro-nyx/sentient-gateway?color=7c3aed" alt="Release" /></a>
+  <a href="https://github.com/xyro-nyx/sentient/actions/workflows/gateway-ci.yml"><img src="https://github.com/xyro-nyx/sentient/actions/workflows/gateway-ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/xyro-nyx/sentient/releases"><img src="https://img.shields.io/github/v/release/xyro-nyx/sentient?color=7c3aed" alt="Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f59e0b.svg" alt="License: MIT" /></a>
   <a href="https://workers.cloudflare.com"><img src="https://img.shields.io/badge/Edge-Cloudflare%20Workers-f38020?logo=cloudflare&logoColor=white" alt="Cloudflare Workers" /></a>
   <a href="#deploy-anywhere"><img src="https://img.shields.io/badge/Platforms-Linux%20%7C%20macOS%20%7C%20Windows%20%7C%20Docker%20%7C%20RPi%20%7C%20Termux-0ea5e9" alt="Cross-Platform" /></a>
@@ -27,7 +27,7 @@
   <a href="#virtual-models--endpoints">Virtual Models &amp; API</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="#deploy-anywhere">Deploy Anywhere</a> ·
-  <a href="https://github.com/xyro-nyx/sentient-web">Web UI</a>
+  <a href="https://github.com/xyro-nyx/sentient/tree/main/web">Web UI</a>
 </p>
 
 </div>
@@ -142,8 +142,8 @@ node scripts/model-autopilot.mjs --canary --sync-opencode
 Zero third-party npm dependencies (`Node.js 18+`). Deploy on Cloudflare's edge or self-host across **Linux, macOS, Windows, Docker, Raspberry Pi (`arm64`/`armv7`), and Termux (Android)** with persistent file-backed KV state (`.data/gateway-kv.json`) and built-in 10-minute canary recovery.
 
 ```bash
-git clone https://github.com/xyro-nyx/sentient-gateway.git
-cd sentient-gateway
+git clone https://github.com/xyro-nyx/sentient.git
+cd sentient/gateway
 npm run setup   # Creates .env with auto-generated GATEWAY_TOKEN & verifies bundle
 ```
 
@@ -193,8 +193,8 @@ npm run setup && npm run serve
 
 ```bash
 pkg install -y nodejs git
-git clone https://github.com/xyro-nyx/sentient-gateway.git
-cd sentient-gateway
+git clone https://github.com/xyro-nyx/sentient.git
+cd sentient/gateway
 
 # Initialize .env, resolve Termux $PREFIX/tmp safely, and start local gateway
 npm run setup && npm run serve
@@ -213,7 +213,7 @@ chmod +x ~/.termux/boot/start-sentient-gateway.sh
 <summary><strong>Repository Layout</strong></summary>
 
 ```text
-sentient-gateway/
+gateway/
 ├── assets/                 # Vector banner and documentation visuals
 ├── command-center/         # Localhost Material 3 management console
 ├── deploy/
@@ -242,7 +242,7 @@ sentient-gateway/
 ## Ecosystem
 
 - **Project Portal**: [thesentientproject.github.io](https://thesentientproject.github.io/)
-- **Web Frontend**: [xyro-nyx/sentient-web](https://github.com/xyro-nyx/sentient-web) — React + TypeScript + Vite + Tailwind web client
+- **Web Frontend**: [xyro-nyx/sentient-web](https://github.com/xyro-nyx/sentient/tree/main/web) — React + TypeScript + Vite + Tailwind web client
 - **Security Policy**: [SECURITY.md](SECURITY.md)
 - **Contributing**: [CONTRIBUTING.md](CONTRIBUTING.md)
 - **Maintainer**: [@xyro-nyx](https://github.com/xyro-nyx) / [@thesentientproject](https://github.com/thesentientproject)

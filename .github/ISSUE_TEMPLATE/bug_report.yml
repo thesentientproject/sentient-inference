@@ -1,0 +1,55 @@
+name: Bug Report
+description: Report a bug in the gateway, web UI, or mobile client
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: package
+    attributes:
+      label: Affected Package
+      options:
+        - gateway (edge AI router / API)
+        - web (React frontend)
+        - mobile (Expo / React Native app)
+        - docs / monorepo tooling
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Surface
+      description: Pick the closest surface; leave as "Not package-specific" if unsure.
+      options:
+        - OpenAI /v1/chat/completions
+        - Anthropic /v1/messages
+        - OpenAI /v1/responses
+        - MCP /mcp
+        - Quota / Canary / Auto-Swap
+        - Client Sync (OpenCode / Claude Code / Codex)
+        - Studio /app Dashboard or Command Center
+        - Web UI (chat / studio)
+        - Mobile app
+        - Not package-specific
+    validations:
+      required: false
+  - type: input
+    id: client
+    attributes:
+      label: Client & Environment
+      placeholder: "e.g., OpenCode v1.x, Chrome 131, Android 14, curl"
+    validations:
+      required: false
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Include error status, response headers (X-Gateway-*), console logs, and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal Reproduction
+      placeholder: "Model alias, request snippet (strip tokens!), and test output if applicable."
+    validations:
+      required: false

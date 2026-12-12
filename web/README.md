@@ -8,12 +8,12 @@
   <img src="assets/banner.svg" alt="Sentient Web — React + TypeScript Frontend for Sentient Gateway" width="100%" />
 </picture>
 
-<h3>Modern Chat, Workspace &amp; Agent Studio Frontend for <a href="https://github.com/xyro-nyx/sentient-gateway">Sentient Gateway</a></h3>
+<h3>Modern Chat, Workspace &amp; Agent Studio Frontend for <a href="https://github.com/xyro-nyx/sentient/tree/main/gateway">Sentient Gateway</a></h3>
 
 <p>
-  <a href="https://github.com/xyro-nyx/sentient-web/actions/workflows/ci.yml"><img src="https://github.com/xyro-nyx/sentient-web/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/xyro-nyx/sentient/actions/workflows/web-ci.yml"><img src="https://github.com/xyro-nyx/sentient/actions/workflows/web-ci.yml/badge.svg" alt="CI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f59e0b.svg" alt="License: MIT" /></a>
-  <a href="https://github.com/xyro-nyx/sentient-gateway"><img src="https://img.shields.io/badge/Backend-sentient--gateway-7c3aed" alt="Backend" /></a>
+  <a href="https://github.com/xyro-nyx/sentient/tree/main/gateway"><img src="https://img.shields.io/badge/Backend-sentient--gateway-7c3aed" alt="Backend" /></a>
   <a href="https://thesentientproject.github.io/"><img src="https://img.shields.io/badge/Portal-thesentientproject.github.io-06b6d4" alt="Portal" /></a>
 </p>
 
@@ -41,8 +41,8 @@
 ## Quick Start
 
 ```bash
-git clone https://github.com/xyro-nyx/sentient-web.git
-cd sentient-web
+git clone https://github.com/xyro-nyx/sentient.git
+cd sentient/web
 
 pnpm install
 pnpm dev
@@ -63,7 +63,7 @@ Point the in-app **Gateway URL** setting to your deployed **`sentient-gateway`**
 
 ## Ecosystem
 
-- **Backend Router**: [xyro-nyx/sentient-gateway](https://github.com/xyro-nyx/sentient-gateway)
+- **Backend Router**: [sentient/gateway](https://github.com/xyro-nyx/sentient/tree/main/gateway)
 - **Project Portal**: [thesentientproject.github.io](https://thesentientproject.github.io/)
 - **Organization**: [@thesentientproject](https://github.com/thesentientproject)
 
