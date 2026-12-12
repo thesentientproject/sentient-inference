@@ -242,7 +242,7 @@ gateway/
 ## Ecosystem
 
 - **Project Portal**: [thesentientproject.github.io](https://thesentientproject.github.io/)
-- **Web Frontend**: [xyro-nyx/sentient-web](https://github.com/xyro-nyx/sentient/tree/main/web) — React + TypeScript + Vite + Tailwind web client
+- **Web Frontend**: [sentient/web](https://github.com/xyro-nyx/sentient/tree/main/web) — React + TypeScript + Vite + Tailwind web client
 - **Security Policy**: [SECURITY.md](SECURITY.md)
 - **Contributing**: [CONTRIBUTING.md](CONTRIBUTING.md)
 - **Maintainer**: [@xyro-nyx](https://github.com/xyro-nyx) / [@thesentientproject](https://github.com/thesentientproject)

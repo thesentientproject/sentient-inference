@@ -43,7 +43,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/xyro-nyx/sentient-gateway.git"
+    "url": "git+https://github.com/xyro-nyx/sentient.git"
   },
   "homepage": "https://thesentientproject.github.io/"
 }

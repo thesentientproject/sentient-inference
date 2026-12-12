@@ -1,6 +1,6 @@
 [Unit]
 Description=Sentient Gateway — Zero-Pause Free-Tier AI Inference Router
-Documentation=https://github.com/xyro-nyx/sentient-gateway
+Documentation=https://github.com/xyro-nyx/sentient/tree/main/gateway
 After=network-online.target
 Wants=network-online.target
 

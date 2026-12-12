@@ -4,7 +4,7 @@
 
 If you discover a security vulnerability in **Sentient Gateway**, please do **not** open a public GitHub issue containing sensitive details or exploit payloads.
 
-Instead, open a [GitHub Security Advisory](https://github.com/xyro-nyx/sentient-gateway/security/advisories/new) on this repository with:
+Instead, open a [GitHub Security Advisory](https://github.com/xyro-nyx/sentient/security/advisories/new) on this repository with:
 - A clear description of the vulnerability and affected files or endpoints
 - Minimal reproduction steps
 - Any suggested remediation
