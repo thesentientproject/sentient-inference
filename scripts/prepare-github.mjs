@@ -125,10 +125,11 @@ const KEEP_SCRIPTS = new Set([
   'command-center.mjs',
   'deploy-and-backup.mjs',
   'backup-to-cloudflare.mjs',
-  'puter-auth.mjs',
+  'model-autopilot.mjs',
   'nove-pipeline.mjs',
   'probe-keys.mjs',
   'test-gateway.mjs',
+  'test-research-upgrades.mjs',
   'env-helper.mjs',
   'prepare-github.mjs'
 ]);
@@ -138,8 +139,8 @@ for (const f of walk(join(ROOT, 'scripts'))) {
 }
 console.log(`  scripts/   ${readdirSync(join(OUT, 'scripts')).length} files (curated)`);
 
-// 3. Templates & Render Blueprint
-for (const t of ['.gitignore', '.env.example', 'render.yaml']) {
+// 3. Templates, Contributing Guide & Render Blueprint
+for (const t of ['.gitignore', '.env.example', 'render.yaml', 'CONTRIBUTING.md']) {
   if (existsSync(join(ROOT, t))) {
     copyFileSync(join(ROOT, t), join(OUT, t));
     console.log(`  ${t}`);
@@ -204,18 +205,30 @@ writeFileSync(join(OUT, 'package.json'), JSON.stringify({
   version: '2.0.0',
   private: true,
   type: 'module',
-  description: 'Unified free-tier AI gateway for Cloudflare Workers — smart routing across 20+ providers with RPM limits, budget caps, analytics, caching, A/B testing and Puter.js frontier-model fallback.',
+  description: 'Zero-pause, 100% free-tier AI gateway for Cloudflare Workers — built for OpenCode, Claude Code, Codex & MCP with automatic quota swapping, headroom spreading, canary healing & deep research.',
   scripts: {
     start: 'node render/server.mjs',
     'command-center': 'node scripts/command-center.mjs',
+    autopilot: 'node scripts/model-autopilot.mjs',
     bundle: 'node scripts/bundle.mjs',
     deploy: 'node scripts/deploy-and-backup.mjs',
     backup: 'node scripts/backup-to-cloudflare.mjs',
-    'puter-auth': 'node scripts/puter-auth.mjs',
     prepare: 'node scripts/prepare-github.mjs',
-    test: 'node scripts/test-gateway.mjs'
+    test: 'node scripts/test-gateway.mjs',
+    'test:unit': 'node scripts/test-research-upgrades.mjs'
   },
-  keywords: ['cloudflare-workers', 'ai-gateway', 'free-ai', 'puter-js', 'openai-compatible', 'anthropic-compatible', 'mcp'],
+  keywords: [
+    'ai-gateway',
+    'cloudflare-workers',
+    'opencode',
+    'claude-code',
+    'openai-compatible',
+    'anthropic-compatible',
+    'mcp',
+    'llm-router',
+    'free-ai',
+    'quota-management'
+  ],
   license: 'MIT',
   repository: { 'type': 'git', 'url': 'git+https://github.com/kashyap-digital/sentient-gateway.git' },
   homepage: 'https://thesentientproject.github.io/'

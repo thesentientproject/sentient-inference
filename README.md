@@ -1,137 +1,130 @@
-> **The Sentient Project** — an AI gateway that knows its own state: it tracks quota per key, predicts exhaustion before it happens, adapts model choice from measured latency, detects anomalies, and alerts. Not a proxy — a nervous system.
+> **The Sentient Project (`sentient-gateway`)** — a 100% free-tier Cloudflare Workers AI gateway built for coding agents (**OpenCode**, **Claude Code**, **Codex**, **Cline**, **Cursor**, **Aider**) and **MCP**. Zero credit cards, automatic quota auto-swapping, per-key rate tracking, and sub-second failover across 20+ free AI providers.
 
-# The Sentient Project
+# The Sentient Project (`sentient-gateway`)
 
-### A self-aware, 100% free-tier AI gateway for Cloudflare Workers
+### Zero-Pause Free AI Gateway for Coding Agents, MCP & Cloudflare Workers
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Platform: Cloudflare Workers](https://img.shields.io/badge/Platform-Cloudflare%20Workers-orange)](https://workers.cloudflare.com)
-[![Free Tier](https://img.shields.io/badge/Cost-100%25%20free-green)](https://github.com/kashyap-digital/sentient-gateway)
-[![Deployed](https://img.shields.io/badge/Live-Gateway-blue)](https://ai-gateway.shashikantkashyap900.workers.dev)
+[![Free Only](https://img.shields.io/badge/Policy-100%25%20Free--Only-brightgreen)](https://github.com/kashyap-digital/sentient-gateway)
 [![Website](https://img.shields.io/badge/Website-thesentientproject.github.io-purple)](https://thesentientproject.github.io/)
+[![Web UI](https://img.shields.io/badge/Frontend-sentient--web-blue)](https://github.com/kashyap-digital/sentient-web)
 [![PRs Welcome](https://img.shields.io/badge/PRs-Welcome-brightgreen)](CONTRIBUTING.md)
-[![Open Issues](https://img.shields.io/github/issues/kashyap-digital/sentient-gateway)](https://github.com/kashyap-digital/sentient-gateway/issues)
+[![Releases](https://img.shields.io/github/v/release/kashyap-digital/sentient-gateway)](https://github.com/kashyap-digital/sentient-gateway/releases)
 
-## What makes this "sentient"?
+---
 
-Most AI gateways are dumb proxies: they forward requests, they don't know what they've used, and they break the moment a key runs out of quota.
+## Why Sentient Gateway?
 
-**The Sentient Project is aware of itself:**
+Single free-tier API keys break coding sessions with `429` rate limits, context errors, or truncated responses. **Sentient Gateway** acts as a resilient routing brain on Cloudflare's edge:
 
 | Capability | What it does |
-|------------|--------------|
-| **Per-key RPM limits** | Every individual key tracks its own requests-per-minute |
-| **Predictive exhaustion** | Forecasts when each key will run dry — minutes before it happens |
-| **Adaptive routing** | Learns provider latency & success rate, routes to the fastest free path |
-| **Anomaly detection** | Flags request spikes, error bursts, and IP floods in real time |
-| **Budget management** | Hard caps per key/provider; auto-downgrades models when budget nears |
-| **Semantic caching** | Caches equivalent prompts so repeated questions cost nothing |
-| **A/B testing** | Route traffic to model variants and measure which wins |
-| **Puter.js fallback** | Frontier models (gpt-6-luna, claude-opus-5-5, grok-4.3…) when free providers exhaust |
-| **KV persistence** | All state lives on Cloudflare KV — survives phone wipes, redeploys, crashes |
-| **Backup/restore** | Self-contained endpoint rebuilds the entire gateway from KV |
+|---|---|
+| **Zero-Pause Model Auto-Swap** | Transparently swaps exhausted pinned models to healthy equivalents with `X-Gateway-Model-Swapped` headers — no interrupted coding loops |
+| **Warm-Baton Headroom Spreader** | Reads `x-ratelimit-*` headers and rotates traffic across healthy free pools *before* hitting `429` |
+| **Cron Canary Healer** | Every 10 minutes (`*/10 * * * *`), probes parked models with 1-token pings and un-parks refilled quota buckets automatically |
+| **Adaptive Runway Stretcher** | Automatically tightens middle-turn compaction & tool selection (`selectEffectiveTools` cap) when pool headroom gets tight |
+| **Mid-Stream Continuation Shield** | Stitches non-tool SSE responses across `finish_reason: "length"` or premature drops cleanly up to 2 continuations |
+| **Coding Agent Native** | Speaks **OpenAI `/v1/chat/completions`**, **Anthropic `/v1/messages`**, **OpenAI `/v1/responses`**, and **MCP `/mcp`** (`18` tools) |
+| **Client Auto-Config Sync** | `GET /v1/sync/clients` generates ready-to-use configs for OpenCode, Claude Code, Codex, Cline/Cursor, Aider & MCP |
+| **Agent Infrastructure** | Includes **Deep Research** (`/v1/research`), **Subagents** (`/v1/agent/subagent`), **Async Jobs & Rewind Checkpoints** (`/v1/agent/jobs`, `/v1/agent/sessions/:id/checkpoints`), **Repo-Map** (`/v1/context/outline`), and **Artifacts Canvas** (`/app`) |
+| **KV Persistence & Disaster Recovery** | Telemetry, quotas, skills, pipelines, and backups live cleanly in Cloudflare KV |
+
+---
 
 ## Architecture
 
 ```
-┌─────────────┐     ┌─────────────────────────────────────────┐
-│   Client    │────▶│  Cloudflare Worker (The Sentient Project)│
-└─────────────┘     │  • Smart router                         │
-                    │  • Per-key quota tracker                │
-                    │  • Predictive exhaustion engine         │
-                    │  • Anomaly detector                     │
-                    │  • Semantic cache                       │
-                    │  • A/B test selector                    │
-                    └──────────────┬──────────────────────────┘
-                                   │ routes to
-                    ┌──────────────┼──────────────┬───────────┐
-                    ▼              ▼              ▼           ▼
-              ┌─────────┐    ┌──────────┐  ┌──────────┐ ┌─────────┐
-              │  NVIDIA │    │   Groq   │  │  Together│ │  Puter  │
-              │  (free) │    │  (free)  │  │  (free)  │ │ frontier│
-              └─────────┘    └──────────┘  └──────────┘ └─────────┘
-                    │
-                    └──────────────────────▶ Cloudflare KV (state + backup)
+Coding Agents (OpenCode / Claude Code / Codex / Cline / Aider / Web UI)
+                         │
+   /v1/chat/completions  │  /v1/messages  │  /v1/responses  │  /mcp
+                         ▼
+        ┌────────────────────────────────────────────┐
+        │   Cloudflare Worker (sentient-gateway)     │
+        │  • Warm-Baton Headroom & Multi-Key Pool    │
+        │  • Zero-429 Auto-Swap + Hedge Stream Race  │
+        │  • Adaptive Compaction & Tool Compression  │
+        │  • Stream Continuation Shield              │
+        │  • MCP Server (18 tools) & /app Studio UI  │
+        └────────────────────┬───────────────────────┘
+                             │ routes across free tiers only
+        ┌──────────┬─────────┴─┬──────────┬──────────┐
+        ▼          ▼           ▼          ▼          ▼
+      Groq      Gemini    OpenRouter   NVIDIA   Workers AI
+     (free)     (free)     (:free)     (free)  (10k/day free)
 ```
 
-## Supported providers (20+, all free tier)
+---
 
-**Chat / completion:** NVIDIA Nemotron, Groq Llama, Together AI, Cerebras, DeepInfra, Fireworks, OpenRouter, Hyperbolic, Perplexity, Mistral AI, OpenAI-compatible endpoints, Anthropic-compatible endpoints
+## Virtual Models & API Endpoints
 
-**Frontier fallback (Puter.js):** gpt-6-luna, claude-opus-5-5, grok-4.3, gemini-4-argon, deepseek-v4-pro, kimi-k3.1-pro
+Use stable virtual model IDs so client configs never need manual updates when upstream models rotate:
 
-**Routing groups:** `assistant`, `coding`, `text`, `image` — each auto-selects the best available provider.
+- **`auto`**: Task-aware classifier (`coding`, `agent`, `text`, `assistant`)
+- **`gateway-coder`** / **`coding`**: Coding & multi-file tool calling pool
+- **`gateway-agent`** / **`agent`**: Deep planning & multi-step reasoning pool
+- **`gateway-fast`** / **`text`**: Low-latency summarization & lightweight chat
+- **Discovery & Autopilot**:
+  - `GET /v1/models` — Free verified catalog with live quota visibility
+  - `GET /v1/quota/recommend?group=coding&tools=1` — Live best model, backups, and runway status
+  - `GET /v1/sync/clients` — Copy-ready client configurations
+  - `POST /v1/admin/quota/canary` — Probe & un-park recovered models on demand
+  - `POST /v1/research`, `POST /v1/context/outline`, `POST /v1/agent/subagent`, `GET/POST /v1/artifacts`
 
-## Quick start
+---
 
-### 1. Call the live gateway
+## Quick Start
 
+### 1. Chat & Coding Completion
 ```bash
-curl https://ai-gateway.shashikantkashyap900.workers.dev/v1/chat/completions \
+curl https://YOUR-WORKER.workers.dev/v1/chat/completions \
   -H "Authorization: Bearer YOUR_GATEWAY_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"model":"assistant","messages":[{"role":"user","content":"Say hi"}]}'
+  -d '{
+    "model": "gateway-coder",
+    "messages": [{"role": "user", "content": "Write a TypeScript retry helper with exponential backoff."}]
+  }'
 ```
 
-### 2. Route by model group
-
+### 2. Connect OpenCode / Claude Code / Codex
+Fetch pre-built snippets directly from your deployed gateway:
 ```bash
-curl ... -d '{"model":"coding","messages":[{"role":"user","content":"Write a Python function"}]}'   # fastest code model
-curl ... -d '{"model":"text","messages":[{"role":"user","content":"Summarise this"}]}'          # cheapest text model
+curl https://YOUR-WORKER.workers.dev/v1/sync/clients \
+  -H "Authorization: Bearer YOUR_GATEWAY_TOKEN"
 ```
 
-### 3. Stream responses
-
+### 3. Check Live Quota & Auto-Sync Locally
 ```bash
-curl -N ... -d '{"model":"assistant","messages":[{"role":"user","content":"Count to 10"}],"stream":true}'
+node scripts/model-autopilot.mjs --canary --sync-opencode
 ```
 
-## Deploy your own copy
+---
 
-The gateway is 100% Cloudflare-resident — no server, no phone dependency, nothing to host yourself.
+## Deploy Your Own Copy
 
 ```bash
 git clone https://github.com/kashyap-digital/sentient-gateway.git
 cd sentient-gateway
 
-# Configure your free provider keys in .env (see .env.example)
+# Configure free provider keys (Groq, Gemini, OpenRouter, NVIDIA, Cohere, Mistral, etc.)
 cp .env.example .env
-# edit .env with your keys
 
-# Bundle, deploy to Cloudflare Workers, and back up to KV
+# Bundle modules and run unit tests
+npm run bundle
+npm run test:unit
+
+# Deploy to Cloudflare Workers + KV backup
 node scripts/deploy-and-backup.mjs
 ```
 
-The deploy script reads your Cloudflare credentials from `.secrets.local.json` (never committed) and pushes the bundled worker to `https://ai-gateway.shashikantkashyap900.workers.dev` (or your own subdomain).
+---
 
-## Project website
+## Related Repositories
 
-Visit the project landing page at **[thesentientproject.github.io](https://thesentientproject.github.io/)** — hosted on GitHub Pages.
-
-## Project structure
-
-```
-src/          — Worker source: worker.js, quota.js, router.js, state.js,
-               config.js, providers.js, sync.js, alerts.js, dashboard.js,
-               nove-ai-companion.js (NoveLand novel pipeline)
-scripts/      — deploy-and-backup.mjs, backup-to-cloudflare.mjs,
-               prepare-github.mjs, test-gateway.mjs, puter-auth.mjs, …
-.env.example  — Every env var documented (copy to .env)
-LICENSE       — MIT
-```
-
-## Why free forever
-
-Every provider used has a genuine free tier. There are no paid keys, no credit cards, and no usage tiers behind a paywall. When one provider's free quota is nearing exhaustion, the gateway routes to another automatically. Puter.js is the final fallback for frontier models.
-
-## Contributing
-
-Issues and PRs are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the setup guide. The public repo is intentionally secret-free — all credentials live in `.secrets.local.json` locally and in the private mirror.
+- 🌐 **Landing Page**: [thesentientproject.github.io](https://thesentientproject.github.io/)
+- 💬 **Web Frontend**: [kashyap-digital/sentient-web](https://github.com/kashyap-digital/sentient-web) (React + Vite + Tailwind chat UI)
+- 👤 **Author Profile**: [github.com/kashyap-digital](https://github.com/kashyap-digital)
 
 ## License
 
-MIT — use it, modify it, deploy it, sell it. No strings.
-
----
-
-**The Sentient Project** — because an AI gateway should know its own mind.
+[MIT](LICENSE) — free to use, self-host, modify, and build upon.

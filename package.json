@@ -3,25 +3,29 @@
   "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "Unified free-tier AI gateway for Cloudflare Workers — smart routing across 20+ providers with RPM limits, budget caps, analytics, caching, A/B testing and Puter.js frontier-model fallback.",
+  "description": "Zero-pause, 100% free-tier AI gateway for Cloudflare Workers — built for OpenCode, Claude Code, Codex & MCP with automatic quota swapping, headroom spreading, canary healing & deep research.",
   "scripts": {
     "start": "node render/server.mjs",
     "command-center": "node scripts/command-center.mjs",
+    "autopilot": "node scripts/model-autopilot.mjs",
     "bundle": "node scripts/bundle.mjs",
     "deploy": "node scripts/deploy-and-backup.mjs",
     "backup": "node scripts/backup-to-cloudflare.mjs",
-    "puter-auth": "node scripts/puter-auth.mjs",
     "prepare": "node scripts/prepare-github.mjs",
-    "test": "node scripts/test-gateway.mjs"
+    "test": "node scripts/test-gateway.mjs",
+    "test:unit": "node scripts/test-research-upgrades.mjs"
   },
   "keywords": [
-    "cloudflare-workers",
     "ai-gateway",
-    "free-ai",
-    "puter-js",
+    "cloudflare-workers",
+    "opencode",
+    "claude-code",
     "openai-compatible",
     "anthropic-compatible",
-    "mcp"
+    "mcp",
+    "llm-router",
+    "free-ai",
+    "quota-management"
   ],
   "license": "MIT",
   "repository": {
