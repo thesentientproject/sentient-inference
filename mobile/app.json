@@ -9,13 +9,13 @@
     "splash": {
       "image": "./assets/splash.png",
       "resizeMode": "cover",
-      "backgroundColor": "#040817"
+      "backgroundColor": "#0B081D"
     },
     "android": {
       "package": "com.sentient.soul.rn",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#000000"
+        "backgroundColor": "#0B081D"
       },
       "permissions": [
         "android.permission.INTERNET",

@@ -9,12 +9,13 @@
     </style>
 
     <!--
-        System launch screen. The Compose loading page in ui/LoadingScreen.kt
-        runs after this and is the slot for the user's start/loading artwork.
+        System launch screen: official SENTIENT mark on the artwork's dark
+        background. The Compose loading page in ui/LoadingScreen.kt follows
+        with the full official start artwork.
     -->
     <style name="Theme.Sentient.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/splash_bg</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/sentient_logo_mark</item>
         <item name="windowSplashScreenAnimationDuration">350</item>
         <item name="postSplashScreenTheme">@style/Theme.Sentient</item>
     </style>

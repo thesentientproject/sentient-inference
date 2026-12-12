@@ -88,15 +88,15 @@ app/src/main/java/com/sentient/operator/
 
 ## Branding assets
 
-The launcher icon and the in-app start page currently use placeholder vectors:
+The official SENTIENT identity (canonical copies in `assets/branding/` at the repo root) is used
+everywhere in this app:
 
-- `app/src/main/res/drawable/ic_splash_logo.xml` — system splash icon
-- `app/src/main/res/drawable/ic_launcher_foreground.xml` — adaptive icon foreground
-- `app/src/main/res/drawable/ic_launcher_background.xml` — adaptive icon background
-- `app/src/main/java/com/sentient/operator/ui/LoadingScreen.kt` — Compose loading page
-
-When the final logo and start artwork arrive, they replace these placeholders: drop the images into
-`res/drawable/` and point the adaptive icon, the splash icon and `LoadingScreen` at them.
+- `sentient_start.jpg` — full official start artwork, shown full-bleed by `ui/LoadingScreen.kt`
+- `sentient_logo_mark.jpg` — square S-mark crop, used for the system splash icon, the drawer
+  header and the About screen
+- `mipmap-*/ic_launcher_foreground.png` — adaptive-icon foreground (S kept inside the safe zone)
+  over the artwork's dark navy (`#0B081D`) background
+- `mipmap-*/ic_launcher(.round).png` — legacy launcher icons from the same mark
 
 ## Permissions
 

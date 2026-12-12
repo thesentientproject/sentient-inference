@@ -4,8 +4,8 @@
   "description": "Personal Agentic AI Companion powered by Cloudflare + SOUL Bridge",
   "start_url": ".",
   "display": "standalone",
-  "background_color": "#040817",
-  "theme_color": "#040817",
+  "background_color": "#0B081D",
+  "theme_color": "#0B081D",
   "icons": [
     {
       "src": "./logo.png",
