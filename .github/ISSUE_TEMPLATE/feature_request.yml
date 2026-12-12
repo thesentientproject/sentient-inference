@@ -1,0 +1,12 @@
+name: Feature Request
+description: Suggest a UI improvement, workspace tool, or theme
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Feature Description
+      description: What problem does this solve and how should it integrate with Sentient Gateway?
+    validations:
+      required: true
