@@ -1,6 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.SoulAndroid" parent="android:Theme.Material.NoActionBar">
-        <item name="android:statusBarColor">#0F1419</item>
-        <item name="android:navigationBarColor">#171C22</item>
+
+    <style name="Theme.Sentient" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowBackground">@color/splash_bg</item>
+    </style>
+
+    <!--
+        System launch screen. The Compose loading page in ui/LoadingScreen.kt
+        runs after this and is the slot for the user's start/loading artwork.
+    -->
+    <style name="Theme.Sentient.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_bg</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
+        <item name="windowSplashScreenAnimationDuration">350</item>
+        <item name="postSplashScreenTheme">@style/Theme.Sentient</item>
     </style>
 </resources>

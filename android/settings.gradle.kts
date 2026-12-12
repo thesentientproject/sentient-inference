@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "SoulAndroid"
+rootProject.name = "SentientOperator"
 include(":app")

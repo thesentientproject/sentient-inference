@@ -43,7 +43,7 @@ The core idea: eliminate single-provider bottlenecks so tools like **OpenCode**,
 | **Gateway** | [`gateway/`](gateway/) | JavaScript · Cloudflare Workers · Node ≥18 | Zero-pause free AI inference API & coding-agent router. OpenAI / Anthropic / Responses / MCP compatible across 20+ free providers, on Workers, Docker, Linux, macOS, Windows, Raspberry Pi & Termux. |
 | **Web** | [`web/`](web/) | React 18 · TypeScript · Vite · Tailwind | Chat, workspace & agent-studio frontend that streams from the gateway (OpenAI-compatible chat + MCP). |
 | **Mobile** | [`mobile/`](mobile/) | Expo · React Native · TypeScript | Cross-platform iOS/Android client for the gateway, with voice, notifications and Bluetooth device support. |
-| **Android** | [`android/`](android/) | Kotlin · Jetpack Compose · Material 3 | Native Android client with streaming chat, gateway command center, provider-key manager, voice I/O and a Bluetooth LE bridge. |
+| **Android** | [`android/`](android/) | Kotlin · Jetpack Compose · Material 3 | Native `Sentient AI` app ported from the Sentient Operator front end: streaming chat, provider switching, memory, voice input/output and a local activity log. |
 
 ---
 
