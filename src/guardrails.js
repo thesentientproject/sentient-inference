@@ -14,7 +14,7 @@ const SECRET_PATTERNS = [
   { name: 'PRIVATE_KEY_BLOCK', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g }
 ];
 
-function scrubText(text) {
+export function scrubText(text) {
   if (typeof text !== 'string' || text.length < 16) return { text, redacted: 0 };
   let out = text;
   let count = 0;

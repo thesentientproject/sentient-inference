@@ -935,15 +935,101 @@ export async function routeChatCompletion({
           contextLimit: candMaxCtx
         });
       }
+      const wantHedge = isStreamRequest && k === 0 && candIdx === 0 && (Boolean(workingPayload._hedge) || Boolean(mgr.hedgeSlowStreams)) && remainingMs() > 7000;
+      const hedgeCandidate = wantHedge
+        ? cappedCandidates.slice(1).find(c => !parkedCd.has(`${c.provider}::${c.model}`)
+          && !isFreeOnlyBlockedCandidate(c.provider, c.model)
+          && getProviderSubscriptionStatus(c.provider)?.status !== 'unsubscribed'
+          && pickAvailableKeys(env, c.provider).length > 0)
+        : null;
+      const hedgeDelayMs = Math.min(8000, Math.max(2000, Number(mgr.hedgeDelayMs) || 4500));
+
+      let activeCand = cand;
+      let activeSlot = slot;
       try {
-        let res = await callChatProvider({
-          env,
-          provider: cand.provider,
-          model: cand.model,
-          key: slot.key,
-          payload: perCandPayload,
-          signal: controller.signal
-        });
+        let res;
+
+        if (hedgeCandidate) {
+          const hedgeSlots = pickAvailableKeys(env, hedgeCandidate.provider);
+          const hedgeSlot = hedgeSlots[0];
+          const hedgeCtrl = new AbortController();
+          const hedgeMaxCtx = getModelMaxContext(hedgeCandidate.provider, hedgeCandidate.model);
+          const hedgePayload = fitPayloadToContext(clampedPayload, hedgeMaxCtx, { keepTail: 10 });
+          let hedgeTimer = null;
+          let hedgePromise = null;
+
+          const primaryRun = callChatProvider({
+            env, provider: cand.provider, model: cand.model, key: slot.key, payload: perCandPayload, signal: controller.signal
+          }).then(r => ({ which: 'primary', res: r }));
+
+          const winner = await new Promise((resolve, reject) => {
+            let settled = false;
+            let primaryDone = false;
+            let hedgeDone = false;
+            let primaryResult = null;
+            let hedgeResult = null;
+            const finish = (win) => {
+              if (settled) return;
+              settled = true;
+              if (hedgeTimer) clearTimeout(hedgeTimer);
+              if (win.which === 'primary') { try { hedgeCtrl.abort(); } catch {} }
+              else { try { controller.abort(); } catch {} }
+              resolve(win);
+            };
+            const checkFallback = () => {
+              if (settled) return;
+              if (primaryDone && (!hedgePromise || hedgeDone)) {
+                settled = true;
+                if (hedgeTimer) clearTimeout(hedgeTimer);
+                resolve(primaryResult || hedgeResult);
+              }
+            };
+            primaryRun.then(r => {
+              primaryDone = true;
+              primaryResult = r;
+              if (r.res?.ok) finish(r);
+              else if (!hedgePromise) finish(r);
+              else checkFallback();
+            }).catch(err => {
+              primaryDone = true;
+              if (!hedgePromise && !settled) { settled = true; reject(err); }
+              else checkFallback();
+            });
+            hedgeTimer = setTimeout(() => {
+              if (settled || !hedgeSlot) return;
+              const hedgeWaitCtrl = setTimeout(() => hedgeCtrl.abort(), Math.max(1500, remainingMs() - 1000));
+              hedgePromise = callChatProvider({
+                env, provider: hedgeCandidate.provider, model: hedgeCandidate.model, key: hedgeSlot.key, payload: hedgePayload, signal: hedgeCtrl.signal
+              }).then(r => {
+                clearTimeout(hedgeWaitCtrl);
+                hedgeDone = true;
+                hedgeResult = { which: 'hedge', res: r };
+                if (r?.ok) finish(hedgeResult);
+                else checkFallback();
+              }).catch(() => {
+                clearTimeout(hedgeWaitCtrl);
+                hedgeDone = true;
+                checkFallback();
+              });
+            }, hedgeDelayMs);
+          });
+
+          res = winner.res;
+          if (winner.which === 'hedge') {
+            activeCand = hedgeCandidate;
+            activeSlot = hedgeSlot;
+            attempts.push({ provider: cand.provider, model: cand.model, recovery: 'hedged_slow_ttfb', winner: `${hedgeCandidate.provider}:${hedgeCandidate.model}` });
+          }
+        } else {
+          res = await callChatProvider({
+            env,
+            provider: cand.provider,
+            model: cand.model,
+            key: slot.key,
+            payload: perCandPayload,
+            signal: controller.signal
+          });
+        }
         clearTimeout(timer);
         let latencyMs = Date.now() - startedAt;
 
@@ -1124,27 +1210,27 @@ export async function routeChatCompletion({
         }
 
         if (res.ok) {
-          markKeyResult(cand.provider, slot.index, { ok: true, status: 200, latencyMs });
+          markKeyResult(activeCand.provider, activeSlot.index, { ok: true, status: 200, latencyMs });
           // A working answer proves the bucket is not spent — undo any parking
           // decision for this provider+model, including one made earlier in
           // this same request by a different key.
-          if (getQuotaCooldown(cand.provider, cand.model)) clearQuotaCooldown(env, cand.provider, cand.model);
-          recordModelPerf(cand.provider, cand.model, { ok: true, latencyMs, completionTokens: res.json?.usage?.completion_tokens || res.json?.usage?.output_tokens || 0 });
-          if (intent?.hasTools) recordToolOutcome(cand.provider, cand.model, { ok: true, hallucinated: false });
+          if (getQuotaCooldown(activeCand.provider, activeCand.model)) clearQuotaCooldown(env, activeCand.provider, activeCand.model);
+          recordModelPerf(activeCand.provider, activeCand.model, { ok: true, latencyMs, completionTokens: res.json?.usage?.completion_tokens || res.json?.usage?.output_tokens || 0 });
+          if (intent?.hasTools) recordToolOutcome(activeCand.provider, activeCand.model, { ok: true, hallucinated: false });
           recordQuotaUsage(env, ctx, {
-            provider: cand.provider,
-            slotIndex: slot.index,
+            provider: activeCand.provider,
+            slotIndex: activeSlot.index,
             headers: res.headers,
             usage: res.json?.usage,
-            model: cand.model
+            model: activeCand.model
           });
-          recordAnalytics(cand.provider, slot.index, {
+          recordAnalytics(activeCand.provider, activeSlot.index, {
             ok: true,
             latencyMs,
             tokens: res.json?.usage?.total_tokens || 0
           });
-          recordBudgetUsage(cand.provider, res.json?.usage?.total_tokens || 1);
-          if (cand.provider === 'workers_ai') {
+          recordBudgetUsage(activeCand.provider, res.json?.usage?.total_tokens || 1);
+          if (activeCand.provider === 'workers_ai') {
             const qSnap = getQuotaSnapshot();
             if (qSnap.workersAiNeuronsToday >= qSnap.workersAiSoftCap * 0.9) {
               emitAlert(ctx, 'workers_ai_softcap', 'Workers AI Neurons approaching daily soft cap', {
@@ -1153,7 +1239,7 @@ export async function routeChatCompletion({
               });
             }
           }
-          setSessionPin(scopedSessionKey, cand.provider, cand.model, slot.index);
+          setSessionPin(scopedSessionKey, activeCand.provider, activeCand.model, activeSlot.index);
 
           // Streaming refusal failover: when the persona/edgy prompt is in
           // play, peek at the first content deltas before releasing the stream.
@@ -1164,7 +1250,7 @@ export async function routeChatCompletion({
           if (res.stream && res.body) {
             const uncensoredActive = payloadHasLiberated(perCandPayload)
               || looksUncensoredPrompt(perCandPayload.messages);
-            if (uncensoredActive && !isUncensoredModel(cand.model) && remainingMs() > 1500) {
+            if (uncensoredActive && !isUncensoredModel(activeCand.model) && remainingMs() > 1500) {
               const peek = await peekStreamForRefusal(res.body, {
                 maxChars: 600,
                 maxBytes: 12000,
@@ -1174,8 +1260,8 @@ export async function routeChatCompletion({
               });
               if (peek.refusalText) {
                 attempts.push({
-                  provider: cand.provider,
-                  model: cand.model,
+                  provider: activeCand.provider,
+                  model: activeCand.model,
                   status: 200,
                   recovery: 'refusal_stream_failover',
                   refusal: peek.refusalText.slice(0, 120)
@@ -1192,15 +1278,15 @@ export async function routeChatCompletion({
             autoMode: isAuto,
             autoTask: isAuto ? group : null,
             autoReason: autoDecision?.reason || null,
-            provider: cand.provider,
-            model: cand.model,
+            provider: activeCand.provider,
+            model: activeCand.model,
             latencyMs,
             intent,
             quotaSavedTokens: saverRes.savedTokens,
             clampedMaxTokens: saverRes.clampedMaxTokens,
             redactedCount: scrubRes.redactedCount,
             loopDetected: loopRes.loopDetected,
-            stickyHit: Boolean(pin && pin.provider === cand.provider && pin.model === cand.model),
+            stickyHit: Boolean(pin && pin.provider === activeCand.provider && pin.model === activeCand.model),
             ...(fusionApplied ? { fusionVision: true, fusionFrom: fusionApplied.from, fusionTo: fusionApplied.to } : {}),
             attempts,
             ...res

@@ -198,6 +198,7 @@ import {
 } from './skills.js';
 import {
   runGatewayAgentLoop,
+  runSubagentTask,
   DEFAULT_PIPELINES,
   hydratePipelinesFromKV,
   listPipelines,
@@ -218,6 +219,24 @@ import {
   cancelSoulPlan,
   generatePlanClarifyingQuestions
 } from './agent.js';
+import {
+  saveAgentCheckpoint,
+  getAgentCheckpoints,
+  rewindAgentCheckpoints,
+  createAgentJob,
+  getAgentJob,
+  updateAgentJob,
+  cancelAgentJob,
+  isAgentJobCancelled,
+  listAgentJobs,
+  saveArtifact,
+  getArtifact,
+  listArtifacts,
+  deleteArtifact,
+  renderArtifactViewerHTML
+} from './jobs.js';
+import { runDeepResearch } from './research.js';
+import { buildRepoMap } from './repomap.js';
 import { conciseReply, wantsSourceOutput, wantsSourceOutputFromMessages } from './output.js';
 import { buildCacheSignature, nearDupIndex } from './semcache.js';
 import {
@@ -257,7 +276,7 @@ function persistNearDupIndex(env) {
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-api-key, anthropic-version, anthropic-beta, anthropic-dangerous-direct-browser-access, openai-beta, x-session-id, x-opencode-session, x-opencode-session-id, x-opencode-parent-session-id, x-opencode-request-id, x-interaction-id, x-initiator, x-no-redact, x-no-memory, x-gateway-skill, x-gateway-persona, x-gateway-race, x-request-id, x-title, http-referer, cache-control, pragma, x-stainless-lang, x-stainless-package-version, x-stainless-os, x-stainless-arch, x-stainless-runtime, x-stainless-runtime-version, x-stainless-retry-count, x-stainless-timeout, x-stainless-read-timeout, x-stainless-helper-method, x-stainless-async'
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-api-key, anthropic-version, anthropic-beta, anthropic-dangerous-direct-browser-access, openai-beta, x-session-id, x-opencode-session, x-opencode-session-id, x-opencode-parent-session-id, x-opencode-request-id, x-interaction-id, x-initiator, x-no-redact, x-no-memory, x-gateway-skill, x-gateway-persona, x-gateway-race, x-gateway-hedge, x-request-id, x-title, http-referer, cache-control, pragma, x-stainless-lang, x-stainless-package-version, x-stainless-os, x-stainless-arch, x-stainless-runtime, x-stainless-runtime-version, x-stainless-retry-count, x-stainless-timeout, x-stainless-read-timeout, x-stainless-helper-method, x-stainless-async'
 };
 
 function getOpenCodeSessionId(request) {
@@ -906,6 +925,8 @@ async function handleChat(request, env, ctx, forcedGroup = null, authCtx = null)
 
   const noRedact = request.headers.get('x-no-redact') === 'true';
   const useRace = Boolean(body.race) || String(body.model || '').startsWith('race/') || request.headers.get('x-gateway-race') === 'true';
+  const useHedge = Boolean(body.hedge) || request.headers.get('x-gateway-hedge') === 'true';
+  if (useHedge) body = { ...body, _hedge: true };
   const rfType = body.response_format?.type;
   const wantsJsonEnforce = !body.stream && (rfType === 'json_object' || rfType === 'json_schema');
 
@@ -2222,7 +2243,12 @@ export default {
           visionOcr: '/v1/vision/ocr',
           mcp: '/mcp',
           agentRun: '/v1/agent/run',
+          agentJobs: '/v1/agent/jobs',
+          agentCheckpoints: '/v1/agent/sessions/:id/checkpoints',
           agentPlan: '/v1/agent/plan',
+          research: '/v1/research',
+          contextOutline: '/v1/context/outline',
+          artifacts: '/v1/artifacts',
           memory: '/v1/memory/:scope',
           adminProfiles: '/v1/admin/profiles',
           pipelines: '/v1/pipelines',
@@ -2426,6 +2452,29 @@ export default {
             defaultModel: 'cloudflare/auto',
             compatibility: { maxTokensField: 'max_tokens' },
             models: opencodeModels
+          },
+          claudeCode: {
+            ANTHROPIC_BASE_URL: origin,
+            ANTHROPIC_AUTH_TOKEN: '<GATEWAY_TOKEN>',
+            ANTHROPIC_MODEL: 'auto',
+            ANTHROPIC_SMALL_FAST_MODEL: 'text'
+          },
+          codex: {
+            OPENAI_BASE_URL: `${origin}/v1`,
+            OPENAI_API_KEY: '<GATEWAY_TOKEN>',
+            wire_api: 'responses',
+            model: 'auto'
+          },
+          clineAndCursor: {
+            provider: 'OpenAI Compatible',
+            baseURL: `${origin}/v1`,
+            apiKey: '<GATEWAY_TOKEN>',
+            model: 'coding'
+          },
+          aider: {
+            openai_api_base: `${origin}/v1`,
+            openai_api_key: '<GATEWAY_TOKEN>',
+            model: 'openai/coding'
           },
           anthropic: {
             ANTHROPIC_BASE_URL: origin,
@@ -3681,9 +3730,71 @@ export default {
         return jsonResponse({ error: { message: `Token not allowed for group: ${grp}` } }, 403);
       }
       const reqSteps = Number(body.max_steps ?? body.maxSteps ?? 5);
+      const wantAsync = url.searchParams.get('async') === '1' || Boolean(body?.async);
       const rbCfg = getServerManagerConfig().renderBridge;
-      const shouldOffloadAgent = body?.offload === 'render' || Boolean(body?.async)
+      const shouldOffloadAgent = body?.offload === 'render' || wantAsync
         || (rbCfg?.offloadDeepAgents !== false && reqSteps > 5);
+      const sessionKey = computeSessionKey(request, body, grp);
+      const skillId = body.skill || request.headers.get('x-gateway-skill') || null;
+      const useMcps = body.use_mcps ?? body.useMcps ?? null;
+
+      if (isSubsystemIsolated('agent_tools')) {
+        return jsonResponse({ error: { message: 'Agent subsystem temporarily isolated by Watchdog heartbeat guard', code: 'subsystem_isolated' } }, 503);
+      }
+
+      if (wantAsync) {
+        let offloadedTo = null;
+        if (shouldOffloadAgent && body?.offload !== 'edge') {
+          const off = await tryOffloadToRender({
+            env,
+            ctx,
+            path: '/internal/agent/deep',
+            body: { messages, group: grp, skill: skillId, maxSteps: reqSteps, async: true }
+          });
+          if (off.offloaded) {
+            return jsonResponse({ ...off.json, offloadedTo: 'render' }, off.status, { 'X-Gateway-Executor': 'render' });
+          }
+          offloadedTo = 'edge-waitUntil';
+        }
+        const job = await createAgentJob(env, { kind: 'agent', group: grp, skillId, sessionKey, offloadedTo });
+        const runBg = (async () => {
+          await updateAgentJob(env, job.id, { status: 'running' });
+          const agentT0 = Date.now();
+          try {
+            const res = await runGatewayAgentLoop({
+              env, ctx, messages, group: grp, skillId, useMcps, maxSteps: reqSteps,
+              sessionKey,
+              checkpointSessionId: sessionKey || job.id,
+              shouldCancel: () => isAgentJobCancelled(env, job.id),
+              onStep: async ({ step, toolTrace, provider, model }) => {
+                await updateAgentJob(env, job.id, {
+                  stepLog: [{ step, toolCount: toolTrace.length, provider, model, at: new Date().toISOString() }, ...(job.stepLog || [])].slice(0, 20)
+                });
+              }
+            });
+            beatSubsystem('agent_tools', { ok: res.ok, latencyMs: Date.now() - agentT0, error: res.error });
+            if (res.cancelled) {
+              await updateAgentJob(env, job.id, { status: 'cancelled', result: res });
+            } else if (!res.ok) {
+              await updateAgentJob(env, job.id, { status: 'failed', error: res.error || 'Agent run failed', result: res });
+            } else {
+              await updateAgentJob(env, job.id, { status: 'completed', result: res });
+            }
+          } catch (err) {
+            await updateAgentJob(env, job.id, { status: 'failed', error: err?.message || 'Background agent job error' });
+          }
+        })();
+        if (ctx?.waitUntil) ctx.waitUntil(runBg);
+        else await runBg;
+        return jsonResponse({
+          ok: true,
+          jobId: job.id,
+          status: job.status,
+          checkpointSessionId: sessionKey || job.id,
+          pollUrl: `/v1/agent/jobs/${job.id}`
+        }, 202);
+      }
+
       if (shouldOffloadAgent && body?.offload !== 'edge') {
         const off = await tryOffloadToRender({
           env,
@@ -3692,17 +3803,14 @@ export default {
           body: {
             messages,
             group: grp,
-            skill: body.skill || request.headers.get('x-gateway-skill') || null,
+            skill: skillId,
             maxSteps: reqSteps,
-            async: Boolean(body?.async)
+            async: false
           }
         });
         if (off.offloaded) {
           return jsonResponse({ ...off.json, offloadedTo: 'render' }, off.status, { 'X-Gateway-Executor': 'render' });
         }
-      }
-      if (isSubsystemIsolated('agent_tools')) {
-        return jsonResponse({ error: { message: 'Agent subsystem temporarily isolated by Watchdog heartbeat guard', code: 'subsystem_isolated' } }, 503);
       }
       const agentT0 = Date.now();
       const res = await runGatewayAgentLoop({
@@ -3710,10 +3818,11 @@ export default {
         ctx,
         messages,
         group: grp,
-        skillId: body.skill || request.headers.get('x-gateway-skill') || null,
-        useMcps: body.use_mcps ?? body.useMcps ?? null,
+        skillId,
+        useMcps,
         maxSteps: reqSteps,
-        sessionKey: computeSessionKey(request, body, grp)
+        sessionKey,
+        checkpointSessionId: sessionKey
       });
       beatSubsystem('agent_tools', { ok: res.ok, latencyMs: Date.now() - agentT0, error: res.error });
       if (!res.ok) {
@@ -3729,12 +3838,171 @@ export default {
         model: res.model,
         skill: res.skill,
         steps: res.steps,
+        checkpointSessionId: res.checkpointSessionId,
         toolTrace: res.toolTrace,
         reply: res.reply
       }, 200, {
         'X-Gateway-Provider': res.provider || '-',
         'X-Gateway-Model': res.model || '-',
         'X-Gateway-Agent-Steps': String(res.steps || 1)
+      });
+    }
+
+    // R5: Async Agent Jobs & R6: Checkpoints / Rewind
+    if (request.method === 'GET' && path === '/v1/agent/jobs') {
+      const jobs = await listAgentJobs(env, Number(url.searchParams.get('limit') || 20));
+      return jsonResponse({ ok: true, count: jobs.length, jobs });
+    }
+    const jobCancelMatch = path.match(/^\/v1\/agent\/jobs\/([a-zA-Z0-9_.-]+)\/cancel$/);
+    if (request.method === 'POST' && jobCancelMatch) {
+      const job = await cancelAgentJob(env, jobCancelMatch[1]);
+      return job ? jsonResponse({ ok: true, job }) : jsonResponse({ error: { message: 'Job not found' } }, 404);
+    }
+    const jobGetMatch = path.match(/^\/v1\/agent\/jobs\/([a-zA-Z0-9_.-]+)$/);
+    if (request.method === 'GET' && jobGetMatch) {
+      const job = await getAgentJob(env, jobGetMatch[1]);
+      return job ? jsonResponse({ ok: true, job }) : jsonResponse({ error: { message: 'Job not found' } }, 404);
+    }
+    const chkptMatch = path.match(/^\/v1\/agent\/sessions\/([^/]+)\/checkpoints$/);
+    if (request.method === 'GET' && chkptMatch) {
+      const sid = decodeURIComponent(chkptMatch[1]);
+      const checkpoints = await getAgentCheckpoints(env, sid);
+      return jsonResponse({ ok: true, sessionId: sid, count: checkpoints.length, checkpoints });
+    }
+    const rewindMatch = path.match(/^\/v1\/agent\/sessions\/([^/]+)\/rewind$/);
+    if (request.method === 'POST' && rewindMatch) {
+      const sid = decodeURIComponent(rewindMatch[1]);
+      let body = {};
+      try { body = await request.json(); } catch {}
+      const snapped = await rewindAgentCheckpoints(env, sid, body?.stepIndex ?? body?.step);
+      if (!snapped) return jsonResponse({ error: { message: 'No checkpoint found for session' } }, 404);
+      if (!body?.resume) {
+        return jsonResponse({ ok: true, rewoundToStep: snapped.step, checkpoint: snapped });
+      }
+      const nextMsgs = body?.prompt
+        ? [...snapped.messages, { role: 'user', content: String(body.prompt) }]
+        : snapped.messages;
+      const resumed = await runGatewayAgentLoop({
+        env,
+        ctx,
+        messages: nextMsgs,
+        group: snapped.group || 'agent',
+        skillId: snapped.skillId || null,
+        maxSteps: Number(body?.maxSteps ?? 4),
+        sessionKey: sid,
+        checkpointSessionId: sid,
+        initialToolTrace: snapped.toolTrace,
+        startStep: snapped.step + 1
+      });
+      return jsonResponse({ ok: resumed.ok, rewoundToStep: snapped.step, resumed });
+    }
+
+    // R9: Subagent endpoint
+    if (request.method === 'POST' && path === '/v1/agent/subagent') {
+      let body;
+      try { body = await request.json(); } catch { return jsonResponse({ error: { message: 'Invalid JSON' } }, 400); }
+      try {
+        const res = await runSubagentTask({
+          env,
+          ctx,
+          task: body?.task || body?.prompt,
+          mode: body?.mode || 'default',
+          group: body?.group || 'agent',
+          skill: body?.skill || null,
+          useMcps: body?.useMcps ?? null,
+          maxSteps: body?.maxSteps || 3,
+          sessionKey: computeSessionKey(request, body, 'subagent')
+        });
+        return jsonResponse(res, res.ok ? 200 : (res.status || 503));
+      } catch (err) {
+        return jsonResponse({ error: { message: err?.message || 'Subagent error' } }, 400);
+      }
+    }
+
+    // R4: Deep Research endpoint (sync or ?async=1)
+    if (request.method === 'POST' && path === '/v1/research') {
+      let body;
+      try { body = await request.json(); } catch { return jsonResponse({ error: { message: 'Invalid JSON' } }, 400); }
+      const question = String(body?.question || body?.prompt || '').trim();
+      if (!question) return jsonResponse({ error: { message: 'question is required' } }, 400);
+      const wantAsync = url.searchParams.get('async') === '1' || Boolean(body?.async);
+      if (wantAsync) {
+        const job = await createAgentJob(env, { kind: 'research', group: 'agent', sessionKey: `research:${Date.now()}` });
+        const runBg = (async () => {
+          await updateAgentJob(env, job.id, { status: 'running' });
+          try {
+            const res = await runDeepResearch({
+              env, ctx, question,
+              maxRounds: body?.maxRounds || 2,
+              sourcesPerRound: body?.sourcesPerRound || 4,
+              onProgress: async (p) => {
+                await updateAgentJob(env, job.id, { stepLog: [{ ...p, at: new Date().toISOString() }, ...(job.stepLog || [])].slice(0, 20) });
+              }
+            });
+            await updateAgentJob(env, job.id, { status: res.ok ? 'completed' : 'failed', result: res, error: res.error || null });
+          } catch (err) {
+            await updateAgentJob(env, job.id, { status: 'failed', error: err?.message || 'Research error' });
+          }
+        })();
+        if (ctx?.waitUntil) ctx.waitUntil(runBg);
+        else await runBg;
+        return jsonResponse({ ok: true, jobId: job.id, status: 'queued', pollUrl: `/v1/agent/jobs/${job.id}` }, 202);
+      }
+      const res = await runDeepResearch({
+        env, ctx, question,
+        maxRounds: body?.maxRounds || 2,
+        sourcesPerRound: body?.sourcesPerRound || 4
+      });
+      return jsonResponse(res, res.ok ? 200 : (res.status || 503));
+    }
+
+    // R10: Codebase context / repo-map outline endpoint
+    if (request.method === 'POST' && path === '/v1/context/outline') {
+      let body;
+      try { body = await request.json(); } catch { return jsonResponse({ error: { message: 'Invalid JSON' } }, 400); }
+      const files = Array.isArray(body?.files) ? body.files : (body?.path && body?.content ? [{ path: body.path, content: body.content }] : []);
+      if (!files.length) return jsonResponse({ error: { message: 'files array [{path, content}] is required' } }, 400);
+      return jsonResponse(buildRepoMap(files, { maxChars: body?.maxChars || 12000 }));
+    }
+
+    // R7: Artifacts / Canvas snapshots + sandboxed preview
+    if (path === '/v1/artifacts') {
+      if (request.method === 'GET') {
+        const items = await listArtifacts(env, Number(url.searchParams.get('limit') || 25));
+        return jsonResponse({ ok: true, count: items.length, artifacts: items });
+      }
+      if (request.method === 'POST') {
+        let body;
+        try { body = await request.json(); } catch { return jsonResponse({ error: { message: 'Invalid JSON' } }, 400); }
+        try {
+          const art = await saveArtifact(env, body || {});
+          return jsonResponse({ ok: true, artifact: art, viewerUrl: `/artifacts/${art.id}` }, 201);
+        } catch (err) {
+          return jsonResponse({ error: { message: err?.message || 'Artifact save failed' } }, 400);
+        }
+      }
+    }
+    const artApiMatch = path.match(/^\/v1\/artifacts\/([a-zA-Z0-9_.-]+)$/);
+    if (artApiMatch) {
+      if (request.method === 'GET') {
+        const art = await getArtifact(env, artApiMatch[1]);
+        return art ? jsonResponse({ ok: true, artifact: art, viewerUrl: `/artifacts/${art.id}` }) : jsonResponse({ error: { message: 'Artifact not found' } }, 404);
+      }
+      if (request.method === 'DELETE') {
+        const deleted = await deleteArtifact(env, artApiMatch[1]);
+        return jsonResponse({ ok: deleted }, deleted ? 200 : 404);
+      }
+    }
+    const artViewMatch = path.match(/^\/artifacts\/([a-zA-Z0-9_.-]+)$/);
+    if (request.method === 'GET' && artViewMatch) {
+      const art = await getArtifact(env, artViewMatch[1]);
+      if (!art) return jsonResponse({ error: { message: 'Artifact not found' } }, 404);
+      return new Response(renderArtifactViewerHTML(art), {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self' data: blob:;"
+        }
       });
     }
 

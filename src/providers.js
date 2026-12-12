@@ -168,6 +168,9 @@ export function selectToolsForProvider(tools, messages = [], maxTools = 128) {
       : (Array.isArray(m?.content) ? m.content.map(p => (typeof p?.text === 'string' ? p.text : '')).join(' ') : '');
     for (const w of txt.toLowerCase().split(/[^a-z0-9_-]+/)) {
       if (w.length >= 3) recentTokens.add(w);
+      for (const sub of w.split(/[_-]+/)) {
+        if (sub.length >= 3) recentTokens.add(sub);
+      }
     }
   }
   const scored = tools.map((t, idx) => {
@@ -175,6 +178,7 @@ export function selectToolsForProvider(tools, messages = [], maxTools = 128) {
     const lower = name.toLowerCase();
     let score = 0;
     if (usedNames.has(name)) score += 1000;
+    if (recentTokens.has(lower)) score += 500;
     // Built-in core coding tools typically have short names without extension_/mcp_ prefixes
     if (!/^(extension_|mcp_)/.test(lower)) score += 200;
     for (const tok of lower.split(/[_-]+/)) {
@@ -185,6 +189,16 @@ export function selectToolsForProvider(tools, messages = [], maxTools = 128) {
   scored.sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
   const picked = scored.slice(0, maxTools).sort((a, b) => a.idx - b.idx).map(x => x.t);
   return picked;
+}
+
+/**
+ * Caps tool definitions to `providerMeta.maxTools` (or `defaultCap`) using
+ * intent-aware selection so huge MCP toolsets do not blow provider limits.
+ */
+export function selectEffectiveTools(tools, messages = [], providerMeta = null, defaultCap = 64) {
+  if (!Array.isArray(tools) || !tools.length) return [];
+  const cap = Number(providerMeta?.maxTools) > 0 ? Number(providerMeta.maxTools) : defaultCap;
+  return tools.length > cap ? selectToolsForProvider(tools, messages, cap) : tools;
 }
 
 function resolveAllowedToolName(rawName, reverseMap, allowedNames, normalizedLookup) {
@@ -634,10 +648,7 @@ export function sanitizeOpenAIPayload(payload, model, providerMeta, toolCtx = nu
   }
 
   if (!usePolyfill && ctxTools.tools.length) {
-    const cappedTools = (providerMeta.maxTools && ctxTools.tools.length > providerMeta.maxTools)
-      ? selectToolsForProvider(ctxTools.tools, messages, providerMeta.maxTools)
-      : ctxTools.tools;
-    out.tools = cappedTools;
+    out.tools = selectEffectiveTools(ctxTools.tools, messages, providerMeta, 64);
     if (payload.tool_choice !== undefined && !payload._stripOptional) {
       out.tool_choice = normalizeToolChoice(payload.tool_choice, ctxTools.forwardMap, 'openai');
     }
@@ -727,8 +738,9 @@ function openAIToGeminiRequest(payload, toolCtx = null) {
   if (Object.keys(generationConfig).length) req.generationConfig = generationConfig;
 
   if (ctxTools.tools.length) {
+    const gemTools = selectEffectiveTools(ctxTools.tools, safeMsgs, null, 64);
     req.tools = [{
-      functionDeclarations: ctxTools.tools.map(t => ({
+      functionDeclarations: gemTools.map(t => ({
         name: t.function.name,
         description: t.function.description || '',
         parameters: cleanSchemaForGemini(t.function.parameters, true)
@@ -1830,9 +1842,7 @@ export async function callChatProvider({ env, provider, model, key, payload, sig
   if (meta.protocol === 'workers-ai') {
     if (!env?.AI) return { ok: false, status: 503, error: 'Workers AI binding not configured' };
     const usePolyfill = hasTools && Boolean(payload._polyfillTools);
-    const workersTools = (meta.maxTools && toolCtx.tools.length > meta.maxTools)
-      ? selectToolsForProvider(toolCtx.tools, payload.messages, meta.maxTools)
-      : toolCtx.tools;
+    const workersTools = selectEffectiveTools(toolCtx.tools, payload.messages, meta, 64);
     let cleanMessages = sanitizeMessagesForOpenAI(payload.messages, toolCtx.forwardMap);
     if (usePolyfill) cleanMessages = buildToolPolyfillMessages(cleanMessages, workersTools);
     const aiInput = {

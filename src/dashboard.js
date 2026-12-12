@@ -95,7 +95,14 @@ export function renderDashboardHTML(initialTab = 'chat') {
   .msg-meta button { margin: 0; padding: 2px 8px; font-size: 0.72rem; background: var(--surface); color: var(--muted); border: 1px solid var(--border); }
   .think-box { background: var(--surface-2); border: 1px dashed var(--border); border-radius: 8px; padding: 6px 10px; margin-bottom: 8px; font-size: 0.8rem; color: var(--muted); }
   .code-wrap { position: relative; margin: 8px 0; }
-  .code-copy { position: absolute; top: 6px; right: 6px; margin: 0; padding: 2px 8px; font-size: 0.72rem; background: var(--surface); color: var(--heading); border: 1px solid var(--border); }
+  .code-actions { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px; z-index: 2; }
+  .code-copy { margin: 0; padding: 2px 8px; font-size: 0.72rem; background: var(--surface); color: var(--heading); border: 1px solid var(--border); cursor: pointer; border-radius: 6px; }
+  .art-drawer { display: none; position: fixed; top: 0; right: 0; bottom: 0; width: min(640px, 100vw); background: var(--panel); border-left: 1px solid var(--border); z-index: 60; flex-direction: column; box-shadow: -12px 0 40px rgba(0,0,0,.5); }
+  .art-drawer.open { display: flex; }
+  .art-head { padding: 10px 14px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--surface-2); }
+  .art-body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .art-frame { flex: 1; width: 100%; border: 0; background: #fff; }
+  .art-code { flex: 1; margin: 0; padding: 14px; overflow: auto; background: var(--code-bg); color: #e2e8f0; font-size: 0.82rem; }
   .bubble pre { background: var(--code-bg); color: #e2e8f0; border: 1px solid var(--border); border-radius: 10px; padding: 10px; overflow-x: auto; font-size: 0.82rem; margin: 0; }
   .bubble code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85em; background: rgba(127,127,127,.14); padding: 1px 5px; border-radius: 4px; }
   .bubble pre code { background: none; padding: 0; color: inherit; }
@@ -210,6 +217,7 @@ export function renderDashboardHTML(initialTab = 'chat') {
         <select id="chatPersona" title="Persona"><option value="kawaii">✿ Kawaii Jarvis</option><option value="off">Neutral</option></select>
         <select id="chatSkill" title="Skill"><option value="auto">Auto Skill</option></select>
         <button id="btnAgentic" class="pill-toggle on" onclick="toggleAgentic()">🤖 Agent + Web/MCP: ON</button>
+        <button id="btnResearch" class="pill-toggle" onclick="toggleResearchMode()">🔬 Deep Research</button>
         <button class="pill-toggle" onclick="genChatImage()">🎨 /img</button>
       </div>
       <div id="chatMsgs" class="msgs"></div>
@@ -527,6 +535,15 @@ export function renderDashboardHTML(initialTab = 'chat') {
       </div>
       <pre id="pubOut" style="margin-top:8px">No publish packs generated yet.</pre>
     </div>
+  </div>
+
+  <div class="card" style="margin-bottom:16px">
+    <h2>Coding Agents Setup (OpenCode · Claude Code · Codex · Cursor/Cline · Aider)</h2>
+    <div class="sub" style="margin-bottom:8px">Copy-ready configs synced from <code>/v1/sync/clients</code>. Uses your gateway endpoint and free-only routing automatically.</div>
+    <div class="row" style="margin-bottom:8px">
+      <button class="sec" onclick="loadAgentConfigsUI()">Load Config Snippets</button>
+    </div>
+    <pre id="agentConfigsOut">Click "Load Config Snippets" after connecting your token.</pre>
   </div>
 
   <div class="card" style="margin-bottom:16px">
@@ -1444,7 +1461,8 @@ function renderMarkdown(text) {
   const blocks = [];
   s = s.replace(/\`\`\`([a-zA-Z0-9_-]*)\\n?([\\s\\S]*?)\`\`\`/g, (_, lang, code) => {
     const idx = blocks.length;
-    blocks.push('<div class="code-wrap"><button class="code-copy" onclick="copyCode(this)">Copy</button><pre><code>' + escHtml(code.trimEnd()) + '</code></pre></div>');
+    const cleanLang = escHtml(lang || 'text');
+    blocks.push('<div class="code-wrap" data-lang="' + cleanLang + '"><div class="code-actions"><button class="code-copy" onclick="openArtifactCanvas(this)">Canvas</button><button class="code-copy" onclick="saveShareArtifact(this)">Share</button><button class="code-copy" onclick="copyCode(this)">Copy</button></div><pre><code>' + escHtml(code.trimEnd()) + '</code></pre></div>');
     return '@@CODEBLOCK_' + idx + '@@';
   });
   let html = escHtml(s)
@@ -1458,10 +1476,96 @@ function renderMarkdown(text) {
 }
 
 function copyCode(btn) {
-  const code = btn.parentElement.querySelector('code')?.textContent || '';
+  const code = btn.closest('.code-wrap').querySelector('code')?.textContent || '';
   navigator.clipboard?.writeText(code);
   btn.textContent = 'Copied!';
   setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+}
+
+let activeArtifact = { lang: 'text', content: '', mode: 'preview' };
+function ensureArtifactDrawer() {
+  if ($('artDrawer')) return $('artDrawer');
+  const el = document.createElement('div');
+  el.id = 'artDrawer';
+  el.className = 'art-drawer';
+  el.innerHTML = '<div class="art-head"><strong id="artTitle">Artifact Canvas</strong><div style="display:flex;gap:6px"><button class="sec" style="margin:0;padding:4px 8px;font-size:0.75rem" onclick="toggleArtifactMode()">Code / Preview</button><button class="sec" style="margin:0;padding:4px 8px;font-size:0.75rem" onclick="downloadArtifact()">Download</button><button class="sec" style="margin:0;padding:4px 8px;font-size:0.75rem" onclick="closeArtifactDrawer()">✕</button></div></div><div id="artBody" class="art-body"></div>';
+  document.body.appendChild(el);
+  return el;
+}
+function renderArtifactDrawer() {
+  const drawer = ensureArtifactDrawer();
+  const isWeb = activeArtifact.lang === 'html' || activeArtifact.lang === 'svg';
+  $('artTitle').textContent = 'Artifact (' + activeArtifact.lang + ')';
+  if (isWeb && activeArtifact.mode === 'preview') {
+    const frame = document.createElement('iframe');
+    frame.className = 'art-frame';
+    frame.sandbox = 'allow-scripts';
+    frame.srcdoc = activeArtifact.content;
+    $('artBody').innerHTML = '';
+    $('artBody').appendChild(frame);
+  } else {
+    $('artBody').innerHTML = '<pre class="art-code"><code>' + escHtml(activeArtifact.content) + '</code></pre>';
+  }
+  drawer.classList.add('open');
+}
+function openArtifactCanvas(btn) {
+  const wrap = btn.closest('.code-wrap');
+  const lang = (wrap?.getAttribute('data-lang') || 'text').toLowerCase();
+  const content = wrap?.querySelector('code')?.textContent || '';
+  activeArtifact = { lang, content, mode: (lang === 'html' || lang === 'svg') ? 'preview' : 'code' };
+  renderArtifactDrawer();
+}
+function toggleArtifactMode() {
+  activeArtifact.mode = activeArtifact.mode === 'preview' ? 'code' : 'preview';
+  renderArtifactDrawer();
+}
+function closeArtifactDrawer() { $('artDrawer')?.classList.remove('open'); }
+function downloadArtifact() {
+  const ext = activeArtifact.lang === 'javascript' ? 'js' : (activeArtifact.lang === 'python' ? 'py' : (activeArtifact.lang || 'txt'));
+  const blob = new Blob([activeArtifact.content], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'artifact.' + ext;
+  a.click();
+}
+async function saveShareArtifact(btn) {
+  if (!$('token').value.trim()) { showToast('⚠️ Connect your Gateway Token first!'); return; }
+  const wrap = btn.closest('.code-wrap');
+  const lang = (wrap?.getAttribute('data-lang') || 'code').toLowerCase();
+  const content = wrap?.querySelector('code')?.textContent || '';
+  const kind = (lang === 'html' || lang === 'svg' || lang === 'markdown') ? lang : 'code';
+  btn.textContent = 'Saving...';
+  try {
+    const r = await fetch('/v1/artifacts', {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({ title: 'Chat ' + lang + ' artifact', kind, language: lang, content })
+    });
+    const j = await r.json();
+    if (r.ok && j.viewerUrl) {
+      const link = location.origin + j.viewerUrl + '?api_key=' + encodeURIComponent($('token').value.trim());
+      navigator.clipboard?.writeText(link);
+      btn.textContent = 'Link Copied!';
+      showToast('Artifact saved! Share link copied.');
+    } else {
+      btn.textContent = 'Error';
+    }
+  } catch { btn.textContent = 'Error'; }
+  setTimeout(() => { btn.textContent = 'Share'; }, 1500);
+}
+async function loadAgentConfigsUI() {
+  if (!$('token').value.trim()) { showToast('Connect your Gateway Token first.'); return; }
+  const r = await fetch('/v1/sync/clients', { headers: headers() });
+  const j = await r.json();
+  if (!r.ok) { $('agentConfigsOut').textContent = JSON.stringify(j, null, 2); return; }
+  const c = j.clients || {};
+  $('agentConfigsOut').textContent = JSON.stringify({
+    opencode: { providerId: c.opencode?.providerId, baseURL: c.opencode?.baseURL, compatibility: c.opencode?.compatibility, defaultModel: c.opencode?.defaultModel },
+    claudeCode: c.claudeCode,
+    codex: c.codex,
+    clineAndCursor: c.clineAndCursor,
+    aider: c.aider
+  }, null, 2);
 }
 
 function speakText(txt) {
@@ -1497,10 +1601,16 @@ function renderMessages() {
   box.scrollTop = box.scrollHeight;
 }
 
+let chatResearch = false;
 function toggleAgentic() {
   chatAgentic = !chatAgentic;
   $('btnAgentic').classList.toggle('on', chatAgentic);
   $('btnAgentic').textContent = chatAgentic ? '🤖 Agent + Web/MCP: ON' : '🤖 Agent + Web/MCP: OFF';
+}
+function toggleResearchMode() {
+  chatResearch = !chatResearch;
+  $('btnResearch').classList.toggle('on', chatResearch);
+  $('btnResearch').textContent = chatResearch ? '🔬 Deep Research: ON' : '🔬 Deep Research';
 }
 
 function renderAttStrip() {
@@ -1655,7 +1765,24 @@ async function sendChat() {
 
   try {
     const useAgent = chatAgentic && !imageUrls.length;
-    if (useAgent) {
+    if (chatResearch && !imageUrls.length) {
+      asstMsg.meta = 'deep research (plan -> search -> cite)...';
+      renderMessages();
+      const r = await fetch('/v1/research', {
+        method: 'POST',
+        headers: headers(),
+        signal: chatAbort.signal,
+        body: JSON.stringify({ question: combinedText, maxRounds: 2, sourcesPerRound: 4 })
+      });
+      const j = await r.json();
+      if (!r.ok) {
+        asstMsg.content = 'Research error (' + r.status + '): ' + (j.error?.message || j.error || r.status);
+      } else {
+        const srcs = (j.sources || []).map((s, i) => '[' + (i + 1) + '] ' + (s.title || s.url) + ' — ' + s.url).join('\\n');
+        asstMsg.content = (j.markdownReport || j.summary || '') + (srcs ? '\\n\\nSources:\\n' + srcs : '');
+        asstMsg.meta = 'research · ' + (j.provider || '-') + '/' + (j.model || '-') + ' · ' + (j.sources?.length || 0) + ' source(s)';
+      }
+    } else if (useAgent) {
       asstMsg.meta = 'agentic web/mcp...';
       renderMessages();
       const r = await fetch('/v1/agent/run', {

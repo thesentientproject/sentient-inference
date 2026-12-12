@@ -26,6 +26,7 @@ import {
 } from './memory.js';
 import {
   runGatewayAgentLoop,
+  runSubagentTask,
   listPipelines,
   runSmartPipeline,
   synthesizeEvolutionFeature,
@@ -36,6 +37,8 @@ import {
   cancelSoulPlan,
   generatePlanClarifyingQuestions
 } from './agent.js';
+import { runDeepResearch } from './research.js';
+import { buildRepoMap } from './repomap.js';
 
 const MCP_TOOLS = [
   {
@@ -212,6 +215,65 @@ const MCP_TOOLS = [
         content: { type: 'string', description: 'Markdown content when action=set (max 100k chars)' }
       },
       required: ['action']
+    }
+  },
+  {
+    name: 'gateway_subagent',
+    description: 'Spawn an isolated child agent (or architect/editor pair) to complete a focused task and return a concise report.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        task: { type: 'string', description: 'Focused subtask description' },
+        mode: { type: 'string', enum: ['default', 'architect_editor'], default: 'default' },
+        group: { type: 'string', enum: ['coding', 'agent', 'assistant', 'text'], default: 'agent' },
+        skill: { type: 'string' },
+        maxSteps: { type: 'integer', default: 3, minimum: 1, maximum: 4 }
+      },
+      required: ['task']
+    }
+  },
+  {
+    name: 'gateway_spec_run',
+    description: 'Run a spec-driven development pipeline (kiro-spec: requirements->design->tasks, bugfix-spec: root_cause->patch->regression_checklist, or spec-to-build).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        template: { type: 'string', enum: ['kiro-spec', 'bugfix-spec', 'spec-to-build'], default: 'kiro-spec' },
+        input: { type: 'string', description: 'Feature description or bug report' }
+      },
+      required: ['input']
+    }
+  },
+  {
+    name: 'gateway_research',
+    description: 'Run iterative Deep Research (query planning -> BM25 web search -> webpage fetch -> cited structured synthesis).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        question: { type: 'string' },
+        maxRounds: { type: 'integer', default: 2, minimum: 1, maximum: 3 },
+        sourcesPerRound: { type: 'integer', default: 4, minimum: 2, maximum: 6 }
+      },
+      required: ['question']
+    }
+  },
+  {
+    name: 'gateway_context_outline',
+    description: 'Build a compact codebase repo-map of symbol outlines (JS/TS, Python, Go, Rust, Markdown) with secret redaction.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        files: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { path: { type: 'string' }, content: { type: 'string' } },
+            required: ['path', 'content']
+          }
+        },
+        maxChars: { type: 'integer', default: 12000 }
+      },
+      required: ['files']
     }
   }
 ];
@@ -631,6 +693,50 @@ export async function handleMCPRequest(request, env, ctx, authCtx, routeChatFn) 
         return rpcResult(id, { content: [{ type: 'text', text: JSON.stringify({ ok: true, deleted }, null, 2) }] });
       }
       return rpcError(id, -32602, `Unknown memory action: ${action}`);
+    }
+
+    if (toolName === 'gateway_subagent') {
+      try {
+        const res = await runSubagentTask({
+          env,
+          ctx,
+          task: args?.task,
+          mode: args?.mode || 'default',
+          group: args?.group || 'agent',
+          skill: args?.skill || null,
+          maxSteps: args?.maxSteps || 3
+        });
+        return rpcResult(id, { content: [{ type: 'text', text: JSON.stringify(res, null, 2) }] });
+      } catch (err) {
+        return rpcError(id, -32602, err?.message || 'Subagent execution failed');
+      }
+    }
+
+    if (toolName === 'gateway_spec_run') {
+      const tpl = ['kiro-spec', 'bugfix-spec', 'spec-to-build'].includes(args?.template) ? args.template : 'kiro-spec';
+      const res = await runSmartPipeline({ env, ctx, pipelineOrId: tpl, input: String(args?.input || '') });
+      if (!res.ok) return rpcError(id, -32000, res.error || 'Spec pipeline failed');
+      return rpcResult(id, { content: [{ type: 'text', text: JSON.stringify(res, null, 2) }] });
+    }
+
+    if (toolName === 'gateway_research') {
+      try {
+        const res = await runDeepResearch({
+          env,
+          ctx,
+          question: args?.question,
+          maxRounds: args?.maxRounds || 2,
+          sourcesPerRound: args?.sourcesPerRound || 4
+        });
+        return rpcResult(id, { content: [{ type: 'text', text: JSON.stringify(res, null, 2) }] });
+      } catch (err) {
+        return rpcError(id, -32602, err?.message || 'Research failed');
+      }
+    }
+
+    if (toolName === 'gateway_context_outline') {
+      const res = buildRepoMap(args?.files || [], { maxChars: args?.maxChars || 12000 });
+      return rpcResult(id, { content: [{ type: 'text', text: JSON.stringify(res, null, 2) }] });
     }
 
     return rpcError(id, -32601, `Unknown tool: ${toolName}`);
