@@ -6,12 +6,12 @@ plugins {
 
 android {
     namespace = "com.sentient.operator"
-    compileSdk = 37
+    compileSdk = 34
 
     defaultConfig {
         applicationId = "com.sentient.operator"
         minSdk = 26
-        targetSdk = 37
+        targetSdk = 34
         versionCode = 1
         versionName = "1.0.0"
     }
