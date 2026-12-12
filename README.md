@@ -1,5 +1,9 @@
 <div align="center">
 
+<img src="assets/logo-mark.png" alt="Sentient — The Sentient Project" width="84" />
+
+<h1>Sentient Gateway</h1>
+
 <picture>
   <img src="assets/banner.svg" alt="Sentient Gateway — Zero-Pause Free AI Inference API on Cloudflare Workers" width="100%" />
 </picture>

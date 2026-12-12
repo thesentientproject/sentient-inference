@@ -6,6 +6,8 @@ export function renderDashboardHTML(initialTab = 'chat') {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#080c17">
+<link rel="icon" type="image/png" href="https://thesentientproject.github.io/assets/favicon.png">
+<link rel="apple-touch-icon" href="https://thesentientproject.github.io/assets/avatar-dark.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <title>Sentient AI — Unified Gateway &amp; Cloud Control Studio</title>
 <style>
