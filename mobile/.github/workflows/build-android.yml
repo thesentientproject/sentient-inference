@@ -1,0 +1,42 @@
+name: Build Sentient Mobile APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install JS dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Generate native Android project via Expo Prebuild
+        run: CI=1 pnpm exec expo prebuild --platform android --non-interactive --no-install
+
+      - name: Build Standalone Release APK (embedded Hermes JS)
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Upload Sentient React Native APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: sentient-mobile-release
+          path: android/app/build/outputs/apk/release/app-release.apk
