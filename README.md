@@ -1,5 +1,9 @@
 <div align="center">
 
+<img src="assets/logo-mark.png" alt="Sentient — The Sentient Project" width="80" />
+
+<h1>Sentient Web</h1>
+
 <picture>
   <img src="assets/banner.svg" alt="Sentient Web — React + TypeScript Frontend for Sentient Gateway" width="100%" />
 </picture>
