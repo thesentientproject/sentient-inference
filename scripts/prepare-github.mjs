@@ -217,10 +217,10 @@ if (existsSync(join(ROOT, 'LICENSE'))) {
 
 writeFileSync(join(OUT, 'package.json'), JSON.stringify({
   name: 'sentient-gateway',
-  version: '2.0.0',
+  version: '2.1.0',
   private: true,
   type: 'module',
-  description: 'Free AI inference API & zero-pause LLM gateway on Cloudflare Workers — 20+ free providers, OpenAI/Anthropic/MCP compatible for OpenCode, Claude Code & Codex.',
+  description: 'Zero-pause free-tier AI inference gateway for Cloudflare Workers, Docker, Linux, macOS, Windows & Raspberry Pi — 20+ free providers, OpenAI/Anthropic/Responses/MCP compatible for OpenCode, Claude Code & Codex.',
   scripts: {
     start: 'node render/server.mjs',
     serve: 'node scripts/local-server.mjs',
@@ -244,6 +244,10 @@ writeFileSync(join(OUT, 'package.json'), JSON.stringify({
     'cloudflare-workers-ai',
     'ai-gateway',
     'free-llm-api',
+    'docker',
+    'self-hosted',
+    'cross-platform',
+    'raspberry-pi',
     'opencode',
     'claude-code',
     'openai-compatible',
