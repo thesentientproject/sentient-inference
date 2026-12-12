@@ -29,3 +29,10 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# Android / Gradle
+android/.gradle/
+android/local.properties
+android/**/build/
+*.apk
+*.aab

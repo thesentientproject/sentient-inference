@@ -10,7 +10,7 @@
   <a href="https://thesentientproject.github.io/"><img src="https://img.shields.io/badge/Portal-thesentientproject.github.io-6366f1.svg" alt="Project Portal" /></a>
   <a href="https://github.com/thesentientproject"><img src="https://img.shields.io/badge/Org-thesentientproject-7c3aed.svg" alt="Organization" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f59e0b.svg" alt="License: MIT" /></a>
-  <a href="#packages"><img src="https://img.shields.io/badge/Packages-3-10b981.svg" alt="3 packages" /></a>
+  <a href="#packages"><img src="https://img.shields.io/badge/Packages-4-10b981.svg" alt="4 packages" /></a>
 </p>
 
 <p>
@@ -43,6 +43,7 @@ The core idea: eliminate single-provider bottlenecks so tools like **OpenCode**,
 | **Gateway** | [`gateway/`](gateway/) | JavaScript · Cloudflare Workers · Node ≥18 | Zero-pause free AI inference API & coding-agent router. OpenAI / Anthropic / Responses / MCP compatible across 20+ free providers, on Workers, Docker, Linux, macOS, Windows, Raspberry Pi & Termux. |
 | **Web** | [`web/`](web/) | React 18 · TypeScript · Vite · Tailwind | Chat, workspace & agent-studio frontend that streams from the gateway (OpenAI-compatible chat + MCP). |
 | **Mobile** | [`mobile/`](mobile/) | Expo · React Native · TypeScript | Cross-platform iOS/Android client for the gateway, with voice, notifications and Bluetooth device support. |
+| **Android** | [`android/`](android/) | Kotlin · Jetpack Compose · Material 3 | Native Android client with streaming chat, gateway command center, provider-key manager, voice I/O and a Bluetooth LE bridge. |
 
 ---
 
@@ -53,6 +54,7 @@ sentient/
 ├── gateway/     # Cloudflare Worker + Node runtime + deploy tooling
 ├── web/         # React + Vite + Tailwind web client
 ├── mobile/      # Expo / React Native app
+├── android/     # Kotlin + Jetpack Compose native app
 ├── config/      # Sanitized self-hosting templates
 ├── LICENSE
 └── README.md
@@ -102,6 +104,16 @@ pnpm install
 pnpm start         # Expo dev server (or: pnpm android / pnpm ios)
 ```
 
+### Android — build the native APK
+
+```bash
+cd android
+./gradlew assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk   # optional
+```
+
+> Requires JDK 17 and Android SDK 35. The Gradle wrapper is included.
+
 > Each package is independently installable. There is no shared root dependency tree — open the
 > package directory and use its own package manager.
 
@@ -127,6 +139,7 @@ Copy a template, fill in your own values, and keep the filled file out of git.
 | **Gateway** | Cloudflare Workers, Docker, Render, Linux/systemd, Termux | See `gateway/README.md` for the full "deploy anywhere" matrix. |
 | **Web** | Cloudflare Pages / any static host | `pnpm build` then serve `web/dist`. |
 | **Mobile** | Expo EAS / app stores | Configure in `mobile/app.json`. |
+| **Android** | GitHub Actions / local Gradle | JDK 17 + Android SDK 35; APK uploaded as a workflow artifact. |
 
 ---
 

@@ -11,6 +11,7 @@ body:
         - gateway (edge AI router / API)
         - web (React frontend)
         - mobile (Expo / React Native app)
+        - android (Kotlin / Compose app)
         - docs / repository tooling
     validations:
       required: true

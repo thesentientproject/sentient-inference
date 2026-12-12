@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.SoulAndroid" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#0F1419</item>
+        <item name="android:navigationBarColor">#171C22</item>
+    </style>
+</resources>
