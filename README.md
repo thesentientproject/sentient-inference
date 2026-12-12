@@ -1,9 +1,9 @@
 # Sentient Web
 
-Modern React + TypeScript web frontend for **[The Sentient Project (sentient-gateway)](https://github.com/kashyap-digital/sentient-gateway)**.
+Modern React + TypeScript web frontend for **[The Sentient Project (sentient-gateway)](https://github.com/xyro-nyx/sentient-gateway)**.
 
 [![Website](https://img.shields.io/badge/Website-thesentientproject.github.io-purple)](https://thesentientproject.github.io/)
-[![Gateway](https://img.shields.io/badge/Backend-sentient--gateway-orange)](https://github.com/kashyap-digital/sentient-gateway)
+[![Gateway](https://img.shields.io/badge/Backend-sentient--gateway-orange)](https://github.com/xyro-nyx/sentient-gateway)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ## Stack
@@ -14,7 +14,7 @@ Modern React + TypeScript web frontend for **[The Sentient Project (sentient-gat
 ## Quick Start
 
 ```bash
-git clone https://github.com/kashyap-digital/sentient-web.git
+git clone https://github.com/xyro-nyx/sentient-web.git
 cd sentient-web
 pnpm install
 pnpm dev
@@ -26,7 +26,7 @@ pnpm dev
 - `pnpm build` — Production build
 
 ## Related
-- Backend Gateway: **[kashyap-digital/sentient-gateway](https://github.com/kashyap-digital/sentient-gateway)**
+- Backend Gateway: **[xyro-nyx/sentient-gateway](https://github.com/xyro-nyx/sentient-gateway)**
 - Landing Page: **[thesentientproject.github.io](https://thesentientproject.github.io/)**
 
 ## License
