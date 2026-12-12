@@ -1,11 +1,13 @@
 /**
  * R4 — Deep Research Engine (`POST /v1/research` & MCP `gateway_research`).
  *
- * Plan -> Search (BM25-ranked `webSearch`) -> Fetch (`extractWebDocument`)
- * -> Optional Gap Follow-up -> Cited Structured Synthesis (`executeStructuredJson`).
+ * Plan -> Search (BM25-ranked `webSearch`) -> Bounded Fetch (`extractWebDocument`)
+ * -> Optional Gap Follow-up -> Cited Synthesis (`routeChatCompletion`).
+ * Designed to stay well within Cloudflare Workers' subrequest budget.
  */
 
 import { webSearch } from './websearch.js';
+import { routeChatCompletion } from './router.js';
 import { executeStructuredJson } from './structured.js';
 import { extractWebDocument } from './agent.js';
 
@@ -29,22 +31,21 @@ export async function runDeepResearch({
   ctx,
   question,
   maxRounds = 2,
-  sourcesPerRound = 4,
+  sourcesPerRound = 3,
   onProgress = null
 }) {
   const cleanQuestion = String(question || '').trim();
   if (!cleanQuestion) throw new Error('question is required');
 
-  const roundsCap = Math.min(3, Math.max(1, Number(maxRounds) || 2));
-  const perRoundCap = Math.min(6, Math.max(2, Number(sourcesPerRound) || 4));
+  const roundsCap = Math.min(2, Math.max(1, Number(maxRounds) || 2));
+  const perRoundCap = Math.min(4, Math.max(1, Number(sourcesPerRound) || 3));
   const startedAt = Date.now();
 
-  // 1. Draft search plan
+  // 1. Draft search plan (bounded to 2 queries to preserve Worker subrequest budget)
   const planSchema = {
     type: 'object',
     properties: {
-      queries: { type: 'array', items: { type: 'string' } },
-      focus: { type: 'string' }
+      queries: { type: 'array', items: { type: 'string' } }
     },
     required: ['queries']
   };
@@ -53,16 +54,16 @@ export async function runDeepResearch({
     const planRes = await executeStructuredJson({
       env,
       ctx,
-      forcedGroup: 'agent',
+      forcedGroup: 'assistant',
       schema: planSchema,
       payload: {
-        model: 'agent',
+        model: 'assistant',
         temperature: 0.1,
-        max_tokens: 400,
+        max_tokens: 220,
         messages: [
           {
             role: 'system',
-            content: 'Generate 2 to 3 crisp, complementary web search queries to investigate the user question thoroughly. Respond with JSON {"queries":[...], "focus":"..."}.'
+            content: 'Generate 2 concise web search queries to investigate the question. Respond with JSON {"queries":["...","..."]}.'
           },
           { role: 'user', content: cleanQuestion }
         ]
@@ -70,7 +71,7 @@ export async function runDeepResearch({
     });
     const parsed = planRes.ok ? JSON.parse(planRes.json?.choices?.[0]?.message?.content || '{}') : null;
     if (Array.isArray(parsed?.queries) && parsed.queries.length) {
-      queries = parsed.queries.map(q => String(q).trim()).filter(Boolean).slice(0, 3);
+      queries = parsed.queries.map(q => String(q).trim()).filter(Boolean).slice(0, 2);
     }
   } catch {}
 
@@ -79,11 +80,11 @@ export async function runDeepResearch({
   const roundsExecuted = [];
 
   for (let round = 1; round <= roundsCap; round++) {
-    const roundQueries = round === 1 ? queries : queries.slice(0, 2);
+    const roundQueries = queries.slice(0, 2);
     if (onProgress) await onProgress({ round, stage: 'search', queries: roundQueries });
 
     const searchBatches = await Promise.all(
-      roundQueries.map(q => webSearch(q, { limit: 6 }, env).catch(() => ({ query: q, results: [] })))
+      roundQueries.map(q => webSearch(q, { limit: 5 }, env).catch(() => ({ query: q, results: [] })))
     );
 
     const candidates = [];
@@ -101,102 +102,58 @@ export async function runDeepResearch({
       }
     }
 
-    const toFetch = candidates.slice(0, perRoundCap);
+    const toFetch = candidates.slice(0, Math.min(perRoundCap, 2));
     if (onProgress) await onProgress({ round, stage: 'fetch', count: toFetch.length });
 
     const fetched = await Promise.all(
       toFetch.map(async c => {
-        const raw = await extractWebDocument(env, ctx, c.url, 5000).catch(() => null);
+        const raw = await extractWebDocument(env, ctx, c.url, 4000).catch(() => null);
         const doc = parseExtractedDoc(raw);
         return {
           ...c,
           title: doc?.title || c.title,
-          excerpt: (doc?.text || c.snippet || '').slice(0, 2200),
+          excerpt: (doc?.text || c.snippet || '').slice(0, 1800),
           fetched: Boolean(doc)
         };
       })
     );
 
-    for (const entry of fetched) sourceLedger.push(entry);
-    roundsExecuted.push({ round, queries: roundQueries, candidatesFound: candidates.length, fetchedCount: fetched.filter(f => f.fetched).length });
+    const snippetExtras = candidates.slice(toFetch.length, perRoundCap).map(c => ({
+      ...c,
+      excerpt: c.snippet,
+      fetched: false
+    }));
 
-    if (round >= roundsCap || sourceLedger.length >= 6) break;
+    for (const entry of [...fetched, ...snippetExtras]) sourceLedger.push(entry);
+    roundsExecuted.push({
+      round,
+      queries: roundQueries,
+      candidatesFound: candidates.length,
+      fetchedCount: fetched.filter(f => f.fetched).length
+    });
 
-    // Ask if there are critical gaps that warrant a follow-up round
-    try {
-      const gapSchema = {
-        type: 'object',
-        properties: {
-          sufficient: { type: 'boolean' },
-          followUpQueries: { type: 'array', items: { type: 'string' } }
-        },
-        required: ['sufficient']
-      };
-      const gapRes = await executeStructuredJson({
-        env,
-        ctx,
-        forcedGroup: 'text',
-        schema: gapSchema,
-        payload: {
-          model: 'text',
-          temperature: 0.1,
-          max_tokens: 250,
-          messages: [
-            { role: 'system', content: 'Assess whether the gathered sources are sufficient to answer the question accurately. If not, provide 1-2 followUpQueries.' },
-            {
-              role: 'user',
-              content: `Question: ${cleanQuestion}\n\nSources:\n${sourceLedger.map((s, i) => `[${i + 1}] ${s.title} (${s.url})\n${s.excerpt.slice(0, 500)}`).join('\n\n')}`
-            }
-          ]
-        }
-      });
-      const gp = gapRes.ok ? JSON.parse(gapRes.json?.choices?.[0]?.message?.content || '{}') : null;
-      if (gp?.sufficient || !Array.isArray(gp?.followUpQueries) || !gp.followUpQueries.length) break;
-      queries = gp.followUpQueries.map(q => String(q).trim()).filter(Boolean).slice(0, 2);
-    } catch {
-      break;
-    }
+    if (round >= roundsCap || sourceLedger.length >= 4) break;
+    if (sourceLedger.length >= 2 && fetched.some(f => f.fetched)) break;
+    queries = [cleanQuestion];
   }
 
-  // 3. Cited synthesis
-  const reportSchema = {
-    type: 'object',
-    properties: {
-      summary: { type: 'string' },
-      findings: {
-        type: 'array',
-        items: {
-          type: 'object',
-          properties: {
-            claim: { type: 'string' },
-            citations: { type: 'array', items: { type: 'string' } }
-          },
-          required: ['claim', 'citations']
-        }
-      },
-      limitations: { type: 'string' },
-      markdownReport: { type: 'string' }
-    },
-    required: ['summary', 'findings', 'markdownReport']
-  };
-
+  // 3. Cited markdown synthesis (single resilient routeChatCompletion call)
   const evidenceBlock = sourceLedger.length
     ? sourceLedger.map((s, i) => `[${i + 1}] ${s.title}\nURL: ${s.url}\nExcerpt: ${s.excerpt}`).join('\n\n')
-    : 'No live web sources returned usable text.';
+    : 'No live web sources returned usable text; clearly state what could not be verified from live sources.';
 
-  const synthRes = await executeStructuredJson({
+  const synthRes = await routeChatCompletion({
     env,
     ctx,
-    forcedGroup: 'agent',
-    schema: reportSchema,
+    forcedGroup: 'assistant',
     payload: {
-      model: 'agent',
+      model: 'assistant',
       temperature: 0.2,
-      max_tokens: 2400,
+      max_tokens: 1800,
       messages: [
         {
           role: 'system',
-          content: 'You are a rigorous Deep Research synthesizer. Ground every claim strictly in the provided source excerpts, cite source URLs in findings and markdownReport, and explicitly note gaps if evidence is incomplete.'
+          content: 'You are a Deep Research synthesizer. Ground claims strictly in the provided evidence, cite sources inline as [1], [2], etc., include a concise Executive Summary, Key Findings bullets, and note any gaps.'
         },
         {
           role: 'user',
@@ -216,8 +173,19 @@ export async function runDeepResearch({
     };
   }
 
-  let report = {};
-  try { report = JSON.parse(synthRes.json?.choices?.[0]?.message?.content || '{}'); } catch {}
+  const markdownReport = String(synthRes.json?.choices?.[0]?.message?.content || '').trim();
+  const findings = markdownReport
+    .split('\n')
+    .map(l => l.trim())
+    .filter(l => /^[-*•]\s+/.test(l))
+    .slice(0, 12)
+    .map(l => {
+      const claim = l.replace(/^[-*•]\s+/, '').trim();
+      const refs = [...claim.matchAll(/\[(\d+)\]/g)]
+        .map(m => sourceLedger[Number(m[1]) - 1]?.url)
+        .filter(Boolean);
+      return { claim, citations: [...new Set(refs)] };
+    });
 
   return {
     ok: true,
@@ -226,10 +194,9 @@ export async function runDeepResearch({
     provider: synthRes.provider,
     model: synthRes.model,
     rounds: roundsExecuted,
-    summary: report.summary || '',
-    findings: Array.isArray(report.findings) ? report.findings : [],
-    limitations: report.limitations || '',
-    markdownReport: report.markdownReport || report.summary || '',
+    summary: markdownReport.split('\n\n')[0]?.slice(0, 600) || markdownReport.slice(0, 600),
+    findings,
+    markdownReport,
     sources: sourceLedger.map(({ title, url, snippet, source, fetched }) => ({ title, url, snippet, source, fetched }))
   };
 }
