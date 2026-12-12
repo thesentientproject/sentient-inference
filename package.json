@@ -3,7 +3,7 @@
   "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "Zero-pause, 100% free-tier AI gateway for Cloudflare Workers — built for OpenCode, Claude Code, Codex & MCP with automatic quota swapping, headroom spreading, canary healing & deep research.",
+  "description": "Free AI inference API & zero-pause LLM gateway on Cloudflare Workers — 20+ free providers, OpenAI/Anthropic/MCP compatible for OpenCode, Claude Code & Codex.",
   "scripts": {
     "start": "node render/server.mjs",
     "command-center": "node scripts/command-center.mjs",
@@ -16,16 +16,16 @@
     "test:unit": "node scripts/test-research-upgrades.mjs"
   },
   "keywords": [
+    "free-ai-inference",
+    "cloudflare-workers-ai",
     "ai-gateway",
-    "cloudflare-workers",
+    "free-llm-api",
     "opencode",
     "claude-code",
     "openai-compatible",
     "anthropic-compatible",
     "mcp",
-    "llm-router",
-    "free-ai",
-    "quota-management"
+    "llm-router"
   ],
   "license": "MIT",
   "repository": {

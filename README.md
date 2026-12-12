@@ -1,8 +1,8 @@
-> **The Sentient Project (`sentient-gateway`)** — a 100% free-tier Cloudflare Workers AI gateway built for coding agents (**OpenCode**, **Claude Code**, **Codex**, **Cline**, **Cursor**, **Aider**) and **MCP**. Zero credit cards, automatic quota auto-swapping, per-key rate tracking, and sub-second failover across 20+ free AI providers.
+> **Sentient Gateway (`sentient-gateway`)** — Free AI inference API & zero-pause LLM router on **Cloudflare Workers**. OpenAI, Anthropic, and MCP compatible across 20+ free-tier AI providers for **OpenCode**, **Claude Code**, **Codex**, **Cline**, **Cursor**, and **Aider**.
 
-# The Sentient Project (`sentient-gateway`)
+# Sentient Gateway — Free AI Inference on Cloudflare Workers
 
-### Zero-Pause Free AI Gateway for Coding Agents, MCP & Cloudflare Workers
+### Zero-Pause Free AI Inference API & Coding-Agent Router (`OpenAI` · `Anthropic` · `MCP`)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Platform: Cloudflare Workers](https://img.shields.io/badge/Platform-Cloudflare%20Workers-orange)](https://workers.cloudflare.com)
