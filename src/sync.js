@@ -1,4 +1,4 @@
-import { GROUPS, FREE_ONLY_PRINCIPLE, getAllProvidersMeta, isFreeOnlyBlockedCandidate } from './config.js';
+import { GROUPS, FREE_ONLY_PRINCIPLE, NON_CHAT_MODEL_RE, getAllProvidersMeta, isFreeOnlyBlockedCandidate } from './config.js';
 import {
   getDynamicCatalog,
   setDynamicCatalog,
@@ -14,13 +14,41 @@ import { emitAlert } from './alerts.js';
 
 const CACHE_URL = 'https://ai-gateway.internal/catalog-v1.json';
 
-const NON_CHAT_PATTERN = /whisper|embed|rerank|guard|pii|tts|transcribe|orpheus|detector|robotics|computer-use|deep-research|lyria|audio/i;
+const NON_CHAT_PATTERN = NON_CHAT_MODEL_RE;
 const IMAGE_PATTERN = /flux|image|imagen|sana|phoenix|lucid|nano-banana|sdxl/i;
 const VIDEO_PATTERN = /veo|sora|video|omni/i;
 
 const CODING_PATTERN = /coder|code|codestral|deepseek|qwen3|devstral|starcoder|customtools|glm-5|gpt-6/i;
 const AGENT_PATTERN = /max|ultra|pro|120b|70b|405b|hydrogen|kimi|reasoning|gpt-oss-120b|glm-5|command-a-plus/i;
 const FAST_TEXT_PATTERN = /flash|lite|mini|instant|8b|7b|3b|20b|lightning|r7b|allam|1\.7b|4b/i;
+
+function isZeroPrice(val) {
+  if (val === undefined || val === null || val === '') return true;
+  if (typeof val === 'number') return val === 0;
+  const s = String(val).trim().toLowerCase();
+  if (s === 'free' || s === '0' || s === '0.0' || s === '0.00' || s === '$0') return true;
+  const n = Number(s.replace(/[^0-9.-]/g, ''));
+  return Number.isFinite(n) ? n <= 0 : false;
+}
+
+function isFreeCatalogEntry(provider, entry) {
+  const id = typeof entry === 'string' ? entry : (entry?.id || entry?.name || entry?.model || '');
+  if (!id) return false;
+  if (isFreeOnlyBlockedCandidate(provider, id)) return false;
+  if (entry && typeof entry === 'object') {
+    if (entry.is_free === false || entry.free === false) return false;
+    const p = entry.pricing || entry.price;
+    if (p && typeof p === 'object') {
+      if (p.prompt !== undefined && !isZeroPrice(p.prompt)) return false;
+      if (p.completion !== undefined && !isZeroPrice(p.completion)) return false;
+      if (p.input !== undefined && !isZeroPrice(p.input)) return false;
+      if (p.output !== undefined && !isZeroPrice(p.output)) return false;
+    } else if (typeof p === 'string' && p.trim() && !/free|\$0\b/i.test(p)) {
+      if (/\$\s*[1-9]|\$\s*0\.[0-9]*[1-9]/.test(p)) return false;
+    }
+  }
+  return true;
+}
 
 async function safeJsonFetch(url, headers = {}, timeoutMs = 8000) {
   const controller = new AbortController();
@@ -144,6 +172,7 @@ export async function syncDynamicCatalog(env, ctx = null) {
 
   if (Array.isArray(orRes?.data)) {
     const freeIds = orRes.data
+      .filter(m => isFreeCatalogEntry('openrouter', m))
       .map(m => m.id)
       .filter(id => id && (id.endsWith(':free') || id === 'openrouter/free'));
     discovered.openrouter = freeIds;
@@ -174,9 +203,16 @@ export async function syncDynamicCatalog(env, ctx = null) {
   }
 
   if (Array.isArray(gemRes?.models)) {
-    const allGem = gemRes.models.map(m => m.name.replace('models/', '')).filter(Boolean);
-    liveProviderModels.gemini = allGem.filter(id => !IMAGE_PATTERN.test(id) && !NON_CHAT_PATTERN.test(id));
-    liveProviderModels.gemini_image = allGem.filter(id => IMAGE_PATTERN.test(id));
+    const gemItems = gemRes.models
+      .map(m => ({
+        id: String(m?.name || '').replace('models/', ''),
+        methods: Array.isArray(m?.supportedGenerationMethods) ? m.supportedGenerationMethods : null
+      }))
+      .filter(x => x.id);
+    liveProviderModels.gemini = gemItems
+      .filter(x => !IMAGE_PATTERN.test(x.id) && !VIDEO_PATTERN.test(x.id) && !NON_CHAT_PATTERN.test(x.id) && (!x.methods || x.methods.includes('generateContent')))
+      .map(x => x.id);
+    liveProviderModels.gemini_image = gemItems.filter(x => IMAGE_PATTERN.test(x.id)).map(x => x.id);
     sources.push('gemini');
   }
 
@@ -194,6 +230,34 @@ export async function syncDynamicCatalog(env, ctx = null) {
     liveProviderModels.sealion = seaRes.data.map(m => m.id).filter(id => id && !NON_CHAT_PATTERN.test(id));
     sources.push('sealion');
   }
+
+  // FreeLLMAPI integrations: OVH keyless + keyed free-tier providers (strictly filtered for $0/free only)
+  const freellmProvs = [
+    'ovh', 'siliconflow', 'ollama', 'modelscope', 'zhipu', 'reka', 'typhoon',
+    'iteracompute', 'llm7', 'llmkiwi', 'freeinference', 'routeway', 'bazaarlink',
+    'orcarouter', 'unorouter', 'navy', 'nara', 'ainative', 'aion', 'longcat',
+    'logfare', 'simplellm', 'airforce', 'requesty', 'opencode', 'kilo'
+  ];
+  const allMetaForSync = getAllProvidersMeta();
+  await Promise.all(freellmProvs.map(async pid => {
+    const meta = allMetaForSync[pid];
+    if (!meta?.baseUrl) return;
+    const keys = parseKeysForProvider(env, pid);
+    if (!meta.keyless && !keys.length) return;
+    const k = keys[0];
+    const hdrs = { ...(meta.extraHeaders || {}) };
+    if (k && k !== 'keyless') hdrs.Authorization = `Bearer ${k}`;
+    const mj = await safeJsonFetch(`${meta.baseUrl}/models`, hdrs, 6000);
+    const list = Array.isArray(mj?.data) ? mj.data : (Array.isArray(mj?.models) ? mj.models : (Array.isArray(mj) ? mj : []));
+    const ids = list
+      .filter(m => isFreeCatalogEntry(pid, m))
+      .map(m => (typeof m === 'string' ? m : (m.id || m.name || m.model)))
+      .filter(id => id && !IMAGE_PATTERN.test(id) && !VIDEO_PATTERN.test(id) && !NON_CHAT_PATTERN.test(id));
+    if (ids.length) {
+      liveProviderModels[pid] = [...new Set(ids)].slice(0, 60);
+      sources.push(pid);
+    }
+  }));
 
   // Scan custom KV-registered free providers for live models
   const customProvs = getCustomProvidersSnapshot();
@@ -278,7 +342,11 @@ export async function syncDynamicCatalog(env, ctx = null) {
   };
 
   // Prioritize providers where all listed models are free or filtered to free
-  const autoProviders = ['xkiro', 'openrouter', 'groq', 'freemodel', 'sealion', 'pollinations_image', ...Object.keys(customProvs)];
+  const autoProviders = [
+    'xkiro', 'openrouter', 'groq', 'freemodel', 'ovh', 'sealion', 'opencode',
+    'routeway', 'siliconflow', 'ollama', 'llm7', 'pollinations_image',
+    ...Object.keys(customProvs)
+  ];
   for (const prov of autoProviders) {
     for (const id of liveProviderModels[prov] || []) {
       for (const g of classifyModelGroups(prov, id)) {
@@ -380,21 +448,19 @@ export async function scanFreeProviders(env, ctx = null, { probeKeys = true } = 
   const disabled = new Set(mgr.disabledProviders || []);
 
   const activeFreeProviders = [];
-  const hiddenProviders = [
-    {
-      provider: 'puter',
-      label: 'Puter.js (User-Pays)',
-      reason: 'paid_only_blocked',
-      status: 403,
-      detail: `Blocked by ${FREE_ONLY_PRINCIPLE.name}: user-pays provider always hidden`
-    }
-  ];
+  const blockedSet = new Set(FREE_ONLY_PRINCIPLE.blockedPaidProviders || ['puter']);
+  const hiddenProviders = [...blockedSet].map(bp => ({
+    provider: bp,
+    label: allMeta[bp]?.label || bp,
+    reason: 'paid_only_blocked',
+    status: 403,
+    detail: `Blocked by ${FREE_ONLY_PRINCIPLE.name}: paid/card-required provider always hidden`
+  }));
 
-  // Probe key-backed text/chat providers cleanly when requested
+  // Probe key-backed & keyless OpenAI-compat providers cleanly when requested
   const probeTargets = Object.entries(allMeta).filter(([id, meta]) => (
-    id !== 'puter' &&
+    !blockedSet.has(id) &&
     !meta.bindingKey &&
-    !meta.keyless &&
     meta.protocol === 'openai' &&
     meta.baseUrl &&
     !disabled.has(id)
@@ -403,7 +469,7 @@ export async function scanFreeProviders(env, ctx = null, { probeKeys = true } = 
   if (probeKeys) {
     await Promise.all(probeTargets.map(async ([id, meta]) => {
       const keys = parseKeysForProvider(env, id);
-      if (!keys.length) return;
+      if (!meta.keyless && !keys.length) return;
       const key = keys[0];
       const probeUrl = id === 'github'
         ? 'https://models.github.ai/catalog/models'
@@ -411,8 +477,10 @@ export async function scanFreeProviders(env, ctx = null, { probeKeys = true } = 
       try {
         const ctrl = new AbortController();
         const t = setTimeout(() => ctrl.abort(), 5000);
+        const hdrs = { Accept: 'application/json', ...(meta.extraHeaders || {}) };
+        if (key && key !== 'keyless') hdrs.Authorization = `Bearer ${key}`;
         const r = await fetch(probeUrl, {
-          headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
+          headers: hdrs,
           signal: ctrl.signal
         });
         clearTimeout(t);
@@ -443,7 +511,7 @@ export async function scanFreeProviders(env, ctx = null, { probeKeys = true } = 
   }
 
   for (const [id, meta] of Object.entries(allMeta)) {
-    if (id === 'puter') continue;
+    if (blockedSet.has(id)) continue;
     const keys = parseKeysForProvider(env, id);
     const liveModels = catalog.liveProviderModels?.[id] || [];
     if (disabled.has(id)) {

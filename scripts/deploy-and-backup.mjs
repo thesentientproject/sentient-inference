@@ -24,7 +24,7 @@ const secrets = JSON.parse(readFileSync(join(ROOT, '.secrets.local.json'), 'utf-
 const cf = secrets.cloudflare;
 
 const ACCOUNT = process.env.CF_ACCOUNT_ID || cf.accountId || '';
-const EMAIL = process.env.CF_EMAIL || '';
+const EMAIL = process.env.CF_EMAIL || cf.email || '';
 const GKEY = process.env.CF_GLOBAL_API_KEY || cf.globalApiKey || '';
 const WORKER = 'ai-gateway';
 const KV_NS = process.env.CF_KV_NAMESPACE_ID || cf.kvNamespaceId || '';

@@ -30,7 +30,8 @@ const CURATED_MODEL_KEYS = (() => {
   return s;
 })();
 const sessionPins = new Map(); // sessionKey -> { provider, model, slotIndex, expiresAt }
-const modelPerf = new Map(); // "provider::model" -> { samples, ewmaLatencyMs, ewmaSuccess }
+const modelPerf = new Map(); // "provider::model" -> { samples, ewmaLatencyMs, ewmaSuccess, ewmaTokens, lastAt }
+let perfTotalSamples = 0; // global sample count across all models — drives the UCB exploration bonus below
 
 let telemetry = {
   totalRequests: 0,
@@ -339,7 +340,7 @@ export async function hydrateFromKV(env) {
       // Warm-start EWMA scores on fresh isolates
       for (const [k, v] of Object.entries(evolutionState.perfBaseline)) {
         if (!modelPerf.has(k) && v && typeof v.ewmaLatencyMs === 'number') {
-          modelPerf.set(k, { samples: Math.min(v.samples || 1, 5), ewmaLatencyMs: v.ewmaLatencyMs, ewmaSuccess: v.ewmaSuccess ?? 1 });
+          modelPerf.set(k, { samples: Math.min(v.samples || 1, 5), ewmaLatencyMs: v.ewmaLatencyMs, ewmaSuccess: v.ewmaSuccess ?? 1, ewmaTokens: v.ewmaTokens || 0, lastAt: v.lastAt || 0 });
         }
       }
     }
@@ -588,7 +589,96 @@ export async function applyProbeReportToState(env, probeReport) {
   return { ok: true, updated, deadMarked, epoch: evolutionState.epoch };
 }
 
+function ensureDefaultSchedules() {
+  const defs = [
+    {
+      id: 'memory-consolidate',
+      name: 'Memory Consolidation',
+      taskType: 'memory_consolidate',
+      targetId: 'memory',
+      input: '',
+      params: { scope: 'tg:all' },
+      intervalMinutes: 360,
+      dailyUtcHHMM: null,
+      enabled: true,
+      notifyTelegram: false,
+      system: true
+    },
+    {
+      id: 'probe-all',
+      name: 'Probe Models',
+      taskType: 'probe_all',
+      targetId: 'models',
+      input: '',
+      params: {},
+      intervalMinutes: 60,
+      dailyUtcHHMM: null,
+      enabled: true,
+      notifyTelegram: false,
+      system: true
+    },
+    {
+      id: 'webhook-guard',
+      name: 'Telegram Webhook Guard',
+      taskType: 'webhook_guard',
+      targetId: 'telegram',
+      input: '',
+      params: {},
+      intervalMinutes: 30,
+      dailyUtcHHMM: null,
+      enabled: true,
+      notifyTelegram: false,
+      system: true
+    },
+    {
+      id: 'quota-housekeeping',
+      name: 'Quota Housekeeping',
+      taskType: 'quota_housekeeping',
+      targetId: 'quota',
+      input: '',
+      params: {},
+      intervalMinutes: 60,
+      dailyUtcHHMM: null,
+      enabled: true,
+      notifyTelegram: false,
+      system: true
+    },
+    {
+      id: 'daily-health-report',
+      name: 'Daily Health Report',
+      taskType: 'agent',
+      targetId: 'health',
+      input: 'Summarize gateway health for the owner: provider health, quota cooldowns, recent errors, memory scopes, and top models. Keep it short and actionable.',
+      params: {},
+      intervalMinutes: 1440,
+      dailyUtcHHMM: '03:00',
+      enabled: true,
+      notifyTelegram: true,
+      system: true
+    },
+    {
+      id: 'chat-initiator',
+      name: 'Chat Initiator',
+      taskType: 'chat_initiator',
+      targetId: 'telegram',
+      input: '',
+      params: { minGapMinutes: 240, quietStartHour: 0, quietEndHour: 7, timezoneOffsetMinutes: 330 },
+      intervalMinutes: 90,
+      dailyUtcHHMM: null,
+      enabled: true,
+      notifyTelegram: false,
+      system: true
+    }
+  ];
+  for (const d of defs) {
+    if (!schedulesStore[d.id]) {
+      schedulesStore[d.id] = { ...d, lastRunAt: null, lastStatus: null, lastResult: null, updatedAt: new Date().toISOString() };
+    }
+  }
+}
+
 export function listSchedules() {
+  ensureDefaultSchedules();
   return Object.values(schedulesStore);
 }
 
@@ -600,9 +690,10 @@ export async function saveSchedule(env, input) {
   const item = {
     id,
     name: String(input?.name || id).slice(0, 80),
-    taskType: ['probe_all', 'pipeline', 'agent', 'evolve_cycle', 'novel_publish_prep'].includes(input?.taskType) ? input.taskType : 'pipeline',
+    taskType: ['probe_all', 'pipeline', 'agent', 'evolve_cycle', 'novel_publish_prep', 'memory_consolidate', 'webhook_guard', 'quota_housekeeping', 'chat_initiator'].includes(input?.taskType) ? input.taskType : 'pipeline',
     targetId: String(input?.targetId || 'novel-publish-prep').slice(0, 80),
     input: String(input?.input || '').slice(0, 4000),
+    params: (input?.params && typeof input.params === 'object') ? input.params : (schedulesStore[id]?.params || {}),
     intervalMinutes,
     dailyUtcHHMM,
     enabled: input?.enabled !== false,
@@ -631,6 +722,7 @@ export async function deleteSchedule(env, id) {
 }
 
 export function getDueSchedules(now = new Date()) {
+  ensureDefaultSchedules();
   const due = [];
   const nowMs = now.getTime();
   const hhmm = now.toISOString().slice(11, 16);
@@ -1049,7 +1141,6 @@ export function parseKeysForProvider(env, provider) {
   if (!meta) return [];
   if (provider === 'puter') return [];
   if (meta.bindingKey) return env?.[meta.bindingKey] ? ['binding'] : [];
-  if (meta.keyless) return ['keyless'];
 
   const envKeys = (() => {
     const raw = meta.envKey ? env?.[meta.envKey] : null;
@@ -1069,7 +1160,11 @@ export function parseKeysForProvider(env, provider) {
   })();
 
   const kvKeys = Array.isArray(customKeysCache[provider]) ? customKeysCache[provider] : [];
-  return [...new Set([...kvKeys, ...envKeys])];
+  const merged = [...new Set([...kvKeys, ...envKeys])];
+  // Hybrid keyless: prefer real keys when configured (per-key rate limits,
+  // e.g. Kilo from shared egress IPs), otherwise fall back to keyless use.
+  if (meta.keyless) return merged.length ? merged : ['keyless'];
+  return merged;
 }
 
 export function keySlotId(provider, index) {
@@ -1201,33 +1296,54 @@ export function clearSessionPin(sessionKey) {
   if (sessionKey) sessionPins.delete(sessionKey);
 }
 
-export function recordModelPerf(provider, model, { ok, latencyMs }) {
+export function recordModelPerf(provider, model, { ok, latencyMs, completionTokens }) {
   const k = `${provider}::${model}`;
-  const prev = modelPerf.get(k) || { samples: 0, ewmaLatencyMs: 600, ewmaSuccess: 1 };
+  const prev = modelPerf.get(k) || { samples: 0, ewmaLatencyMs: 600, ewmaSuccess: 1, ewmaTokens: 0 };
   const alpha = 0.35;
   const nextSamples = prev.samples + 1;
+  perfTotalSamples += 1;
   const nextSuccess = (1 - alpha) * prev.ewmaSuccess + alpha * (ok ? 1 : 0);
   const nextLat = ok && latencyMs > 0
     ? (prev.samples === 0 ? latencyMs : (1 - alpha) * prev.ewmaLatencyMs + alpha * latencyMs)
     : prev.ewmaLatencyMs;
+  // Expected output length per model (TokenSpend, arXiv:2612.09187): on a
+  // free-tier gateway every completion token is quota burned, so the router
+  // scores success probability against expected token spend, not just latency.
+  const ct = Number(completionTokens) || 0;
+  const nextTokens = ok && ct > 0
+    ? (prev.samples === 0 || !prev.ewmaTokens ? ct : (1 - alpha) * (prev.ewmaTokens || 0) + alpha * ct)
+    : (prev.ewmaTokens || 0);
   modelPerf.set(k, {
     samples: nextSamples,
     ewmaLatencyMs: Math.round(nextLat),
-    ewmaSuccess: Number(nextSuccess.toFixed(3))
+    ewmaSuccess: Number(nextSuccess.toFixed(3)),
+    ewmaTokens: Math.round(nextTokens),
+    lastAt: Date.now()
   });
 }
 
 export function getModelPerfScore(provider, model, routingMode = 'adaptive') {
   const p = modelPerf.get(`${provider}::${model}`);
   if (!p || p.samples === 0) return null;
+  const lat = Math.min(p.ewmaLatencyMs, 15000);
+  // UCB exploration bonus (bandit LLM routing — Ballad, arXiv:2611.17241;
+  // RouteLLM, arXiv:2406.18665): under-sampled models get a decaying bonus so
+  // the router keeps probing alternatives instead of locking onto whichever
+  // model won early. The bonus shrinks as samples grow relative to total traffic.
+  const total = Math.max(perfTotalSamples, p.samples);
+  const ucb = Math.sqrt(Math.log(total + 2) / Math.max(1, p.samples));
   if (routingMode === 'fastest') {
-    return p.ewmaSuccess * 400 - Math.min(p.ewmaLatencyMs, 15000) / 5;
+    return p.ewmaSuccess * 400 - lat / 5 + ucb * 18;
   }
   if (routingMode === 'resilient') {
-    return p.ewmaSuccess * 2000 - Math.min(p.ewmaLatencyMs, 15000) / 40;
+    return p.ewmaSuccess * 2000 - lat / 40 + ucb * 30;
   }
-  // Higher is better: heavily rewards success rate, gently prefers faster models
-  return p.ewmaSuccess * 1000 - Math.min(p.ewmaLatencyMs, 15000) / 20;
+  // Higher is better: heavily rewards success rate, gently prefers faster
+  // models, explores under-sampled ones, and prices in expected token burn
+  // (max ~40 points at 8k output tokens — a tiebreaker, never a demotion of a
+  // proven model).
+  const tokenPenalty = Math.min(p.ewmaTokens || 0, 8000) / 200;
+  return p.ewmaSuccess * 1000 - lat / 20 + ucb * 45 - tokenPenalty;
 }
 
 export function recordTelemetry(env, ctx, { group = 'unknown', ok, cacheHit = false, latencyMs = 0, usage = null }) {
@@ -1576,7 +1692,7 @@ export async function verifyClientToken(candidate, env) {
   const master = env?.GATEWAY_TOKEN;
   if (!master || !candidate) return { ok: false };
   if (constantTimeStrEq(candidate, master)) {
-    return { ok: true, isAdmin: true, id: 'master', label: 'Master Token', allowedGroups: null };
+    return { ok: true, isAdmin: true, id: 'master', label: 'Master Token', allowedGroups: null, profileId: null };
   }
 
   const findMatch = () => {
@@ -1620,7 +1736,8 @@ export async function verifyClientToken(candidate, env) {
     isAdmin: false,
     id: matched.id,
     label: matched.label,
-    allowedGroups: Array.isArray(matched.allowedGroups) && matched.allowedGroups.length ? matched.allowedGroups : null
+    allowedGroups: Array.isArray(matched.allowedGroups) && matched.allowedGroups.length ? matched.allowedGroups : null,
+    profileId: matched.profileId || null
   };
 }
 
@@ -1635,11 +1752,12 @@ export function listVirtualTokens() {
     createdAt: meta.createdAt,
     rpmLimit: meta.rpmLimit || 60,
     createdAt: meta.createdAt,
+    profileId: meta.profileId || null,
     revoked: Boolean(meta.revoked)
   }));
 }
 
-export async function createVirtualToken(env, { label = 'Client Key', allowedGroups = [], rpmLimit = 60 }) {
+export async function createVirtualToken(env, { label = 'Client Key', allowedGroups = [], rpmLimit = 60, profileId = null }) {
   const bytes = new Uint8Array(18);
   crypto.getRandomValues(bytes);
   const token = 'gw_v1_' + Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
@@ -1649,6 +1767,7 @@ export async function createVirtualToken(env, { label = 'Client Key', allowedGro
     label: String(label || 'Client Key').slice(0, 50),
     allowedGroups: Array.isArray(allowedGroups) ? allowedGroups.filter(Boolean) : [],
     rpmLimit: Math.max(1, Number(rpmLimit) || 60),
+    profileId: profileId ? String(profileId).trim().toLowerCase().slice(0, 64) : null,
     createdAt: new Date().toISOString(),
     revoked: false
   };

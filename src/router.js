@@ -56,6 +56,12 @@ import {
   shouldDowngradeModel,
   isWorkersAISoftCapped,
   markWorkersAIExhausted,
+  classifyQuotaExhaustion,
+  recordQuotaExhaustion,
+  clearQuotaCooldown,
+  getQuotaCooldown,
+  getModelQuotaView,
+  restKeyUntil,
   getQuotaSnapshot
 } from './quota.js';
 import { getSkill } from './skills.js';
@@ -355,7 +361,7 @@ export function analyzeRequestIntent(payload, group) {
   if (hasTools) approxChars += JSON.stringify(tools).length;
 
   const estimatedTokens = Math.ceil(approxChars / 3.8);
-  const maxTokens = Number(payload?.max_tokens || payload?.max_completion_tokens || 0);
+  const maxTokens = Number(payload?.max_tokens || payload?.max_completion_tokens || payload?.max_output_tokens || 0);
   const isLightweight = !hasTools && !hasImages && estimatedTokens < 900 && maxTokens > 0 && maxTokens <= 512;
 
   // PHASE 3: Task complexity scoring (0-100)
@@ -501,6 +507,16 @@ function insertPermissiveAfterFirst(candidates) {
   return [first, ...prependPermissiveCandidates(rest)];
 }
 
+// Quota-exhausted models go last: healthy candidates are always tried first,
+// and a parked one is only reached when nothing else is left, so parking a
+// model can never dead-end a route.
+function parkQuotaExhausted(list) {
+  const fresh = [];
+  const parked = [];
+  for (const c of list) (getQuotaCooldown(c.provider, c.model) ? parked : fresh).push(c);
+  return parked.length ? [...fresh, ...parked] : list;
+}
+
 export function resolveCandidates(requestedModel, forcedGroup = null, intent = null, payloadForAuto = null) {
   const mgr = getServerManagerConfig();
   const disabledSet = new Set(mgr.disabledProviders || []);
@@ -584,13 +600,17 @@ export function resolveCandidates(requestedModel, forcedGroup = null, intent = n
     // Adaptive sort controlled by Server Manager & Dynamic Evolution Registry
     const rMode = mgr.routingMode || 'adaptive';
     const preferVerified = mgr.verifiedToolsOnly !== false && Boolean(intent?.hasTools);
+    const toolsCount = Array.isArray(payloadForAuto?.tools) ? payloadForAuto.tools.length : 0;
     const scored = finalPool.map((c, idx) => {
       const mKey = `${c.provider}:${c.model}`;
       const isQuarantined = Boolean(intent?.hasTools) && isToolQuarantined(c.provider, c.model);
       const isVerified = preferVerified && !isQuarantined && (VERIFIED_TOOL_MODELS.has(mKey) || isDynamicallyVerifiedTool(c.provider, c.model));
+      const pMeta = getProviderMeta(c.provider);
+      const fitsAllTools = !toolsCount || !pMeta?.maxTools || toolsCount <= pMeta.maxTools ? 1 : 0;
       return {
         c,
         idx,
+        fitsAllTools,
         prio: priorityMap.get(c.provider) || 0,
         score: rMode === 'quality' ? null : getModelPerfScore(c.provider, c.model, rMode),
         verified: isQuarantined ? -1 : (isVerified ? 1 : 0),
@@ -602,6 +622,7 @@ export function resolveCandidates(requestedModel, forcedGroup = null, intent = n
     if (groupKey !== 'uncensored') {
       scored.sort((a, b) => {
         if (a.verified !== b.verified) return b.verified - a.verified;
+        if (a.fitsAllTools !== b.fitsAllTools) return b.fitsAllTools - a.fitsAllTools;
         if (a.prio !== b.prio) return b.prio - a.prio;
         if (a.score !== null && b.score !== null) return b.score - a.score;
         return a.idx - b.idx;
@@ -612,23 +633,29 @@ export function resolveCandidates(requestedModel, forcedGroup = null, intent = n
       group: groupKey,
       autoMode: Boolean(autoDecision),
       autoReason: autoDecision?.reason || null,
-      candidates: scored.map(s => s.c)
+      candidates: parkQuotaExhausted(scored.map(s => s.c))
     };
   }
+
+  const buildDirectFallbacks = (pin) => {
+    const fbGroup = intent?.hasTools ? 'coding' : 'assistant';
+    const fb = resolveCandidates(fbGroup, fbGroup, intent, payloadForAuto).candidates || [];
+    const pinKey = `${pin.provider}:${pin.model}`;
+    const directList = [pin, ...fb.filter(c => `${c.provider}:${c.model}` !== pinKey && !isModelDead(c.provider, c.model))];
+    return wantsPermissiveRouting(payloadForAuto) ? insertPermissiveAfterFirst(directList) : directList;
+  };
 
   const colonIdx = raw.indexOf(':');
   if (colonIdx > 0) {
     const prov = raw.slice(0, colonIdx);
     const mod = raw.slice(colonIdx + 1);
-    // Free-only policy: paid direct ids are not routed — Puter (user-pays
-    // provider) entirely, and OpenRouter per-token models (everything
-    // except :free variants and the openrouter/free pseudo-model).
     const isPaidDirect = isFreeOnlyBlockedCandidate(prov, mod);
     if (getProviderMeta(prov) && !isPaidDirect) {
-      const directList = [{ provider: prov, model: mod }, ...GROUPS.assistant.candidates.filter(c => !isModelDead(c.provider, c.model))];
+      // An explicitly named model is never re-ordered behind fallbacks: the
+      // client asked for it by id, so it stays first and fails over naturally.
       return {
         group: 'direct',
-        candidates: wantsPermissiveRouting(payloadForAuto) ? insertPermissiveAfterFirst(directList) : directList
+        candidates: buildDirectFallbacks({ provider: prov, model: mod })
       };
     }
   }
@@ -638,10 +665,9 @@ export function resolveCandidates(requestedModel, forcedGroup = null, intent = n
     const prov = raw.slice(0, slashIdx);
     const mod = raw.slice(slashIdx + 1);
     if (getProviderMeta(prov) && !isFreeOnlyBlockedCandidate(prov, mod) && prov !== 'openrouter') {
-      const directList = [{ provider: prov, model: mod }, ...GROUPS.assistant.candidates];
       return {
         group: 'direct',
-        candidates: wantsPermissiveRouting(payloadForAuto) ? insertPermissiveAfterFirst(directList) : directList
+        candidates: buildDirectFallbacks({ provider: prov, model: mod })
       };
     }
   }
@@ -671,7 +697,8 @@ export async function routeChatCompletion({
   sessionKey = null,
   noRedact = false,
   timeoutMs = null,
-  deadlineAt = null
+  deadlineAt = null,
+  fusionVision = false
 }) {
   const mgr = getServerManagerConfig();
   const effectiveDefaultTimeout = Number(timeoutMs || mgr.defaultTimeoutMs || 60000);
@@ -699,6 +726,29 @@ export async function routeChatCompletion({
 
   const { group, candidates } = resolveCandidates(savedPayload.model, effectiveForcedGroup, intent, savedPayload);
 
+  // Quota-aware visibility: fail fast when an explicitly pinned model is EXHAUSTED.
+  if (group === 'direct' && candidates.length) {
+    const pinned = candidates[0];
+    const pinnedView = getModelQuotaView(pinned.provider, pinned.model);
+    if (pinnedView.status === 'EXHAUSTED') {
+      const alt = candidates.slice(1).find(c => getModelQuotaView(c.provider, c.model).status !== 'EXHAUSTED');
+      const suggested = alt ? `${alt.provider}:${alt.model}` : 'auto';
+      return {
+        ok: false,
+        status: 429,
+        type: 'quota_exhausted',
+        code: 'MODEL_QUOTA_EXHAUSTED',
+        group,
+        provider: pinned.provider,
+        model: pinned.model,
+        reset_at: pinnedView.reset_at,
+        suggested_model: suggested,
+        error: `Model ${pinned.provider}:${pinned.model} is quota-exhausted until ${pinnedView.reset_at || 'its next reset'}. Suggested alternative: ${suggested}.`,
+        attempts: []
+      };
+    }
+  }
+
   // PHASE 6 (Option E): Check for active A/B test for this group
   // (A/B test selection is done via /v1/admin/ab-tests endpoint, not auto-applied to routing)
   const attempts = [];
@@ -720,6 +770,23 @@ export async function routeChatCompletion({
       orderedCandidates.unshift(pinned);
     } else if (existingIdx === -1) {
       orderedCandidates.unshift({ provider: pin.provider, model: pin.model });
+    }
+  }
+
+  // Fusion capability grafting (Claude Code Router pattern): when a profile
+  // opts in and the request carries images but the leading candidate cannot
+  // see them, promote the first vision-capable candidate to the front. The
+  // originally-resolved model stays next in line and fails over naturally.
+  let fusionApplied = null;
+  if (fusionVision && intent?.hasImages && orderedCandidates.length) {
+    const head = orderedCandidates[0];
+    if (!isVisionModel(head.provider, head.model)) {
+      const vIdx = orderedCandidates.findIndex(c => isVisionModel(c.provider, c.model));
+      if (vIdx > 0) {
+        const [visionCand] = orderedCandidates.splice(vIdx, 1);
+        orderedCandidates.unshift(visionCand);
+        fusionApplied = { from: { provider: head.provider, model: head.model }, to: { provider: visionCand.provider, model: visionCand.model } };
+      }
     }
   }
 
@@ -748,9 +815,39 @@ export async function routeChatCompletion({
   const effectiveTimeout = isStreamRequest ? streamTtfbBudget : effectiveDefaultTimeout;
   const cappedCandidates = orderedCandidates.slice(0, Math.min(24, Math.max(1, Number(mgr.maxCandidatesPerRequest) || 12)));
 
+  // Quota-cooled models are parked at the end of the candidate list by
+  // resolveCandidates(). Skip one whenever a healthy candidate still follows it
+  // (a session pin can pull a parked model back to the front), but keep it as a
+  // last resort so parking can never dead-end the route.
+  const parkedCd = new Map();
+  for (const c of cappedCandidates) {
+    const e = getQuotaCooldown(c.provider, c.model);
+    if (e) parkedCd.set(`${c.provider}::${c.model}`, e);
+  }
+  const freshAfter = new Array(cappedCandidates.length).fill(false);
+  for (let i = cappedCandidates.length - 2; i >= 0; i--) {
+    const k = `${cappedCandidates[i].provider}::${cappedCandidates[i].model}`;
+    freshAfter[i] = freshAfter[i + 1] || !parkedCd.has(k);
+  }
+  // A client that named the model itself gets it tried first, parked or not.
+  const explicitDirect = group === 'direct';
+
   let deadlineExceeded = false;
   for (let candIdx = 0; candIdx < cappedCandidates.length; candIdx++) {
     const cand = cappedCandidates[candIdx];
+    const candKey = `${cand.provider}::${cand.model}`;
+    const candParked = parkedCd.get(candKey);
+    if (candParked && freshAfter[candIdx] && !(explicitDirect && candIdx === 0)) {
+      attempts.push({
+        provider: cand.provider,
+        model: cand.model,
+        skipped: 'quota_cooldown',
+        reason: candParked.reason,
+        scope: candParked.scope,
+        resumeAt: new Date(candParked.until).toISOString()
+      });
+      continue;
+    }
     if (remainingMs() < 4000) {
       deadlineExceeded = true;
       attempts.push({ provider: cand.provider, model: cand.model, skipped: 'route_deadline' });
@@ -814,10 +911,16 @@ export async function routeChatCompletion({
       const startedAt = Date.now();
       const candMaxCtx = getModelMaxContext(cand.provider, cand.model);
       const maxSafeOut = Math.max(512, candMaxCtx - Math.min(intent.estimatedTokens + 256, Math.floor(candMaxCtx * 0.75)));
-      const reqMaxTok = Number(workingPayload.max_tokens || workingPayload.max_completion_tokens || 0);
-      const clampedPayload = (reqMaxTok > maxSafeOut)
-        ? { ...workingPayload, max_tokens: maxSafeOut }
-        : workingPayload;
+      const reqMaxTok = Number(workingPayload.max_tokens || workingPayload.max_completion_tokens || workingPayload.max_output_tokens || 0);
+      let clampedPayload = workingPayload;
+      if (reqMaxTok > maxSafeOut) {
+        clampedPayload = { ...workingPayload, max_tokens: maxSafeOut };
+        if (clampedPayload.max_completion_tokens !== undefined) {
+          clampedPayload.max_completion_tokens = maxSafeOut;
+        }
+      } else if (reqMaxTok > 0 && workingPayload.max_tokens === undefined) {
+        clampedPayload = { ...workingPayload, max_tokens: reqMaxTok };
+      }
       // Trim the transcript to this candidate's real window. Without this a
       // pinned 128k model rejects an oversized payload, the router walks the
       // whole fallback chain, and the client gets a different model or a dead
@@ -862,6 +965,18 @@ export async function routeChatCompletion({
           }
           if (res.status === 413 || isRateOrIpmLimit) {
             attempts.push({ provider: cand.provider, model: cand.model, status: res.status, recovery: 'failover_itpm_limit' });
+            break;
+          }
+          const isUnsupportedEndpointModel = /only supports interactions api|does not support generatecontent|model .* not (?:found|available)|unknown model|does not exist/i.test(errStr);
+          if (isUnsupportedEndpointModel) {
+            const heal = markModelDead(env, cand.provider, cand.model, 404, res.error)
+              .then(() => syncDynamicCatalog(env));
+            if (ctx?.waitUntil) ctx.waitUntil(heal);
+            attempts.push({ provider: cand.provider, model: cand.model, status: res.status, recovery: 'mark_dead_unsupported_api' });
+            break;
+          }
+          if (/maximum number of items|too many tools|tools.*exceed|exceed.*tool|insufficient credits|credit balance|billing/i.test(errStr)) {
+            attempts.push({ provider: cand.provider, model: cand.model, status: res.status, recovery: 'failover_nonretryable_400' });
             break;
           }
           const toolsUnsupported = /tools? (?:is|are) not supported|does not support (?:tools|function)|tool_choice|unknown field ['"]?tools/i.test(errStr);
@@ -1010,7 +1125,11 @@ export async function routeChatCompletion({
 
         if (res.ok) {
           markKeyResult(cand.provider, slot.index, { ok: true, status: 200, latencyMs });
-          recordModelPerf(cand.provider, cand.model, { ok: true, latencyMs });
+          // A working answer proves the bucket is not spent — undo any parking
+          // decision for this provider+model, including one made earlier in
+          // this same request by a different key.
+          if (getQuotaCooldown(cand.provider, cand.model)) clearQuotaCooldown(env, cand.provider, cand.model);
+          recordModelPerf(cand.provider, cand.model, { ok: true, latencyMs, completionTokens: res.json?.usage?.completion_tokens || res.json?.usage?.output_tokens || 0 });
           if (intent?.hasTools) recordToolOutcome(cand.provider, cand.model, { ok: true, hallucinated: false });
           recordQuotaUsage(env, ctx, {
             provider: cand.provider,
@@ -1082,6 +1201,7 @@ export async function routeChatCompletion({
             redactedCount: scrubRes.redactedCount,
             loopDetected: loopRes.loopDetected,
             stickyHit: Boolean(pin && pin.provider === cand.provider && pin.model === cand.model),
+            ...(fusionApplied ? { fusionVision: true, fusionFrom: fusionApplied.from, fusionTo: fusionApplied.to } : {}),
             attempts,
             ...res
           };
@@ -1112,6 +1232,52 @@ export async function routeChatCompletion({
 
         if (pin && pin.provider === cand.provider && pin.model === cand.model) {
           clearSessionPin(scopedSessionKey);
+        }
+
+        // Quota exhaustion: a 429/402 that names a spent bucket (or advertises
+        // a reset far beyond a burst window) means this model cannot succeed
+        // until the bucket refills. Park the model so /v1/models stops listing
+        // it and the router stops offering it, and rest this key slot so
+        // pickAvailableKeys() stops handing out the same dead account.
+        if (res.status === 429 || res.status === 402) {
+          const q = classifyQuotaExhaustion({
+            status: res.status,
+            headers: res.headers,
+            error: res.error,
+            retryAfterSec
+          });
+          if (q) {
+            // Kilo (and similar hybrid pools) are IP-rate-limited on shared
+            // Cloudflare Workers egress even when a real key is used. Cap
+            // parks for keyless/hybrid providers to 1h so they self-heal
+            // instead of being hidden for a full monthly estimate.
+            const providerMetaForCd = getProviderMeta(cand.provider);
+            const sharedPoolPark = slot.key === 'keyless' || Boolean(providerMetaForCd?.keyless);
+            const cd = recordQuotaExhaustion(env, {
+              provider: cand.provider,
+              model: cand.model,
+              scope: q.scope,
+              quotaKey: q.quotaKey,
+              resetAt: q.resetAt,
+              reason: q.reason,
+              status: res.status,
+              maxParkMs: sharedPoolPark ? 3600000 : undefined
+            });
+            restKeyUntil(env, cand.provider, slot.index, q.resetAt);
+            const last = attempts[attempts.length - 1];
+            if (last && last.provider === cand.provider && last.model === cand.model) {
+              last.recovery = 'quota_exhausted';
+              last.quota = { scope: q.scope, until: cd ? cd.until : q.resetAt };
+            }
+            if (cd && cd.hits === 1) {
+              emitAlert(
+                ctx,
+                `quota_cd:${cand.provider}:${cand.model}`,
+                `Quota exhausted for ${cand.provider}:${cand.model} — hidden until ${new Date(q.resetAt).toISOString()}`,
+                { provider: cand.provider, model: cand.model, scope: q.scope, until: q.resetAt }
+              );
+            }
+          }
         }
 
         if (res.status === 401 || res.status === 402) {
@@ -1219,6 +1385,7 @@ export async function routeImageGeneration({ env, ctx, prompt, model = 'pics', s
   const routeDeadlineAt = computeRouteDeadlineAt(env);
   let deadlineExceeded = false;
   const attempts = [];
+  const warnings = [];
 
   for (const cand of candidates) {
     if (routeDeadlineAt - Date.now() < 4000) { deadlineExceeded = true; break; }
@@ -1252,7 +1419,10 @@ export async function routeImageGeneration({ env, ctx, prompt, model = 'pics', s
         const latencyMs = Date.now() - startedAt;
         if (res.ok) {
           markKeyResult(cand.provider, slot.index, { ok: true, status: 200, latencyMs });
-          return { ok: true, group: 'pics', provider: cand.provider, model: cand.model, latencyMs, attempts, json: res.json };
+          // Surface a degraded fallback when Cloudflare's per-account daily free
+          // neuron allocation ran out and another provider answered instead.
+          if (attempts.some(a => a.code === 'free_daily_quota_exhausted')) warnings.push('workers_ai_free_quota_exhausted');
+          return { ok: true, group: 'pics', provider: cand.provider, model: cand.model, latencyMs, attempts, json: res.json, ...(warnings.length ? { warnings } : {}) };
         }
         markKeyResult(cand.provider, slot.index, {
           ok: false,
@@ -1261,7 +1431,7 @@ export async function routeImageGeneration({ env, ctx, prompt, model = 'pics', s
           latencyMs,
           retryAfterSec: parseRetryAfter(res.headers)
         });
-        attempts.push({ provider: cand.provider, model: cand.model, status: res.status, error: String(res.error || '').slice(0, 140) });
+        attempts.push({ provider: cand.provider, model: cand.model, status: res.status, error: String(res.error || '').slice(0, 140), ...(res.code ? { code: res.code } : {}) });
         if (res.status === 401 || res.status === 402) {
           emitAlert(
             ctx,
@@ -1287,15 +1457,19 @@ export async function routeImageGeneration({ env, ctx, prompt, model = 'pics', s
     if (deadlineExceeded) break;
   }
 
+  const quotaCode = attempts.find(a => a.code)?.code;
   return {
     ok: false,
-    status: 503,
+    status: quotaCode === 'free_daily_quota_exhausted' ? 429 : 503,
     group: 'pics',
-    ...(deadlineExceeded ? { type: 'gateway_upstream_unavailable', code: 'upstream_timeout' } : {}),
+    ...(deadlineExceeded ? { type: 'gateway_upstream_unavailable', code: 'upstream_timeout' } : (quotaCode ? { code: quotaCode } : {})),
     error: deadlineExceeded
       ? 'Gateway exceeded its route deadline waiting for an image provider. Retry.'
-      : 'All image generation providers failed or are out of quota.',
-    attempts
+      : quotaCode === 'free_daily_quota_exhausted'
+        ? 'Image providers are out of quota. Cloudflare Workers AI free daily neurons are used up; retry after the daily reset or use another provider.'
+        : 'All image generation providers failed or are out of quota.',
+    attempts,
+    ...(warnings.length ? { warnings } : {})
   };
 }
 
@@ -1519,7 +1693,7 @@ export async function routeParallelRace({ env, ctx, payload, forcedGroup = null,
       if (i !== winner.idx) c.abort();
     });
     markKeyResult(winner.cand.provider, winner.slot.index, { ok: true, status: 200, latencyMs: winner.latencyMs });
-    recordModelPerf(winner.cand.provider, winner.cand.model, { ok: true, latencyMs: winner.latencyMs });
+    recordModelPerf(winner.cand.provider, winner.cand.model, { ok: true, latencyMs: winner.latencyMs, completionTokens: winner.res?.json?.usage?.completion_tokens || winner.res?.json?.usage?.output_tokens || 0 });
     setSessionPin(sessionKey, winner.cand.provider, winner.cand.model, winner.slot.index);
     if (winner.res.stream && winner.res.body) winner.res.body = withStreamKeepalive(winner.res.body);
     return {

@@ -7,6 +7,7 @@ import {
   TTS_CANDIDATES,
   PROVIDER_META,
   FREE_ONLY_PRINCIPLE,
+  NON_CHAT_MODEL_RE,
   getProviderMeta,
   getAllProvidersMeta,
   isFreeOnlyBlockedCandidate,
@@ -14,6 +15,15 @@ import {
   modelSupportsReasoning,
   looksUncensoredPrompt
 } from './config.js';
+import {
+  hordeSubmit,
+  hordeCheck,
+  hordeResult,
+  hordeJobCreate,
+  hordeJobGet,
+  hordeJobDelete,
+  fetchImageAsBase64
+} from './horde.js';
 import {
   getStatusSnapshot,
   getDynamicCatalog,
@@ -28,6 +38,7 @@ import {
   getProviderSubscriptionStatus,
   setProviderSubscriptionStatus,
   isModelDead,
+  parseKeysForProvider,
   shouldAutoSyncCatalog,
   recordTelemetry,
   recordAuditLog,
@@ -143,7 +154,20 @@ import {
   getBudgetStatus,
   shouldDowngradeModel,
   setGlobalDailyBudget,
-  getBudgetAlerts
+  getBudgetAlerts,
+  getQuotaCooldowns,
+  getQuotaCooldown,
+  recordQuotaExhaustion,
+  clearQuotaCooldown,
+  clearAllQuotaCooldowns,
+  clearProviderKeyRests,
+  getModelQuotaView,
+  applyQuotaVisibility,
+  maybeRefreshProviderQuotas,
+  refreshProviderQuotas,
+  getQuotaSignalSnapshot,
+  getQuotaVisibilityEvents,
+  kvWriteMaybe
 } from './quota.js';
 import {
   hydrateSkillsAndMcpsFromKV,
@@ -152,6 +176,11 @@ import {
   detectSkill,
   getPersonaConfig,
   savePersonaConfig,
+  getProfilesSnapshot,
+  getProfile,
+  saveProfile,
+  deleteProfile,
+  applyProfileDefaults,
   saveSkill,
   deleteSkill,
   compileSkillSystemPrompt,
@@ -186,9 +215,44 @@ import {
   planSoulWorkflow,
   runSoulPlanExecution,
   decideSoulPlanApproval,
-  cancelSoulPlan
+  cancelSoulPlan,
+  generatePlanClarifyingQuestions
 } from './agent.js';
 import { conciseReply, wantsSourceOutput, wantsSourceOutputFromMessages } from './output.js';
+import { buildCacheSignature, nearDupIndex } from './semcache.js';
+import {
+  getMemory,
+  setMemory,
+  setMemoryStore,
+  deleteMemory,
+  getMemoryStore,
+  normalizeMemoryScope,
+  validateMemoryContent,
+  injectMemoryMessage,
+  buildMemorySystemMessage
+} from './memory.js';
+import { autoManageMemory, consolidateMemoryScope, listMemoryScopes } from './memory_manager.js';
+
+// Near-duplicate index persistence: isolates are ephemeral, so the index is
+// hydrated once per isolate from KV and re-snapshotted (coalesced writes) on
+// every insert. Tokens are short hashes of content-free word sets; no prompt
+// text is stored.
+let nearDupHydrated = false;
+async function hydrateNearDupIndex(env) {
+  if (nearDupHydrated) return;
+  nearDupHydrated = true;
+  if (!env?.GATEWAY_KV) return;
+  try {
+    const saved = await env.GATEWAY_KV.get('neardup:v1', 'json');
+    if (saved) nearDupIndex.restore(saved);
+  } catch {}
+}
+
+function persistNearDupIndex(env) {
+  try {
+    kvWriteMaybe(env, 'neardup:v1', JSON.stringify(nearDupIndex.snapshot()));
+  } catch {}
+}
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -427,39 +491,70 @@ function modalityForProvider(provider, fallback = 'chat') {
   return fallback;
 }
 
-function buildModelsList(env = null) {
+function quotaRefreshEntries(env) {
+  const out = [];
+  for (const prov of Object.keys(PROVIDER_META)) {
+    try {
+      const keys = parseKeysForProvider(env, prov);
+      if (keys && keys.length) out.push({ provider: prov, key: keys[0] });
+    } catch {}
+  }
+  return out;
+}
+
+function backgroundQuotaRefresh(env, ctx) {
+  const p = maybeRefreshProviderQuotas(quotaRefreshEntries(env));
+  if (p && ctx?.waitUntil) { try { ctx.waitUntil(p); } catch {} }
+  return p;
+}
+
+function buildModelsList(env = null, { hideQuotaCooling = true, includeHidden = false } = {}) {
   const created = Math.floor(Date.now() / 1000);
-  const items = [];
+  const entries = [];
   const seen = new Set();
 
   const pushModel = (provider, model, extra = {}) => {
     if (!provider || !model) return;
     if (isFreeOnlyBlockedCandidate(provider, model)) return;
+    const modType = extra.modality || 'chat';
+    if ((modType === 'chat' || modType === 'vision') && NON_CHAT_MODEL_RE.test(String(model))) return;
     if (env && !isProviderVisibleAsFree(env, provider)) return;
     const id = `${provider}:${model}`;
     if (seen.has(id) || isModelDead(provider, model)) return;
     seen.add(id);
+    const view = getModelQuotaView(provider, model);
     const meta = getProviderMeta(provider);
     const reasoning = modelSupportsReasoning(provider, model);
-    items.push({
-      id,
-      object: 'model',
-      created,
-      owned_by: provider,
-      provider_label: meta?.label || provider,
-      free_only: true,
-      context_length: getModelMaxContext(provider, model),
-      max_output_tokens: extra.max_output_tokens || 8192,
-      ...extra,
-      reasoning,
-      supports_reasoning_effort: reasoning,
-      capabilities: { reasoning, tool_use: Boolean(meta?.supportsTools) },
-      ...(reasoning ? { supported_reasoning_levels: ['low', 'medium', 'high'] } : {})
+    entries.push({
+      provider,
+      model,
+      view,
+      item: {
+        id,
+        object: 'model',
+        created,
+        owned_by: provider,
+        provider_label: meta?.label || provider,
+        free_only: true,
+        context_length: getModelMaxContext(provider, model),
+        max_output_tokens: extra.max_output_tokens || 8192,
+        ...extra,
+        reasoning,
+        supports_reasoning_effort: reasoning,
+        capabilities: { reasoning, tool_use: Boolean(meta?.supportsTools) },
+        ...(reasoning ? { supported_reasoning_levels: ['low', 'medium', 'high'] } : {}),
+        visible: view.visible,
+        quota_status: view.status,
+        percent_remaining: view.percent_remaining,
+        reset_at: view.reset_at,
+        reason_hidden: view.visible ? null : (view.reason_hidden || 'quota_exhausted'),
+        quota_source: view.source
+      }
     });
   };
 
   // Only expose 'auto' as a smart router mode (no manual group clutter in model pickers)
-  items.push({
+  const autoItem = {
     id: 'auto',
     object: 'model',
     created,
@@ -472,8 +567,14 @@ function buildModelsList(env = null) {
     reasoning: true,
     supports_reasoning_effort: true,
     capabilities: { reasoning: true, tool_use: true },
-    supported_reasoning_levels: ['low', 'medium', 'high']
-  });
+    supported_reasoning_levels: ['low', 'medium', 'high'],
+    visible: true,
+    quota_status: 'AVAILABLE',
+    percent_remaining: null,
+    reset_at: null,
+    reason_hidden: null,
+    quota_source: null
+  };
   seen.add('auto');
 
   // List all free curated chat/coding/reasoning/vision/media models across active free providers
@@ -509,7 +610,16 @@ function buildModelsList(env = null) {
   for (const m of dyn.discoveredFreeModels?.openrouter || []) pushModel('openrouter', m, { modality: 'chat' });
   for (const m of dyn.discoveredFreeModels?.xkiro || []) pushModel('xkiro', m, { modality: 'chat' });
 
-  return { object: 'list', principle: FREE_ONLY_PRINCIPLE, data: items };
+  const showHidden = includeHidden || !hideQuotaCooling;
+  const { shown, hidden } = applyQuotaVisibility(entries, { includeHidden: showHidden });
+  const items = [autoItem, ...shown.map(e => e.item)];
+  const quotaParked = showHidden
+    ? entries.filter(e => !e.view.visible).length
+    : hidden.length;
+
+  const payload = { object: 'list', principle: FREE_ONLY_PRINCIPLE, data: items };
+  if (quotaParked > 0) payload.quota_parked = quotaParked;
+  return payload;
 }
 
 function applySkillToPayload(request, body, forcedGroup) {
@@ -532,7 +642,8 @@ function applySkillToPayload(request, body, forcedGroup) {
     ? String(reqPersonaRaw).trim().toLowerCase()
     : (pCfg.defaultPersona || 'off');
 
-  const isShortProbe = body?.max_tokens !== undefined && Number(body.max_tokens) <= 100;
+  const rawProbeMax = body?.max_tokens ?? body?.max_completion_tokens ?? body?.max_output_tokens;
+  const isShortProbe = rawProbeMax !== undefined && Number(rawProbeMax) <= 100;
   const clientSysLen = (body?.messages || [])
     .filter(m => m?.role === 'system' || m?.role === 'developer')
     .reduce((acc, m) => acc + (typeof m.content === 'string' ? m.content.length : 0), 0);
@@ -619,7 +730,29 @@ function conciseChatCompletion(json, body = {}) {
   return { ...json, choices: nextChoices };
 }
 
-async function handleChat(request, env, ctx, forcedGroup = null) {
+// Resolve which memory scope (if any) applies to this request. Order:
+// explicit body.memory_scope → profile.memoryScope → owning token id →
+// 'shared'. Non-admin tokens may only read their own scope or 'shared'.
+async function resolveMemoryForRequest(env, authCtx, body = {}, activeProfile = null) {
+  if (body?.no_memory) return null;
+  const candidates = [
+    body?.memory_scope,
+    activeProfile?.memoryScope,
+    authCtx && !authCtx.isAdmin ? authCtx.id : null,
+    'shared'
+  ];
+  for (const cand of candidates) {
+    const scope = normalizeMemoryScope(cand);
+    if (!scope) continue;
+    if (authCtx && !authCtx.isAdmin && scope !== 'shared' && scope !== String(authCtx.id || '').toLowerCase()) continue;
+    const store = await getMemoryStore(env, scope);
+    const has = (store?.core?.length || store?.semantic?.length || store?.episodic?.length || store?.open_loops?.length || store?.self_model?.length);
+    if (has) return { scope, store };
+  }
+  return null;
+}
+
+async function handleChat(request, env, ctx, forcedGroup = null, authCtx = null) {
   let rawBody;
   try {
     rawBody = await request.json();
@@ -634,9 +767,41 @@ async function handleChat(request, env, ctx, forcedGroup = null) {
     return jsonResponse({ error: { message: 'messages array (or prompt) is required', type: 'invalid_request_error', param: 'messages', code: 'missing_messages' } }, 400);
   }
 
+  // Agent profile defaults (R3): token-bound profile or explicit body.profile.
+  // Explicit request fields always win; the profile only fills gaps.
+  let activeProfile = null;
+  const profileId = rawBody?.profile || authCtx?.profileId || null;
+  if (profileId) {
+    const prof = getProfile(String(profileId));
+    if (prof) {
+      const appliedProf = applyProfileDefaults(prof, rawBody, forcedGroup);
+      rawBody = appliedProf.body;
+      forcedGroup = appliedProf.forcedGroup;
+      activeProfile = prof;
+    }
+  }
+
   const skilled = applySkillToPayload(request, rawBody, forcedGroup);
-  const body = skilled.body;
+  let body = skilled.body;
   forcedGroup = skilled.forcedGroup;
+
+  // Persistent memory injection (v2) — before cache keys so cached responses
+  // are keyed on the memory actually applied.
+  let memoryScopeUsed = null;
+  if (request.headers.get('x-no-memory') !== 'true') {
+    const memHit = await resolveMemoryForRequest(env, authCtx, body, activeProfile);
+    if (memHit) {
+      const inj = injectMemoryMessage(body.messages, memHit.scope, memHit.store || memHit.content);
+      if (inj.injected) {
+        body = { ...body, messages: inj.messages };
+        memoryScopeUsed = memHit.scope;
+      }
+    }
+  }
+  const profileHeaders = {
+    ...(activeProfile ? { 'X-Gateway-Profile': activeProfile.id } : {}),
+    ...(memoryScopeUsed ? { 'X-Gateway-Memory': memoryScopeUsed } : {})
+  };
   if (forcedGroup === 'coding' || (Array.isArray(body?.tools) && body.tools.length > 0) || request.headers.get('x-opencode-session')) {
     markCodingTraffic();
   }
@@ -646,7 +811,7 @@ async function handleChat(request, env, ctx, forcedGroup = null) {
   const sessionKey = computeSessionKey(request, body, forcedGroup);
   const canCache = mgr.edgeCacheEnabled !== false && body.temperature === 0 && !body.stream && (!body.tools || !body.tools.length) && !body.no_cache;
   const cacheKeyUrl = canCache
-    ? `https://ai-gateway.internal/resp-cache/v2/e${epoch}/${fnv1a(JSON.stringify({ g: forcedGroup || body.model || 'auto', model: body.model || '', rf: body.response_format || null, m: body.messages, max: body.max_tokens || 0 }))}`
+    ? `https://ai-gateway.internal/resp-cache/v2/e${epoch}/${fnv1a(JSON.stringify({ g: forcedGroup || body.model || 'auto', model: body.model || '', rf: body.response_format || null, m: body.messages, max: body.max_tokens || body.max_completion_tokens || body.max_output_tokens || 0 }))}`
     : null;
 
   // PHASE 5 (Option B): Exact cache check
@@ -657,7 +822,8 @@ async function handleChat(request, env, ctx, forcedGroup = null) {
       return jsonResponse(conciseChatCompletion(cached, body), 200, {
         'X-Gateway-Group': forcedGroup || String(body.model || 'assistant'),
         'X-Gateway-Cache': 'HIT',
-        'X-Gateway-Session': sessionKey || 'none'
+        'X-Gateway-Session': sessionKey || 'none',
+        ...profileHeaders
       });
     }
   }
@@ -675,8 +841,42 @@ async function handleChat(request, env, ctx, forcedGroup = null) {
       return jsonResponse(conciseChatCompletion(cachedData, body), 200, {
         'X-Gateway-Group': forcedGroup || String(body.model || 'assistant'),
         'X-Gateway-Cache': 'SEMANTIC-HIT',
-        'X-Gateway-Session': sessionKey || 'none'
+        'X-Gateway-Session': sessionKey || 'none',
+        ...profileHeaders
       });
+    }
+  }
+
+  // Verified near-duplicate reuse: the exact cache above only serves
+  // byte-identical normalized prompts. This index additionally serves
+  // near-identical single-turn prompts (added filler words, word-order
+  // noise) — but only past a strict containment+Jaccard bar; gray-zone
+  // candidates abstain and regenerate (arXiv:2611.40702). See semcache.js.
+  let semSig = null;
+  if (mgr.semanticCacheEnabled !== false && !body.stream && (!body.tools || !body.tools.length) && !body.no_cache) {
+    semSig = buildCacheSignature({
+      messages: body.messages,
+      model: body.model || forcedGroup || 'auto',
+      temperature: body.temperature ?? 0.7,
+      responseFormat: body.response_format || null
+    });
+    if (semSig) {
+      await hydrateNearDupIndex(env);
+      const nd = nearDupIndex.lookup(semSig);
+      if (nd.decision === 'serve') {
+        const ndCached = await readSemanticCache(nd.cacheKey);
+        if (ndCached) {
+          const { _cachedAt, ...ndData } = ndCached;
+          recordTelemetry(env, ctx, { group: forcedGroup || 'assistant', ok: true, cacheHit: true, latencyMs: 1, usage: ndData.usage });
+          return jsonResponse(conciseChatCompletion(ndData, body), 200, {
+            'X-Gateway-Group': forcedGroup || String(body.model || 'assistant'),
+            'X-Gateway-Cache': 'NEAR-DUP-HIT',
+            'X-Gateway-Cache-Similarity': nd.similarity.toFixed(3),
+            'X-Gateway-Session': sessionKey || 'none',
+            ...profileHeaders
+          });
+        }
+      }
     }
   }
 
@@ -692,7 +892,7 @@ async function handleChat(request, env, ctx, forcedGroup = null) {
   } else if (useRace && !body.stream) {
     result = await routeParallelRace({ env, ctx, payload: body, forcedGroup, sessionKey, noRedact });
   } else {
-    result = await routeChatCompletion({ env, ctx, payload: body, forcedGroup, sessionKey, noRedact });
+    result = await routeChatCompletion({ env, ctx, payload: body, forcedGroup, sessionKey, noRedact, fusionVision: Boolean(activeProfile?.fusionVision) });
   }
   if (!result.ok) {
     beatSubsystem('chat_router', { ok: false, error: result.error });
@@ -750,6 +950,8 @@ async function handleChat(request, env, ctx, forcedGroup = null) {
     ...(result.autoTask ? { 'X-Gateway-Auto-Task': result.autoTask, 'X-Gateway-Auto-Reason': result.autoReason || '' } : {}),
     'X-Gateway-Sticky': result.stickyHit ? 'HIT' : 'MISS',
     'X-Gateway-Cache': 'MISS',
+    ...profileHeaders,
+    ...(result.fusionVision ? { 'X-Gateway-Fusion': 'vision', 'X-Gateway-Fusion-From': `${result.fusionFrom?.provider || ''}:${result.fusionFrom?.model || ''}` } : {}),
     'X-Gateway-Race': result.raceWinner ? 'WINNER' : 'OFF',
     'X-Gateway-JSON-Enforced': result.jsonStatus || 'OFF',
     'X-Gateway-Est-Tokens': String(result.intent?.estimatedTokens || 0),
@@ -775,7 +977,10 @@ async function handleChat(request, env, ctx, forcedGroup = null) {
   const outputJson = conciseChatCompletion(result.json, body);
   if (cacheKeyUrl) writeEdgeCache(ctx, cacheKeyUrl, outputJson);
   // PHASE 5 (Option B): Write semantic cache
-  if (semCacheKey && result.ok) writeSemanticCache(ctx, semCacheKey, outputJson);
+  if (semCacheKey && result.ok) {
+    writeSemanticCache(ctx, semCacheKey, outputJson);
+    if (semSig && nearDupIndex.add(semSig, semCacheKey)) persistNearDupIndex(env);
+  }
   return jsonResponse(outputJson, 200, metaHeaders);
 }
 
@@ -931,6 +1136,14 @@ async function handleImages(request, env, ctx) {
   if (!prompt) {
     return jsonResponse({ error: { message: 'prompt is required' } }, 400);
   }
+  if (/^(aihorde|ai-horde|horde)$/i.test(String(body?.model || ''))) {
+    return jsonResponse({
+      error: {
+        message: 'AI Horde is a queued, free provider. POST /v1/images/jobs instead and poll GET /v1/images/jobs/{id}.',
+        code: 'use_image_jobs'
+      }
+    }, 400, { 'X-Gateway-Warning': 'use_image_jobs' });
+  }
   const result = await routeImageGeneration({
     env,
     ctx,
@@ -940,14 +1153,181 @@ async function handleImages(request, env, ctx) {
   });
   if (!result.ok) {
   recordTelemetry(env, ctx, { group: 'pics', ok: false });
-    return jsonResponse({ error: { message: result.error, attempts: result.attempts } }, result.status || 503);
+    return jsonResponse({
+      error: { message: result.error, attempts: result.attempts, ...(result.code ? { code: result.code } : {}) },
+      ...(result.warnings ? { warnings: result.warnings } : {})
+    }, result.status || 503, result.code ? { 'X-Gateway-Warning': result.code } : {});
   }
   recordTelemetry(env, ctx, { group: 'pics', ok: true, latencyMs: result.latencyMs });
-  return jsonResponse(result.json, 200, {
+  const outJson = result.warnings ? { ...result.json, warnings: result.warnings } : result.json;
+  return jsonResponse(outJson, 200, {
     'X-Gateway-Group': 'pics',
     'X-Gateway-Provider': result.provider,
-    'X-Gateway-Model': result.model
+    'X-Gateway-Model': result.model,
+    ...(result.warnings ? { 'X-Gateway-Warning': result.warnings.join(',') } : {})
   });
+}
+
+async function handleImageJobCreate(request, env) {
+  try {
+    return await createImageJob(request, env);
+  } catch (err) {
+    return jsonResponse({
+      error: { message: `Image job failed: ${err?.message || err}`, code: 'image_job_failed' }
+    }, 500, { 'X-Gateway-Warning': 'image_job_failed' });
+  }
+}
+
+async function createImageJob(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: { message: 'Invalid JSON request body' } }, 400);
+  }
+  if (!body?.prompt) {
+    return jsonResponse({ error: { message: 'prompt is required' } }, 400);
+  }
+  const sub = await hordeSubmit({
+    prompt: body.prompt,
+    size: body.size || '1024x1024',
+    model: body.model,
+    steps: body.steps,
+    key: env?.AIHORDE_KEY
+  });
+  if (!sub.ok) {
+    return jsonResponse(
+      { error: { message: sub.error, ...(sub.code ? { code: sub.code } : {}) } },
+      sub.status || 502,
+      sub.code ? { 'X-Gateway-Warning': sub.code } : {}
+    );
+  }
+  const id = await hordeJobCreate(env, {
+    hordeId: sub.id,
+    prompt: String(body.prompt).slice(0, 1800),
+    model: sub.model,
+    width: sub.params.width,
+    height: sub.params.height,
+    steps: sub.params.steps
+  });
+  if (!id) {
+    return jsonResponse({
+      error: {
+        message: 'Image job store unavailable: GATEWAY_KV is not bound, so queued AI Horde jobs cannot be tracked.',
+        code: 'job_store_unavailable'
+      }
+    }, 503);
+  }
+  return jsonResponse({
+    id,
+    object: 'image.job',
+    status: 'queued',
+    provider: 'aihorde_image',
+    model: sub.model,
+    width: sub.params.width,
+    height: sub.params.height,
+    steps: sub.params.steps,
+    queue_position: sub.queuePosition,
+    eta_seconds: sub.waitTime,
+    poll_after_ms: 15000,
+    message: 'Queued on the free AI Horde community network. Typical wait 2-30 minutes; poll GET /v1/images/jobs/{id}.',
+    warnings: ['aihorde_free_slow', ...(sub.warnings || [])]
+  }, 202, {
+    'X-Gateway-Group': 'pics',
+    'X-Gateway-Provider': 'aihorde_image',
+    'X-Gateway-Model': sub.model,
+    'X-Gateway-Warning': 'aihorde_free_slow'
+  });
+}
+
+async function handleImageJobStatus(request, env, id) {
+  try {
+    return await readImageJob(request, env, id);
+  } catch (err) {
+    return jsonResponse({
+      error: { message: `Image job poll failed: ${err?.message || err}`, code: 'image_job_poll_failed' }
+    }, 500, { 'X-Gateway-Warning': 'image_job_poll_failed' });
+  }
+}
+
+async function readImageJob(request, env, id) {
+  const job = await hordeJobGet(env, id);
+  if (!job) {
+    return jsonResponse({ error: { message: 'Unknown or expired image job', code: 'job_not_found' } }, 404);
+  }
+  const base = {
+    id,
+    object: 'image.job',
+    provider: 'aihorde_image',
+    model: job.model,
+    width: job.width,
+    height: job.height,
+    steps: job.steps,
+    elapsed_seconds: Math.round((Date.now() - Number(job.createdAt || Date.now())) / 1000)
+  };
+  const check = await hordeCheck(job.hordeId, { key: env?.AIHORDE_KEY });
+  if (!check.ok) {
+    return jsonResponse({ ...base, status: 'error', error: { message: check.error || 'AI Horde poll failed' } }, 502);
+  }
+  if (check.faulted || check.isPossible === false) {
+    await hordeJobDelete(env, id);
+    return jsonResponse({
+      ...base,
+      status: 'failed',
+      error: { message: 'AI Horde could not generate this image (no worker or the request was rejected).', code: 'horde_faulted' }
+    }, 502, { 'X-Gateway-Warning': 'horde_faulted' });
+  }
+  if (!check.done) {
+    return jsonResponse({
+      ...base,
+      status: check.processing ? 'generating' : 'queued',
+      queue_position: check.queuePosition,
+      eta_seconds: check.waitTime,
+      poll_after_ms: 15000
+    }, 202);
+  }
+  const result = await hordeResult(job.hordeId, { key: env?.AIHORDE_KEY });
+  if (!result.ok) {
+    return jsonResponse({ ...base, status: 'error', error: { message: result.error || 'AI Horde result fetch failed' } }, 502);
+  }
+  await hordeJobDelete(env, id);
+  return jsonResponse({
+    ...base,
+    status: 'done',
+    model: result.model || job.model,
+    created: Math.floor(Date.now() / 1000),
+    seed: result.seed,
+    censored: result.censored,
+    worker: result.worker,
+    data: [{ b64_json: result.b64, mime_type: result.mime, revised_prompt: job.prompt }],
+    ...(result.censored ? { warnings: ['aihorde_censored'] } : {})
+  }, 200, {
+    'X-Gateway-Group': 'pics',
+    'X-Gateway-Provider': 'aihorde_image',
+    'X-Gateway-Model': result.model || job.model
+  });
+}
+
+async function handleImageFetch(request) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: { message: 'Invalid JSON request body' } }, 400);
+  }
+  const url = body?.url;
+  if (!url) {
+    return jsonResponse({ error: { message: 'url is required' } }, 400);
+  }
+  const out = await fetchImageAsBase64(url);
+  if (!out.ok) {
+    return jsonResponse({ error: { message: out.error, code: 'image_fetch_failed' } }, out.status || 502);
+  }
+  return jsonResponse({
+    created: Math.floor(Date.now() / 1000),
+    data: [{ b64_json: out.b64, mime_type: out.mime }],
+    provider: 'cdn_passthrough'
+  }, 200, { 'X-Gateway-Group': 'pics', 'X-Gateway-Provider': 'cdn_passthrough' });
 }
 
 async function handleVideos(request, env) {
@@ -1173,6 +1553,169 @@ async function executeScheduleItem({ env, ctx, sched }) {
       const off = await tryOffloadToRender({ env, ctx, path: '/internal/agent/deep', body: { prompt: sched.input, maxSteps: 10 }, timeoutMs: 12000 });
       const res = off.offloaded ? off.json : await runGatewayAgentLoop({ env, ctx, messages: [{ role: 'user', content: sched.input || 'Status check' }], maxSteps: 5 });
       out = { ok: Boolean(res?.ok), via: off.offloaded ? 'render' : 'edge', summary: String(res?.reply || res?.error || '').slice(0, 200) };
+    } else if (sched.taskType === 'webhook_guard') {
+      const creds = getTelegramBotCreds(env);
+      if (!creds.token) {
+        out = { ok: true, via: 'edge', summary: 'Webhook guard skipped (no Telegram token)' };
+      } else {
+        const info = await tgCall(creds.token, 'getWebhookInfo', {}).catch(() => null);
+        const current = String(info?.result?.url || '');
+        const expected = `${new URL(env?.GATEWAY_PUBLIC_URL || 'https://ai-gateway.shashikantkashyap900.workers.dev').origin}/telegram/webhook`;
+        if (current === expected) {
+          out = { ok: true, via: 'edge', summary: 'Webhook OK' };
+        } else {
+          const res = await tgRegisterWebhook(env, new URL(expected).origin).catch(err => ({ ok:false, error: err?.message || String(err) }));
+          out = { ok: Boolean(res?.ok), via: 'edge', summary: res?.ok ? `Webhook re-registered -> ${expected}` : `Webhook fix failed: ${res?.error || 'unknown'}` };
+        }
+      }
+    } else if (sched.taskType === 'quota_housekeeping') {
+      const cooldowns = getQuotaCooldowns ? getQuotaCooldowns() : [];
+      const active = Array.isArray(cooldowns) ? cooldowns.length : 0;
+      // getQuotaCooldowns() reads persisted state; expired entries are naturally ignored by checks,
+      // but we also force a snapshot write so KV state stays fresh.
+      if (env?.GATEWAY_KV) await kvWriteMaybe(env, 'quota_housekeeping:last', JSON.stringify({ at: new Date().toISOString(), activeCooldowns: active }));
+      out = { ok: true, via: 'edge', summary: `Quota housekeeping ok (activeCooldowns=${active})` };
+    } else if (sched.taskType === 'chat_initiator') {
+      const { token, ownerChatId } = getTelegramBotCreds(env);
+      if (!token || !ownerChatId) {
+        out = { ok: true, via: 'edge', summary: 'Chat initiator skipped (telegram not configured)' };
+      } else {
+        const params = (sched.params && typeof sched.params === 'object') ? sched.params : {};
+        const tzOffsetMin = Number(params.timezoneOffsetMinutes ?? 330); // default IST
+        const local = new Date(Date.now() + tzOffsetMin * 60_000);
+        const hour = local.getUTCHours();
+        const dayKey = local.toISOString().slice(0, 10);
+        const quietStart = Number(params.quietStartHour ?? 0);
+        const quietEnd = Number(params.quietEndHour ?? 7);
+        const inQuiet = quietStart < quietEnd ? (hour >= quietStart && hour < quietEnd) : (hour >= quietStart || hour < quietEnd);
+        const lastInitiatedAt = params.lastInitiatedAt ? Date.parse(params.lastInitiatedAt) : 0;
+        const minGapMs = Number(params.minGapMinutes ?? 240) * 60_000;
+        const tooSoon = lastInitiatedAt && (Date.now() - lastInitiatedAt) < minGapMs;
+        // Randomness: higher chance morning/evening, lower at midday; but always allow if never initiated.
+        const slot = hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : hour < 21 ? 'evening' : 'night';
+        const baseChance = slot === 'morning' ? 0.85 : slot === 'evening' ? 0.9 : slot === 'afternoon' ? 0.55 : 0.35;
+        const roll = Math.random();
+        if (inQuiet) {
+          out = { ok: true, via: 'edge', summary: `Chat initiator skipped (quiet hours, local ${hour}:00 ${slot})` };
+        } else if (tooSoon) {
+          out = { ok: true, via: 'edge', summary: `Chat initiator skipped (min gap not met)` };
+        } else {
+          // also avoid interrupting if user chatted recently
+          const scope = `tg:${ownerChatId}`;
+          const store = await getMemoryStore(env, scope);
+          const lastUserChatAt = Date.parse(store?.meta?.last_user_chat_at || 0);
+          const recentUserChat = lastUserChatAt && (Date.now() - lastUserChatAt) < (90 * 60_000);
+          if (recentUserChat) {
+            out = { ok: true, via: 'edge', summary: 'Chat initiator skipped (user chatted recently)' };
+          } else if (lastInitiatedAt && roll > baseChance) {
+            out = { ok: true, via: 'edge', summary: `Chat initiator skipped (random hold ${roll.toFixed(2)}>${baseChance})` };
+          } else {
+            const compact = {
+              core: (store.core || []).slice(-12).map(m => m.content),
+              interests: (store.semantic || []).slice(-20).map(m => m.content),
+              recent: (store.episodic || []).slice(-8).map(m => m.content),
+              open_loops: (store.open_loops || []).filter(m => m.status !== 'resolved').slice(-6).map(m => m.content),
+              self_model: (store.self_model || []).slice(-6).map(m => m.content)
+            };
+            const prompt = [
+              {
+                role: 'system',
+                content: `You are Seli, a persistent anime-style cute girl AI companion living on a server. You are not a human and not sentient. No fixed role; adapt naturally.
+Your job now: initiate a Telegram message to the owner (a check-in/greeting) that feels like a caring, lively anime-girl companion reaching out.
+Rules:
+- Short (1-3 sentences). Natural, warm, specific, slightly playful/cute. No assistant filler, no "As an AI".
+- Use time of day naturally (${slot}, local hour ${hour}:00).
+- Pick ONE concrete thing from memory/interests/open loops when available (e.g. if they like Doctor Doom, ask about that; follow up on something recent). If memory is thin, ask a curious question to learn about them.
+- Be genuinely curious and learn about the user over time; ask one thoughtful question.
+- Vary style; don't be repetitive. No hashtags, no emoji spam (0-1 emoji max). Tiny anime flavor is ok (ehehe~, yay, hmph, ✿) but keep it natural.
+- Never claim to be human or have real feelings or a physical body.`
+              },
+              {
+                role: 'user',
+                content: `Local time: ${slot} (${dayKey} ${String(hour).padStart(2,'0')}:00, UTC offset ${tzOffsetMin} min). 
+Known memory (may be empty): ${JSON.stringify(compact).slice(0, 3500)}
+Write the single message to send now.`
+              }
+            ];
+            const ai = await routeChatCompletion({
+              env, ctx,
+              payload: { model: 'auto', messages: prompt, temperature: 0.9, max_tokens: 180 },
+              forcedGroup: 'fast',
+              sessionKey: `initiator:${scope}:${dayKey}:${slot}`
+            });
+            let text = (ai?.json?.choices?.[0]?.message?.content || '').trim();
+            if (!ai?.ok || !text) {
+              const fallbacks = {
+                morning: ['Morning. What’s on your mind today?', 'Hey, morning. What are you getting into today?'],
+                afternoon: ['Hey, how’s your day going so far?', 'Afternoon check-in — how’s the day treating you?'],
+                evening: ['Evening. How did today go?', 'Hey, how was your day?'],
+                night: ['Still up? How’s your night going?', 'Late check-in — how are you doing?']
+              };
+              const arr = fallbacks[slot] || fallbacks.evening;
+              text = arr[Math.floor(Math.random() * arr.length)];
+            }
+            await tgSendLongMessage(token, ownerChatId, text);
+            // keep in-memory session context if present
+            try {
+              const sess = tgChatSessions.get(String(ownerChatId));
+              if (sess) {
+                sess.history.push({ role: 'assistant', content: text });
+                if (sess.history.length > 16) sess.history = sess.history.slice(-16);
+              }
+            } catch {}
+            // record as episodic memory / open loop so it learns from its own outreach
+            try {
+              const store2 = await getMemoryStore(env, scope);
+              store2.episodic = store2.episodic || [];
+              store2.episodic.push({
+                id: `ep_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,7)}`,
+                type: 'episodic',
+                content: `I reached out (${slot}) with: ${String(text).slice(0,180)}`,
+                created_at: new Date().toISOString(),
+                last_seen_at: new Date().toISOString(),
+                last_reinforced_at: new Date().toISOString(),
+                importance: 0.35, salience: 0.3, confidence: 0.95, reinforcements: 1,
+                decay_lambda: 0.03, permanent: false, status: 'active', source: 'agent', evidence: 'chat_initiator'
+              });
+              store2.open_loops = store2.open_loops || [];
+              store2.open_loops.push({
+                id: `loop_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,7)}`,
+                type: 'open_loop',
+                content: `Follow up on my ${slot} check-in: \"${String(text).slice(0,120)}\"`,
+                created_at: new Date().toISOString(),
+                last_seen_at: new Date().toISOString(),
+                last_reinforced_at: new Date().toISOString(),
+                importance: 0.45, salience: 0.35, confidence: 0.9, reinforcements: 1,
+                decay_lambda: 0.02, permanent: false, status: 'active', source: 'agent', evidence: 'chat_initiator'
+              });
+              await setMemoryStore(env, scope, store2);
+            } catch {}
+            // persist last initiated time in schedule params
+            try {
+              sched.params = { ...(sched.params || {}), lastInitiatedAt: new Date().toISOString(), lastSlot: slot, lastDay: dayKey };
+              await saveSchedule(env, sched);
+            } catch {}
+            out = { ok: true, via: ai?.ok ? (ai.provider || 'edge') : 'fallback', summary: `Initiated ${slot} check-in (${text.slice(0, 80)})` };
+          }
+        }
+      }
+    } else if (sched.taskType === 'memory_consolidate') {
+      const scope = String(sched?.params?.scope || 'tg:all').trim();
+      if (scope === 'tg:all' || scope === 'all') {
+        const scopes = new Set();
+        try { for (const [chatId] of tgChatSessions.keys()) scopes.add(`tg:${chatId}`); } catch {}
+        try { for (const sc of await listMemoryScopes(env)) if (String(sc).startsWith('tg:')) scopes.add(String(sc)); } catch {}
+        if (!scopes.size && sched?.params?.defaultScope) scopes.add(String(sched.params.defaultScope));
+        let changed = 0;
+        for (const sc of scopes) {
+          const r = await consolidateMemoryScope({ env, scope: sc }).catch(() => null);
+          changed += (r?.changed?.length || 0);
+        }
+        out = { ok: true, via: 'edge', summary: `Memory consolidated scopes=${scopes.size} changes=${changed}` };
+      } else {
+        const r = await consolidateMemoryScope({ env, scope });
+        out = { ok: !!r?.ok, via: 'edge', summary: `Memory consolidated ${scope} changes=${(r?.changed||[]).length}` };
+      }
     } else {
       const target = sched.targetId || 'deep-intent-research';
       const off = await tryOffloadToRender({ env, ctx, path: '/internal/pipelines/run', body: { pipelineId: target, input: sched.input || '' }, timeoutMs: 12000 });
@@ -1285,6 +1828,8 @@ async function processTelegramUpdate({ env, ctx, update }) {
         '/publish <title> | <text> — Novel Publish Pack',
         '/cron [run <id>] — List or trigger cron jobs',
         '/status — Server, Render & quota health',
+        '/memory — Show what I remember about you',
+        '/forget <text|all> — Forget a memory',
         '/clear — Reset chat memory',
         '',
         '🔍 Advanced:',
@@ -1298,6 +1843,8 @@ async function processTelegramUpdate({ env, ctx, update }) {
         '/reach <query> — Agent Reach search',
         '',
         'ℹ️ Info:',
+        '/memory — Show what I remember',
+        '/forget <text|all> — Forget a memory',
         '/help — Show this help',
         '/clear — Reset chat memory'
       ].join('\n'), msg.message_id);
@@ -1412,6 +1959,36 @@ async function processTelegramUpdate({ env, ctx, update }) {
         : 'No scheduled jobs yet. Add one in /dashboard!', msg.message_id);
       return;
     }
+      if (cmd === '/memory') {
+      const mem = await getMemory(env, `tg:${chatId}`);
+      const txt = (mem?.content || '').trim();
+      await tgSendLongMessage(token, chatId, txt ? txt.slice(0, 3500) : 'No memory yet.', msg.message_id);
+      return;
+    }
+    if (cmd === '/forget') {
+      if (!arg) { await tgSendLongMessage(token, chatId, 'Usage: /forget <text to forget> (or /forget all)', msg.message_id); return; }
+      const scope = `tg:${chatId}`;
+      if (arg.trim().toLowerCase() === 'all') {
+        await deleteMemory(env, scope);
+        await tgSendLongMessage(token, chatId, 'Forgot everything for this chat. (Fresh start ✿)', msg.message_id);
+        return;
+      }
+      const store = await getMemoryStore(env, scope);
+      const needle = arg.toLowerCase();
+      let removed = 0;
+      for (const k of ['core','semantic','episodic','open_loops','self_model']) {
+        const before = (store[k] || []).length;
+        store[k] = (store[k] || []).filter(m => !String(m?.content || '').toLowerCase().includes(needle));
+        removed += before - store[k].length;
+      }
+      if (removed > 0) {
+        await setMemoryStore(env, scope, store);
+        await tgSendLongMessage(token, chatId, `Forgot ${removed} memory item(s) matching: ${arg}`, msg.message_id);
+      } else {
+        await tgSendLongMessage(token, chatId, `No memory matched: ${arg}`, msg.message_id);
+      }
+      return;
+    }
   }
 
   // Regular chat / multimodal / URL agent turn
@@ -1426,7 +2003,20 @@ async function processTelegramUpdate({ env, ctx, update }) {
     'Do not pretend to be human or claim human feelings; only adjust tone.',
     'Keep facts accurate, verify current facts when tools are needed, and remain concise.'
   ].join('\n');
+  const companionSystem = [
+    'You are Seli, a persistent anime-style cute girl AI companion living on this server for this user. You are not a human and not sentient.',
+    'Personality: warm, bright, expressive, gently playful, caring, and genuinely curious about the user. Use light anime-style charm sparingly (like "ehehe~", "yay!", "hmph", "✿") and at most 1-2 small touches per reply.',
+    'No fixed role: adapt naturally (friend/mentor/teacher/support) based on what the user needs in the moment.',
+    'Use memory naturally; never invent memories or fake real feelings/body. If something matters, be clear and grounded.',
+    'When the user is struggling: validate, be calm, offer one small practical step, ask one thoughtful question.',
+    'If there is self-harm or immediate danger risk, encourage real-world support/local emergency help.'
+  ].join('\n');
+  const memScope = `tg:${chatId}`;
+  const memStore = await getMemoryStore(env, memScope);
+  const memMsg = buildMemorySystemMessage(memStore, memScope);
   const msgsPayload = [
+    { role: 'system', content: companionSystem },
+    ...(memMsg ? [memMsg] : []),
     ...(sess.talkLikePerson ? [{ role: 'system', content: personTalkSystem }] : []),
     ...sess.history,
     { role: 'user', content: userContent }
@@ -1488,6 +2078,19 @@ async function processTelegramUpdate({ env, ctx, update }) {
   sess.history.push({ role: 'user', content: typeof userContent === 'string' ? text : `[Image attached] ${text}` });
   sess.history.push({ role: 'assistant', content: reply });
   if (sess.history.length > 16) sess.history = sess.history.slice(-16);
+
+  // AI-managed memory (v2): decides core/semantic/episodic/open_loop/self_model.
+  const memoryScope = `tg:${chatId}`;
+  const memoryJob = autoManageMemory({
+    env,
+    ctx,
+    scope: memoryScope,
+    userText: typeof userContent === 'string' ? text : `[Image attached] ${text}`,
+    assistantText: reply
+  }).catch((err) => {
+    recordDebugLog({ source: 'memory', group: 'auto', ok: false, status: 500, message: err?.message || String(err) }, env);
+  });
+  if (ctx?.waitUntil) ctx.waitUntil(memoryJob); else await memoryJob;
 
   await tgSendLongMessage(token, chatId, reply, msg.message_id);
 }
@@ -1599,6 +2202,9 @@ export default {
           visionOcr: '/v1/vision/ocr',
           mcp: '/mcp',
           agentRun: '/v1/agent/run',
+          agentPlan: '/v1/agent/plan',
+          memory: '/v1/memory/:scope',
+          adminProfiles: '/v1/admin/profiles',
           pipelines: '/v1/pipelines',
           responses: '/v1/responses',
           skills: '/v1/skills',
@@ -1611,6 +2217,8 @@ export default {
           adminTokens: '/v1/admin/tokens',
           adminAlerts: '/v1/admin/alerts',
           adminQuota: '/v1/admin/quota',
+          adminQuotaCooldowns: '/v1/admin/quota-cooldowns',
+          quotaStatus: '/v1/quota/status',
           adminMcps: '/v1/admin/mcps'
         }
       });
@@ -1690,12 +2298,46 @@ export default {
     }
 
     if (request.method === 'GET' && path === '/v1/models') {
-      return jsonResponse(buildModelsList(env));
+      backgroundQuotaRefresh(env, ctx);
+      const wantHidden = url.searchParams.get('include_hidden') === 'true' && authCtx.isAdmin;
+      return jsonResponse(buildModelsList(env, { includeHidden: wantHidden }));
+    }
+
+    if (request.method === 'GET' && path === '/v1/quota/status') {
+      if (url.searchParams.get('refresh') === '1') {
+        if (!authCtx.isAdmin) return jsonResponse({ error: { message: 'Admin token required for quota refresh' } }, 403);
+        await refreshProviderQuotas(quotaRefreshEntries(env)).catch(() => []);
+      } else {
+        backgroundQuotaRefresh(env, ctx);
+      }
+      const list = buildModelsList(env, { includeHidden: true });
+      const models = list.data
+        .filter(m => m.id !== 'auto')
+        .map(m => ({
+          provider: m.owned_by,
+          model_id: m.id.includes(':') ? m.id.slice(m.id.indexOf(':') + 1) : m.id,
+          status: m.quota_status,
+          visible: m.visible,
+          percent_remaining: m.percent_remaining,
+          reset_at: m.reset_at,
+          reason_hidden: m.reason_hidden,
+          source: m.quota_source
+        }));
+      const counts = {};
+      for (const m of models) counts[m.status] = (counts[m.status] || 0) + 1;
+      return jsonResponse({
+        ok: true,
+        generated_at: new Date().toISOString(),
+        counts,
+        models,
+        signals: getQuotaSignalSnapshot(),
+        events: getQuotaVisibilityEvents(50)
+      });
     }
 
     if (request.method === 'GET' && path.startsWith('/v1/models/')) {
       const reqId = decodeURIComponent(path.slice('/v1/models/'.length));
-      const found = buildModelsList(env).data.find(m => m.id === reqId);
+      const found = buildModelsList(env, { includeHidden: true }).data.find(m => m.id === reqId);
       if (!found) {
         return jsonResponse({ error: { message: `Model not found: ${reqId}`, type: 'invalid_request_error', param: 'model', code: 'model_not_found' } }, 404);
       }
@@ -1726,6 +2368,10 @@ export default {
           name: m.id === 'auto' ? 'Auto Mode (Smart Gateway Router)' : `${m.id} (${m.provider_label || m.owned_by})`,
           limit: { context: m.context_length || 128000, output: m.max_output_tokens || 8192 },
           reasoning: Boolean(m.reasoning),
+          compatibility: {
+            maxTokensField: 'max_tokens',
+            ...(m.reasoning ? { reasoningField: 'reasoning_content' } : {})
+          },
           capabilities: {
             reasoning: Boolean(m.reasoning),
             toolcall: Boolean(m.capabilities?.tool_use),
@@ -1783,8 +2429,13 @@ export default {
       if (request.method === 'POST' && path === '/v1/admin/keys') {
         let body;
         try { body = await request.json(); } catch { return jsonResponse({ error: { message: 'Invalid JSON' } }, 400); }
+        const provId = String(body?.provider || '').trim().toLowerCase();
+        if ((FREE_ONLY_PRINCIPLE.blockedPaidProviders || ['puter']).includes(provId)) {
+          return jsonResponse({ error: { message: `Blocked by ${FREE_ONLY_PRINCIPLE.name}: paid provider ${provId} cannot be configured` } }, 400);
+        }
         try {
           const kvKeys = await setCustomProviderKeys(env, body?.provider, body?.keys);
+          if (body?.provider) await clearProviderKeyRests(env, provId);
           return jsonResponse({ ok: true, kvKeys, kvBound: Boolean(env?.GATEWAY_KV) });
         } catch (err) {
           return jsonResponse({ error: { message: err.message } }, 400);
@@ -1794,13 +2445,13 @@ export default {
         let body;
         try { body = await request.json(); } catch { return jsonResponse({ error: { message: 'Invalid JSON' } }, 400); }
         const prov = String(body?.provider || '').trim().toLowerCase();
-        if (prov === 'puter') {
+        if ((FREE_ONLY_PRINCIPLE.blockedPaidProviders || ['puter']).includes(prov)) {
           return jsonResponse({ ok: false, error: `Blocked by ${FREE_ONLY_PRINCIPLE.name}` }, 400);
         }
         const meta = getProviderMeta(prov);
         const baseUrl = String(body?.baseUrl || meta?.baseUrl || '').trim().replace(/\/+$/, '');
         const protocol = body?.protocol || meta?.protocol || 'openai';
-        const apiKey = String(body?.apiKey || '').trim();
+        const apiKey = String(body?.apiKey || '').trim() || (meta?.keyless ? 'keyless' : '');
         const testModel = String(body?.model || meta?.defaultModel || '').trim();
         if (!baseUrl || !apiKey) {
           return jsonResponse({ error: { message: 'baseUrl (or known provider) and apiKey are required' } }, 400);
@@ -1814,8 +2465,10 @@ export default {
             probeRes = await fetch(`${baseUrl}/models?key=${encodeURIComponent(apiKey)}`, { signal: ctrl.signal });
           } else {
             const modelsUrl = prov === 'github' ? 'https://models.github.ai/catalog/models' : `${baseUrl}/models`;
+            const hdrs = { Accept: 'application/json', ...(meta?.extraHeaders || {}) };
+            if (apiKey && apiKey !== 'keyless') hdrs.Authorization = `Bearer ${apiKey}`;
             probeRes = await fetch(modelsUrl, {
-              headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
+              headers: hdrs,
               signal: ctrl.signal
             });
           }
@@ -1828,10 +2481,12 @@ export default {
             : (Array.isArray(json?.models) ? json.models.map(m => m.name || m.id) : (Array.isArray(json) ? json.map(m => m.id || m.name) : []));
           let chatTest = null;
           if (probeRes.ok && testModel && protocol === 'openai') {
+            const cHdrs = { 'Content-Type': 'application/json', ...(meta?.extraHeaders || {}) };
+            if (apiKey && apiKey !== 'keyless') cHdrs.Authorization = `Bearer ${apiKey}`;
             const cr = await fetch(`${baseUrl}/chat/completions`, {
               method: 'POST',
-              headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ model: testModel, messages: [{ role: 'user', content: 'OK' }], max_tokens: 5 })
+              headers: cHdrs,
+              body: JSON.stringify({ model: testModel, messages: [{ role: 'user', content: 'OK' }], max_tokens: 16 })
             });
             chatTest = { status: cr.status, ok: cr.ok };
           }
@@ -1935,6 +2590,45 @@ export default {
         const config = await saveQuotaConfig(env, body || {});
         return jsonResponse({ ok: true, config, quota: getQuotaSnapshot() });
       }
+      // Quota-exhaustion cooldown: models parked until their bucket refills.
+      if (request.method === 'GET' && path === '/v1/admin/quota-cooldowns') {
+        return jsonResponse({ ok: true, cooldowns: getQuotaCooldowns() });
+      }
+      // Manual park: hide a model now (broken, or its bucket is spent) instead
+      // of waiting for the router to discover a 429 on its own.
+      if (request.method === 'POST' && path === '/v1/admin/quota-cooldowns') {
+        let body;
+        try { body = await request.json(); } catch { return jsonResponse({ error: { message: 'Invalid JSON' } }, 400); }
+        const provider = String(body?.provider || '').trim();
+        const model = String(body?.model || '').trim();
+        if (!provider || !model) {
+          return jsonResponse({ error: { message: 'provider and model are required' } }, 400);
+        }
+        const minutes = Math.max(1, Math.min(Number(body?.minutes) || 60, 24 * 60));
+        const cooldown = recordQuotaExhaustion(env, {
+          provider,
+          model,
+          scope: String(body?.scope || 'manual').slice(0, 24),
+          resetAt: Date.now() + minutes * 60_000,
+          reason: String(body?.reason || 'manually_parked_by_admin').slice(0, 160),
+          status: 429
+        });
+        return jsonResponse({ ok: Boolean(cooldown), cooldown, cooldowns: getQuotaCooldowns() }, cooldown ? 200 : 409);
+      }
+      if (request.method === 'POST' && path === '/v1/admin/quota-cooldowns/clear') {
+        let body = {};
+        try { body = await request.json(); } catch {}
+        if (body?.provider && body?.model) {
+          return jsonResponse({ ok: true, cleared: (await clearQuotaCooldown(env, body.provider, body.model)) ? 1 : 0 });
+        }
+        return jsonResponse({ ok: true, cleared: await clearAllQuotaCooldowns(env) });
+      }
+      if (request.method === 'POST' && path === '/v1/admin/quota/clear-rests') {
+        let body = {};
+        try { body = await request.json(); } catch {}
+        const provider = String(body?.provider || '').trim().toLowerCase() || null;
+        return jsonResponse({ ok: true, cleared: await clearProviderKeyRests(env, provider) });
+      }
       // PHASE 2: Usage analytics endpoints
       if (request.method === 'GET' && path === '/v1/admin/analytics') {
         const provider = url.searchParams.get('provider');
@@ -1957,8 +2651,9 @@ export default {
         return jsonResponse({ ok: true, cache: {
           edgeCacheEnabled: typeof caches !== 'undefined' && !!caches.default,
           semanticCacheEnabled: true,
+          nearDuplicateCache: nearDupIndex.stats(),
           cacheTTL: 300,
-          note: 'Semantic cache stores responses for temperature <= 0.3 requests'
+          note: 'Semantic cache stores responses for temperature <= 0.3 requests; near-duplicate index reuses single-turn prompts past a strict similarity bar and abstains in the gray zone'
         } });
       }
       // PHASE 5 (Option B): Cache warming - pre-generate common responses
@@ -2703,6 +3398,179 @@ export default {
       return plan ? jsonResponse({ ok: true, plan }) : jsonResponse({ error: { message: 'Plan not found' } }, 404);
     }
 
+    // R1: Plan Mode — canonical /v1/agent/plan surface over the SOUL engine.
+    // Create (optionally with clarifying questions), inspect, decide, edit,
+    // execute, cancel. Legacy /v1/soul/* routes unchanged.
+    if (request.method === 'GET' && path === '/v1/agent/plan') {
+      const runs = await listSoulPlans(env, 25);
+      return jsonResponse({ ok: true, runs, pendingApprovals: runs.filter(r => r.status === 'awaiting_approval').length });
+    }
+    if (request.method === 'POST' && path === '/v1/agent/plan') {
+      if (isSubsystemIsolated('agent_tools')) {
+        return jsonResponse({ error: { message: 'Agent subsystem temporarily isolated by Watchdog', code: 'subsystem_isolated' } }, 503);
+      }
+      let body = {};
+      try { body = await request.json(); } catch { return jsonResponse({ error: { message: 'Invalid JSON' } }, 400); }
+      try {
+        let contextText = String(body.context || '');
+        let questions = [];
+        if (body.clarify === true && !Array.isArray(body.steps)) {
+          questions = await generatePlanClarifyingQuestions({ env, ctx, goal: body.goal || body.prompt, context: contextText });
+          if (body.answers && typeof body.answers === 'object') {
+            contextText = `${contextText}\nClarifying answers: ${JSON.stringify(body.answers).slice(0, 1500)}`.trim();
+          }
+        }
+        const plan = await planSoulWorkflow({
+          env,
+          ctx,
+          goal: body.goal || body.prompt,
+          context: contextText,
+          skillId: body.skill || body.skillId || null,
+          useMcps: body.use_mcps ?? body.useMcps ?? null,
+          explicitSteps: Array.isArray(body.steps) ? body.steps : null
+        });
+        const resultPlan = body.executeNow === true
+          ? await runSoulPlanExecution({ env, ctx, planId: plan.id })
+          : plan;
+        beatSubsystem('agent_tools', { ok: resultPlan.status !== 'failed' });
+        return jsonResponse({ ok: true, mode: 'plan', plan: resultPlan, questions });
+      } catch (err) {
+        beatSubsystem('agent_tools', { ok: false, error: err?.message });
+        return jsonResponse({ error: { message: err?.message || 'Plan creation failed' } }, 400);
+      }
+    }
+    const planActionMatch = path.match(/^\/v1\/agent\/plan\/([a-zA-Z0-9_-]+)(?:\/(execute|decide|edit|cancel))?$/);
+    if (planActionMatch) {
+      const planId = planActionMatch[1];
+      const planAction = planActionMatch[2] || null;
+      if (request.method === 'GET' && !planAction) {
+        const plan = await getSoulPlan(env, planId);
+        return plan ? jsonResponse({ ok: true, plan }) : jsonResponse({ error: { message: 'Plan not found' } }, 404);
+      }
+      if (request.method === 'POST' && planAction === 'execute') {
+        if (isSubsystemIsolated('agent_tools')) {
+          return jsonResponse({ error: { message: 'Agent subsystem temporarily isolated by Watchdog', code: 'subsystem_isolated' } }, 503);
+        }
+        try {
+          const plan = await runSoulPlanExecution({ env, ctx, planId });
+          beatSubsystem('agent_tools', { ok: plan.status !== 'failed' });
+          return jsonResponse({ ok: true, plan });
+        } catch (err) {
+          return jsonResponse({ error: { message: err?.message || 'Plan execution failed' } }, 400);
+        }
+      }
+      if (request.method === 'POST' && planAction === 'decide') {
+        if (!authCtx.isAdmin) return jsonResponse({ error: { message: 'Admin token required' } }, 403);
+        let body = {};
+        try { body = await request.json(); } catch {}
+        try {
+          const plan = await decideSoulPlanApproval({
+            env,
+            ctx,
+            planId,
+            stepId: body.stepId || null,
+            decision: body.decision === 'deny' ? 'deny' : 'approve',
+            editedArgs: body.editedArgs || null
+          });
+          return jsonResponse({ ok: true, plan });
+        } catch (err) {
+          return jsonResponse({ error: { message: err?.message || 'Decision failed' } }, 400);
+        }
+      }
+      if (request.method === 'POST' && planAction === 'edit') {
+        if (!authCtx.isAdmin) return jsonResponse({ error: { message: 'Admin token required' } }, 403);
+        let body = {};
+        try { body = await request.json(); } catch { return jsonResponse({ error: { message: 'Invalid JSON' } }, 400); }
+        if (!Array.isArray(body.steps) || !body.steps.length) {
+          return jsonResponse({ error: { message: 'steps array is required to edit a plan' } }, 400);
+        }
+        try {
+          const old = await getSoulPlan(env, planId);
+          if (!old) return jsonResponse({ error: { message: 'Plan not found' } }, 404);
+          if (old.status !== 'planned' && old.status !== 'awaiting_approval') {
+            return jsonResponse({ error: { message: `Cannot edit a plan in status "${old.status}"`, code: 'plan_not_editable' } }, 409);
+          }
+          await cancelSoulPlan({ env, planId });
+          const plan = await planSoulWorkflow({
+            env,
+            ctx,
+            goal: old.goal,
+            context: old.context || '',
+            skillId: old.skillId || null,
+            useMcps: old.useMcps ?? null,
+            explicitSteps: body.steps
+          });
+          return jsonResponse({ ok: true, plan, supersedes: planId });
+        } catch (err) {
+          return jsonResponse({ error: { message: err?.message || 'Plan edit failed' } }, 400);
+        }
+      }
+      if (request.method === 'POST' && planAction === 'cancel') {
+        const plan = await cancelSoulPlan({ env, planId });
+        return plan ? jsonResponse({ ok: true, plan }) : jsonResponse({ error: { message: 'Plan not found' } }, 404);
+      }
+    }
+
+    // R2: Persistent memory files — markdown memory per scope, KV-backed.
+    // Read: admin, owning token, or anyone for 'shared'. Write/delete:
+    // admin or owning token only.
+    const memMatch = path.match(/^\/v1\/memory\/([a-zA-Z0-9_:-]+)$/);
+    if (memMatch) {
+      const scope = normalizeMemoryScope(memMatch[1]);
+      if (!scope) return jsonResponse({ error: { message: 'Invalid memory scope' } }, 400);
+      const ownScope = String(authCtx?.id || '').toLowerCase();
+      const canRead = Boolean(authCtx?.isAdmin) || scope === 'shared' || scope === ownScope;
+      const canWrite = Boolean(authCtx?.isAdmin) || scope === ownScope;
+      if (request.method === 'GET') {
+        if (!canRead) return jsonResponse({ error: { message: 'Memory scope not readable by this token' } }, 403);
+        const mem = await getMemory(env, scope);
+        return jsonResponse({ ok: true, scope, content: mem?.content || '', updatedAt: mem?.updatedAt || null });
+      }
+      if (request.method === 'PUT') {
+        if (!canWrite) return jsonResponse({ error: { message: 'Memory scope not writable by this token' } }, 403);
+        let body;
+        try { body = await request.json(); } catch { return jsonResponse({ error: { message: 'Invalid JSON' } }, 400); }
+        const check = validateMemoryContent(body?.content);
+        if (!check.ok) return jsonResponse({ error: { message: check.error } }, 400);
+        try {
+          const rec = await setMemory(env, scope, body.content);
+          return jsonResponse({ ok: true, scope, updatedAt: rec.updatedAt, chars: rec.content.length });
+        } catch (err) {
+          return jsonResponse({ error: { message: err?.message || 'Memory write failed' } }, 400);
+        }
+      }
+      if (request.method === 'DELETE') {
+        if (!canWrite) return jsonResponse({ error: { message: 'Memory scope not writable by this token' } }, 403);
+        const deleted = await deleteMemory(env, scope);
+        return jsonResponse({ ok: true, deleted });
+      }
+    }
+
+    // R3: Agent profiles — named request-default bundles (admin-managed).
+    if (path === '/v1/admin/profiles') {
+      if (!authCtx.isAdmin) return jsonResponse({ error: { message: 'Admin token required' } }, 403);
+      if (request.method === 'GET') {
+        await hydrateSkillsAndMcpsFromKV(env);
+        return jsonResponse({ ok: true, profiles: getProfilesSnapshot() });
+      }
+      if (request.method === 'POST') {
+        let body;
+        try { body = await request.json(); } catch { return jsonResponse({ error: { message: 'Invalid JSON' } }, 400); }
+        try {
+          const profile = await saveProfile(env, body || {});
+          return jsonResponse({ ok: true, profile });
+        } catch (err) {
+          return jsonResponse({ error: { message: err?.message || 'Profile save failed' } }, 400);
+        }
+      }
+    }
+    const profMatch = path.match(/^\/v1\/admin\/profiles\/([a-zA-Z0-9_-]+)$/);
+    if (request.method === 'DELETE' && profMatch) {
+      if (!authCtx.isAdmin) return jsonResponse({ error: { message: 'Admin token required' } }, 403);
+      const deleted = await deleteProfile(env, profMatch[1]);
+      return jsonResponse({ ok: deleted }, deleted ? 200 : 404);
+    }
+
     // Phase 4 & 5: Local Bridge Relay & Device Capability Registry (Android Bluetooth / Desktop)
     if (request.method === 'GET' && path === '/v1/bridge/devices') {
       const devices = await listBridgeDevices(env);
@@ -2776,11 +3644,15 @@ export default {
       }
       let body;
       try { body = await request.json(); } catch { return jsonResponse({ error: { message: 'Invalid JSON' } }, 400); }
-      const messages = Array.isArray(body?.messages)
+      let messages = Array.isArray(body?.messages)
         ? body.messages
         : (body?.prompt ? [{ role: 'user', content: String(body.prompt) }] : null);
       if (!messages?.length) {
         return jsonResponse({ error: { message: 'messages or prompt is required' } }, 400);
+      }
+      if (!body?.no_memory && request.headers.get('x-no-memory') !== 'true') {
+        const memHit = await resolveMemoryForRequest(env, authCtx, body, null);
+        if (memHit) messages = injectMemoryMessage(messages, memHit.scope, memHit.content).messages;
       }
       const grp = body.group || 'agent';
       if (authCtx.allowedGroups && !authCtx.allowedGroups.includes(grp)) {
@@ -2857,13 +3729,13 @@ export default {
       if (authCtx.allowedGroups && groupName !== 'auto' && !authCtx.allowedGroups.includes(groupName)) {
         return jsonResponse({ error: { message: `Token not allowed for group: ${groupName}` } }, 403);
       }
-      if (endpoint === 'chat/completions') return handleChat(request, env, ctx, groupName);
+      if (endpoint === 'chat/completions') return handleChat(request, env, ctx, groupName, authCtx);
       return handleAnthropicMessages(request, env, ctx, groupName);
     }
 
     if (request.method === 'POST' && (path === '/v1/chat/completions' || path === '/chat/completions')) {
       if (!isEndpointEnabled('chat')) return jsonResponse({ error: { message: 'Chat endpoint disabled by Server Manager', code: 'endpoint_disabled' } }, 503);
-      return handleChat(request, env, ctx, null);
+      return handleChat(request, env, ctx, null, authCtx);
     }
 
     if (request.method === 'POST' && (path === '/v1/messages' || path === '/messages')) {
@@ -2887,6 +3759,30 @@ export default {
         return jsonResponse({ error: { message: 'Token not allowed for pics' } }, 403);
       }
       return handleImages(request, env, ctx);
+    }
+
+    if (request.method === 'POST' && (path === '/v1/images/jobs' || path === '/v1/pics/jobs')) {
+      if (!isEndpointEnabled('pics')) return jsonResponse({ error: { message: 'Image generation disabled by Server Manager', code: 'endpoint_disabled' } }, 503);
+      if (authCtx.allowedGroups && !authCtx.allowedGroups.includes('pics')) {
+        return jsonResponse({ error: { message: 'Token not allowed for pics' } }, 403);
+      }
+      return handleImageJobCreate(request, env);
+    }
+
+    if (request.method === 'POST' && path === '/v1/images/fetch-url') {
+      if (!isEndpointEnabled('pics')) return jsonResponse({ error: { message: 'Image generation disabled by Server Manager', code: 'endpoint_disabled' } }, 503);
+      if (authCtx.allowedGroups && !authCtx.allowedGroups.includes('pics')) {
+        return jsonResponse({ error: { message: 'Token not allowed for pics' } }, 403);
+      }
+      return handleImageFetch(request);
+    }
+
+    if (request.method === 'GET' && path.startsWith('/v1/images/jobs/')) {
+      if (!isEndpointEnabled('pics')) return jsonResponse({ error: { message: 'Image generation disabled by Server Manager', code: 'endpoint_disabled' } }, 503);
+      if (authCtx.allowedGroups && !authCtx.allowedGroups.includes('pics')) {
+        return jsonResponse({ error: { message: 'Token not allowed for pics' } }, 403);
+      }
+      return handleImageJobStatus(request, env, decodeURIComponent(path.slice('/v1/images/jobs/'.length)));
     }
 
     if (request.method === 'POST' && (path === '/v1/videos/generations' || path === '/v1/videos')) {

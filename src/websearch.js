@@ -283,16 +283,51 @@ function termMatches(haystack, term) {
   return false;
 }
 
-function rankResults(results, query, limit) {
+export function rankResults(results, query, limit) {
   const terms = queryTerms(query);
   if (!terms.length) return results.slice(0, limit);
   const phrase = String(query || '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+  // BM25 (Okapi) component: IDF across the candidate set rewards terms that
+  // discriminate between results, TF saturates so keyword stuffing stops
+  // helping, and length normalisation stops long pages winning by volume.
+  // Title tokens are triple-weighted (BM25F-style field boost). This replaces
+  // the old binary term counting, which could not distinguish a doc that
+  // mentions a rare term 5 times from one that mentions it once.
+  const tokenizeDoc = (t) => String(t || '').toLowerCase().match(/[a-z0-9]+/g) || [];
+  const docs = results.map((result) => {
+    const titleToks = tokenizeDoc(result.title);
+    const all = [...titleToks, ...titleToks, ...titleToks, ...tokenizeDoc(result.snippet), ...tokenizeDoc(result.url)];
+    const tf = new Map();
+    for (const t of all) tf.set(t, (tf.get(t) || 0) + 1);
+    return { tf, len: Math.max(1, all.length) };
+  });
+  const N = docs.length;
+  const avgdl = N ? docs.reduce((s, d) => s + d.len, 0) / N : 1;
+  const idf = new Map();
+  for (const term of terms) {
+    let df = 0;
+    for (const d of docs) if (d.tf.has(term)) df++;
+    idf.set(term, Math.log(1 + (N - df + 0.5) / (df + 0.5)));
+  }
+  const bm25Of = (doc) => {
+    let s = 0;
+    const k1 = 1.5, b = 0.75;
+    for (const term of terms) {
+      const tf = doc.tf.get(term) || 0;
+      if (!tf) continue;
+      s += idf.get(term) * (tf * (k1 + 1)) / (tf + k1 * (1 - b + b * doc.len / avgdl));
+    }
+    return s;
+  };
+
   const scored = results.map((result, index) => {
     const title = String(result.title || '').toLowerCase();
     const snippet = String(result.snippet || '').toLowerCase();
     const url = String(result.url || '').toLowerCase();
     const haystack = `${title} ${snippet} ${url}`;
-    let score = phrase.length > 3 && haystack.includes(phrase) ? 5 : 0;
+    const phraseMatched = phrase.length > 3 && haystack.includes(phrase);
+    let score = phraseMatched ? 5 : 0;
     let matchedTerms = 0;
     for (const term of terms) {
       const inTitle = termMatches(title, term);
@@ -303,13 +338,16 @@ function rankResults(results, query, limit) {
         score += inTitle ? 4 : inSnippet ? 2 : 1;
       }
     }
-    return { result, index, score, matchedTerms };
+    score += bm25Of(docs[index]) * 1.5;
+    return { result, index, score, matchedTerms, phraseMatched };
   });
   // Do not let unrelated pages from one backend crowd out relevant results.
   // Require two matching query terms when the query has enough useful terms.
+  // The escape hatch is for exact-phrase matches only — tying it to the raw
+  // score would let BM25-inflated single-term pages through.
   const requiredMatches = terms.length >= 3 ? 2 : 1;
   return scored
-    .filter(item => item.matchedTerms >= requiredMatches || (item.score >= 5 && item.matchedTerms > 0))
+    .filter(item => item.matchedTerms >= requiredMatches || (item.phraseMatched && item.matchedTerms > 0))
     .sort((a, b) => b.score - a.score || a.index - b.index)
     .slice(0, limit)
     .map(item => item.result);

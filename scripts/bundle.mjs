@@ -17,6 +17,7 @@ const DEPLOY_DIR = join(ROOT, '.deploy');
 
 const MODULES = [
   'config.js',
+  'horde.js',
   'guardrails.js',
   'alerts.js',
   'anthropic.js',
@@ -33,6 +34,8 @@ const MODULES = [
   'mcp.js',
   'router.js',
   'dashboard.js',
+  'semcache.js',
+  'memory.js',
   'worker.js'
 ];
 
@@ -41,6 +44,9 @@ function stripModuleSyntax(code, filename) {
   let out = code.replace(/^import\s+[\s\S]*?from\s+['"]\.\/[^'"]+['"];?\s*$/gm, '');
   // Strip leading `export ` on declarations (keep template-string contents untouched by matching start of line)
   out = out.replace(/^export\s+(?=(async\s+)?function\b|const\b|let\b|var\b|class\b)/gm, '');
+  // Strip stray CommonJS exports: the bundle is ESM and `module` does not
+  // exist in a Cloudflare Worker module scope, so one would throw at startup.
+  out = out.replace(/^\s*module\.exports\s*=\s*\{[^}]*\};?\s*$/gm, '');
   if (filename === 'worker.js') {
     out = out.replace(/^export\s+default\s+/m, 'const __workerDefault = ');
     out = `${out.trimEnd()}\n\nexport default __workerDefault;\n`;

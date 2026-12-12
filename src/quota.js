@@ -20,7 +20,30 @@ let quotaConfig = {
   predictExhaustionEnabled: true,
   predictionWindowMinutes: 60, // look ahead N minutes
   exhaustionConfidenceThreshold: 0.6, // min confidence to flag
+  // Quota-exhaustion cooldown: park a provider+model as soon as a daily/weekly/
+  // monthly bucket reports empty, and keep it parked until the bucket refills.
+  // Parked models are hidden from /v1/models and deprioritised by the router.
+  quotaCooldownEnabled: true,
+  quotaVisibilityEnabled: true,
+  quotaRefreshIntervalMs: 60_000,
+  quotaFetchTimeoutMs: 5_000,
+  quotaCooldownMaxHours: 48 // safety cap so a bad classification cannot hide a model for weeks
 };
+
+// ── Quota exhaustion cooldown (hide / cool down spent models) ────────────────
+// Keyed by "provider::model". Entries expire lazily on read and are mirrored to
+// KV so a fresh isolate inherits the parking decisions of the previous one.
+const quotaCooldowns = new Map();
+const QUOTA_CD_KV_KEY = 'quotacd:v1';
+const QUOTA_CD_MAX_ENTRIES = 400;
+const QUOTA_CD_MIN_MS = 60_000;           // never park for under a minute
+const QUOTA_CD_DEFAULT_MS = 15 * 60_000;  // no reset info available -> 15 minutes
+// A rate-limit window at or below this is a per-minute burst, not a spent
+// bucket: the existing per-key 429 cooldown already handles those.
+const QUOTA_CD_BUCKET_MS = 10 * 60_000;
+// Hard ceiling even when the provider advertised its own reset time, so a
+// hostile/buggy header can never keep a model hidden for months.
+const QUOTA_CD_HARD_CAP_MS = 31 * 86_400_000;
 
 let quotaState = {
   day: new Date().toISOString().slice(0, 10),
@@ -180,9 +203,10 @@ export async function hydrateQuotaFromKV(env) {
   if (Date.now() - quotaLoadedAt < KV_HYDRATE_MS) return;
   try {
     noteKvRead(2);
-    const [cfg, st] = await Promise.all([
+    const [cfg, st, cds] = await Promise.all([
       env.GATEWAY_KV.get('quota_cfg:v1', 'json'),
-      env.GATEWAY_KV.get('quota:v1', 'json')
+      env.GATEWAY_KV.get('quota:v1', 'json'),
+      env.GATEWAY_KV.get(QUOTA_CD_KV_KEY, 'json')
     ]);
     if (cfg && typeof cfg === 'object') quotaConfig = { ...quotaConfig, ...cfg };
     if (st && st.day === quotaState.day && typeof st.providers === 'object') {
@@ -218,6 +242,14 @@ export async function hydrateQuotaFromKV(env) {
         budgets: mergedBudgets || quotaState.budgets
       };
     }
+    if (cds && typeof cds === 'object') {
+      const now = Date.now();
+      for (const [k, v] of Object.entries(cds)) {
+        if (v && typeof v === 'object' && Number(v.until) > now && !quotaCooldowns.has(k)) {
+          quotaCooldowns.set(k, v);
+        }
+      }
+    }
     quotaLoadedAt = Date.now();
   } catch {}
 }
@@ -245,7 +277,12 @@ export async function saveQuotaConfig(env, next) {
     keyRpmLimits: mergeKeyRpmLimits(quotaConfig.keyRpmLimits, next?.keyRpmLimits),
     predictExhaustionEnabled: next?.predictExhaustionEnabled !== undefined ? Boolean(next.predictExhaustionEnabled) : quotaConfig.predictExhaustionEnabled,
     predictionWindowMinutes: Number(next?.predictionWindowMinutes) > 0 ? Number(next.predictionWindowMinutes) : quotaConfig.predictionWindowMinutes,
-    exhaustionConfidenceThreshold: Number(next?.exhaustionConfidenceThreshold) > 0 ? Number(next.exhaustionConfidenceThreshold) : quotaConfig.exhaustionConfidenceThreshold
+    exhaustionConfidenceThreshold: Number(next?.exhaustionConfidenceThreshold) > 0 ? Number(next.exhaustionConfidenceThreshold) : quotaConfig.exhaustionConfidenceThreshold,
+    quotaCooldownEnabled: next?.quotaCooldownEnabled !== undefined ? Boolean(next.quotaCooldownEnabled) : quotaConfig.quotaCooldownEnabled,
+    quotaVisibilityEnabled: next?.quotaVisibilityEnabled !== undefined ? Boolean(next.quotaVisibilityEnabled) : quotaConfig.quotaVisibilityEnabled,
+    quotaRefreshIntervalMs: Number(next?.quotaRefreshIntervalMs) >= 10_000 ? Number(next.quotaRefreshIntervalMs) : quotaConfig.quotaRefreshIntervalMs,
+    quotaFetchTimeoutMs: Number(next?.quotaFetchTimeoutMs) > 0 ? Math.min(Number(next.quotaFetchTimeoutMs), 30_000) : quotaConfig.quotaFetchTimeoutMs,
+    quotaCooldownMaxHours: Number(next?.quotaCooldownMaxHours) > 0 ? Number(next.quotaCooldownMaxHours) : quotaConfig.quotaCooldownMaxHours
   };
   // PHASE 3: Budget settings
   if (next?.budgets) {
@@ -296,10 +333,12 @@ function getSlotRecord(provider, slotIndex) {
   return rec;
 }
 
-export function isSlotResting(provider, slotIndex) {
+export function isSlotResting(provider, slotIndex, { ignoreRest = false } = {}) {
   const rec = getSlotRecord(provider, slotIndex);
-  if (rec.restUntil && Date.now() < rec.restUntil) return true;
-  if (rec.restUntil && Date.now() >= rec.restUntil) rec.restUntil = 0;
+  if (!ignoreRest) {
+    if (rec.restUntil && Date.now() < rec.restUntil) return true;
+    if (rec.restUntil && Date.now() >= rec.restUntil) rec.restUntil = 0;
+  }
 
   // PHASE 1: Per-key RPM limit check
   const rpmLimit = quotaConfig.keyRpmLimits?.[provider]?.[slotIndex];
@@ -975,6 +1014,635 @@ export function markWorkersAIExhausted() {
   );
 }
 
+// ── Quota exhaustion cooldown / model hiding ────────────────────────────────
+// Bucket boundaries we can fall back to when a provider advertises no reset
+// time. All UTC, matching how free tiers usually meter.
+function nextUtcMidnight(now = Date.now()) {
+  const d = new Date(now);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+}
+
+function nextUtcWeekStart(now = Date.now()) {
+  const d = new Date(now);
+  const delta = ((8 - d.getUTCDay()) % 7) || 7; // next Monday 00:00 UTC
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + delta);
+}
+
+function nextUtcMonthStart(now = Date.now()) {
+  const d = new Date(now);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
+}
+
+function quotaMaxEstimateMs() {
+  return Math.max(1, Number(quotaConfig.quotaCooldownMaxHours) || 48) * 3_600_000;
+}
+
+// Reads a provider reset hint: epoch seconds/millis, an ISO timestamp, or a
+// delta such as "45", "30s", "4500ms", "2h". Returns epoch ms or null.
+function parseResetAt(value) {
+  if (value === null || value === undefined) return null;
+  const raw = String(value).trim();
+  if (!raw) return null;
+  const now = Date.now();
+  const horizon = now + 400 * 86_400_000;
+  if (/^\d{9,13}$/.test(raw)) {
+    const n = Number(raw);
+    const ms = raw.length <= 10 ? n * 1000 : n;
+    return ms >= now - 86_400_000 && ms <= horizon ? ms : null;
+  }
+  const iso = Date.parse(raw);
+  if (Number.isFinite(iso) && iso >= now - 86_400_000 && iso <= horizon) return iso;
+  const m = raw.match(/^(\d+(?:\.\d+)?)\s*(ms|s|m|h|d)?$/i);
+  if (m) {
+    const unit = (m[2] || 's').toLowerCase();
+    const mult = unit === 'ms' ? 1 : unit === 'm' ? 60_000 : unit === 'h' ? 3_600_000 : unit === 'd' ? 86_400_000 : 1000;
+    const delta = Number(m[1]) * mult;
+    if (delta > 0 && delta <= 400 * 86_400_000) return now + delta;
+  }
+  return null;
+}
+
+// Ordered most-specific first: a message that names a month wins over the
+// generic "days" it may also mention.
+const QUOTA_SCOPE_PATTERNS = [
+  ['monthly', /monthly|per\s+month|\bmonth\b|billing|insufficient\s+balance|out\s+of\s+(?:credit|credits|funds)|no\s+(?:more\s+)?credits?|payment\s+required/i],
+  ['weekly', /weekly|per\s+week|\bweeks?\b/i],
+  ['daily', /daily|per\s+day|\bdays?\b|free\s+(?:tier|plan|allocation)|24[\s-]?hours?|quota|resource[_ ]exhausted|exceeded your current|usage limit/i]
+];
+
+// Decides whether a failed response means "this bucket is spent until it
+// refills" (park the model) or a plain per-minute burst (leave it alone — the
+// existing per-key 429 cooldown already covers those).
+// Returns { scope, quotaKey, resetAt, reason } or null.
+export function classifyQuotaExhaustion({ status, headers, error, retryAfterSec } = {}) {
+  const code = Number(status);
+  if (code !== 429 && code !== 403 && code !== 402) return null;
+  const hdr = typeof headers?.get === 'function' ? headers : null;
+  const text = String(error || '');
+  const now = Date.now();
+
+  // 1. Longest reset window the response advertises.
+  let resetAt = null;
+  for (const k of ['x-ratelimit-reset', 'x-ratelimit-reset-requests', 'x-ratelimit-reset-tokens', 'x-quota-reset', 'retry-after', 'x-reset-after']) {
+    const parsed = parseResetAt(hdr?.get?.(k));
+    if (parsed && (!resetAt || parsed > resetAt)) resetAt = parsed;
+  }
+  if (Number(retryAfterSec) > 0) {
+    const ra = now + Number(retryAfterSec) * 1000;
+    if (!resetAt || ra > resetAt) resetAt = ra;
+  }
+  const waitMs = resetAt === null ? null : resetAt - now;
+
+  // 2. Wording that names a quota bucket rather than a burst window.
+  const saysBucket = QUOTA_SCOPE_PATTERNS.some(([, re]) => re.test(text));
+
+  // 3. Evidence gate.
+  if (waitMs === null && !saysBucket && code !== 402) return null; // no signal at all
+  if (waitMs !== null && waitMs < QUOTA_CD_MIN_MS) return null;    // sub-minute = burst
+  if (waitMs !== null && waitMs <= QUOTA_CD_BUCKET_MS && !saysBucket && code !== 402) return null;
+
+  // 4. Scope, then a reset estimate when the provider gave us none.
+  let scope = null;
+  for (const [s, re] of QUOTA_SCOPE_PATTERNS) {
+    if (re.test(text)) { scope = s; break; }
+  }
+  if (!scope) scope = code === 402 ? 'monthly' : 'daily';
+  if (resetAt === null) {
+    resetAt = scope === 'monthly' ? nextUtcMonthStart(now)
+      : scope === 'weekly' ? nextUtcWeekStart(now)
+      : nextUtcMidnight(now);
+  }
+
+  // Trust an explicit provider window up to the hard cap; cap our own guesses
+  // much tighter so a guess can never hide a model for weeks.
+  const capMs = waitMs !== null ? QUOTA_CD_HARD_CAP_MS : quotaMaxEstimateMs();
+  const until = Math.min(Math.max(resetAt, now + QUOTA_CD_MIN_MS), now + capMs);
+  const quotaKey = hdr?.get?.('x-ratelimit-limit') || hdr?.get?.('x-quota-limit') || null;
+  const reason = waitMs !== null
+    ? `${code} ${scope}_quota_exhausted (resets in ${Math.max(1, Math.round(waitMs / 60000))}m)`
+    : `${code} ${scope}_quota_exhausted`;
+  return { scope, quotaKey, resetAt: until, reason };
+}
+
+function trimQuotaCooldowns() {
+  const now = Date.now();
+  for (const [k, v] of quotaCooldowns) {
+    if (!v || Number(v.until) <= now) quotaCooldowns.delete(k);
+  }
+  if (quotaCooldowns.size > QUOTA_CD_MAX_ENTRIES) {
+    const oldest = [...quotaCooldowns.entries()].sort((a, b) => (a[1].at || 0) - (b[1].at || 0));
+    for (const [k] of oldest.slice(0, quotaCooldowns.size - QUOTA_CD_MAX_ENTRIES)) quotaCooldowns.delete(k);
+  }
+}
+
+function persistQuotaCooldowns(env) {
+  if (!env?.GATEWAY_KV) return;
+  try {
+    trimQuotaCooldowns();
+    const obj = {};
+    for (const [k, v] of quotaCooldowns) obj[k] = v;
+    kvWriteMaybe(env, QUOTA_CD_KV_KEY, JSON.stringify(obj));
+  } catch {}
+}
+
+// Park provider+model until `until` (epoch ms). Called when a response proves
+// the bucket is empty; cleared automatically at `until` or on the next success.
+export function recordQuotaExhaustion(env, { provider, model, scope = 'daily', quotaKey = null, resetAt, reason = '', status = 429, maxParkMs = null } = {}) {
+  const p = String(provider || '').trim();
+  const m = String(model || '').trim();
+  if (!p || !m || quotaConfig.quotaCooldownEnabled === false) return null;
+  const now = Date.now();
+  const requested = Number(resetAt) || now + QUOTA_CD_DEFAULT_MS;
+  const capMs = Number(maxParkMs) > 0 ? Math.min(Number(maxParkMs), QUOTA_CD_HARD_CAP_MS) : QUOTA_CD_HARD_CAP_MS;
+  const until = Math.min(Math.max(requested, now + QUOTA_CD_MIN_MS), now + capMs);
+  const k = `${p}::${m}`;
+  const prev = quotaCooldowns.get(k);
+  const live = prev && Number(prev.until) > now ? prev : null;
+  const entry = {
+    until,
+    scope: String(scope || 'daily'),
+    quotaKey: quotaKey ? String(quotaKey).slice(0, 64) : null,
+    reason: String(reason || '').slice(0, 160),
+    status: Number(status) || 429,
+    hits: (live && live.hits ? live.hits : 0) + 1,
+    firstAt: (live && live.firstAt) || now,
+    at: now
+  };
+  quotaCooldowns.set(k, entry);
+  trimQuotaCooldowns();
+  noteQuotaTransition(p, m, 'EXHAUSTED', entry.reason || 'quota_exhausted', entry.until);
+  // Only spend a KV write when the parking decision is new or got longer.
+  if (!live || entry.until > Number(live.until)) persistQuotaCooldowns(env);
+  return entry;
+}
+
+// Live entry for a parked model, or null. Expired entries are dropped here.
+export function getQuotaCooldown(provider, model) {
+  if (quotaConfig.quotaCooldownEnabled === false) return null;
+  const e = quotaCooldowns.get(`${provider}::${model}`);
+  if (!e) return null;
+  if (Number(e.until) <= Date.now()) {
+    quotaCooldowns.delete(`${provider}::${model}`);
+    return null;
+  }
+  return e;
+}
+
+export function isQuotaCooling(provider, model) {
+  return Boolean(getQuotaCooldown(provider, model));
+}
+
+export function getQuotaCooldowns() {
+  trimQuotaCooldowns();
+  const now = Date.now();
+  return [...quotaCooldowns.entries()].map(([key, e]) => {
+    const idx = key.indexOf('::');
+    return {
+      provider: idx > 0 ? key.slice(0, idx) : key,
+      model: idx > 0 ? key.slice(idx + 2) : '',
+      scope: e.scope,
+      reason: e.reason,
+      status: e.status,
+      hits: e.hits,
+      until: e.until,
+      remainingMs: Math.max(0, Number(e.until) - now),
+      remainingMin: Math.max(0, Math.ceil((Number(e.until) - now) / 60000)),
+      at: e.at
+    };
+  }).sort((a, b) => b.until - a.until);
+}
+
+async function persistQuotaCooldownsForce(env) {
+  if (!env?.GATEWAY_KV) return;
+  try {
+    trimQuotaCooldowns();
+    const obj = {};
+    for (const [k, v] of quotaCooldowns) obj[k] = v;
+    await env.GATEWAY_KV.put(QUOTA_CD_KV_KEY, JSON.stringify(obj));
+  } catch {}
+}
+
+export async function clearQuotaCooldown(env, provider, model) {
+  const had = quotaCooldowns.delete(`${provider}::${model}`);
+  if (had) {
+    noteQuotaTransition(String(provider || '').trim(), String(model || '').trim(), 'UNKNOWN', 'quota_cooldown_cleared', null);
+    await persistQuotaCooldownsForce(env);
+  }
+  return had;
+}
+
+export async function clearAllQuotaCooldowns(env) {
+  const n = quotaCooldowns.size;
+  const clearedKeys = [...quotaCooldowns.keys()];
+  quotaCooldowns.clear();
+  for (const k of clearedKeys) {
+    const idx = k.indexOf('::');
+    if (idx > 0) noteQuotaTransition(k.slice(0, idx), k.slice(idx + 2), 'UNKNOWN', 'quota_cooldown_cleared', null);
+  }
+  if (n && env?.GATEWAY_KV) {
+    try { await env.GATEWAY_KV.put(QUOTA_CD_KV_KEY, '{}'); } catch {}
+  }
+  return n;
+}
+
+// ── Normalized quota visibility ─────────────────────────────────────────────
+const quotaSignals = new Map();
+const quotaAccountSignals = new Map();
+const quotaLastKnownStatus = new Map();
+const quotaReportedStatus = new Map();
+const quotaVisibilityEvents = [];
+const QUOTA_VISIBILITY_EVENT_CAP = 200;
+let lastOfficialQuotaRefreshAt = 0;
+let officialQuotaRefreshInFlight = null;
+
+function quotaPct(remaining, limit) {
+  if (!Number.isFinite(Number(remaining)) || !Number.isFinite(Number(limit)) || Number(limit) <= 0) return null;
+  return Math.round((Number(remaining) / Number(limit)) * 1000) / 10;
+}
+
+function isoOrNull(ms) {
+  const n = Number(ms);
+  return Number.isFinite(n) && n > 0 ? new Date(n).toISOString() : null;
+}
+
+function noteQuotaTransition(provider, model, newStatus, reason, resetAt) {
+  const k = `${provider}::${model}`;
+  const oldStatus = quotaReportedStatus.get(k) || null;
+  quotaReportedStatus.set(k, newStatus);
+  if (newStatus !== 'ERROR') quotaLastKnownStatus.set(k, newStatus);
+  if (!oldStatus || oldStatus === newStatus) return null;
+  const ev = {
+    at: new Date().toISOString(),
+    provider,
+    model_id: model,
+    old_status: oldStatus,
+    new_status: newStatus,
+    reason: String(reason || '').slice(0, 160),
+    reset_at: isoOrNull(resetAt)
+  };
+  quotaVisibilityEvents.push(ev);
+  if (quotaVisibilityEvents.length > QUOTA_VISIBILITY_EVENT_CAP) {
+    quotaVisibilityEvents.splice(0, quotaVisibilityEvents.length - QUOTA_VISIBILITY_EVENT_CAP);
+  }
+  return ev;
+}
+
+export function getQuotaVisibilityEvents(limit = 50) {
+  const n = Math.max(1, Math.min(Number(limit) || 50, QUOTA_VISIBILITY_EVENT_CAP));
+  return quotaVisibilityEvents.slice(-n);
+}
+
+function upsertQuotaSignal(store, key, partial) {
+  const now = Date.now();
+  const prev = store.get(key) || {};
+  const next = {
+    ...prev,
+    ...partial,
+    last_checked: now
+  };
+  if (next.remaining === undefined) next.remaining = prev.remaining ?? null;
+  if (next.limit === undefined) next.limit = prev.limit ?? null;
+  if (next.used === undefined) next.used = prev.used ?? null;
+  if (next.reset_at === undefined) next.reset_at = prev.reset_at ?? null;
+  if (next.source === undefined) next.source = prev.source ?? null;
+  if (partial.error === undefined) next.error = prev.error ?? null;
+  next.percent_remaining = quotaPct(next.remaining, next.limit);
+  store.set(key, next);
+  return next;
+}
+
+function normalizeQuotaHeaders(headers) {
+  if (!headers || typeof headers.get !== 'function') return null;
+  const num = (...names) => {
+    for (const n of names) {
+      const v = headers.get(n);
+      if (v !== null && v !== undefined && v !== '') {
+        const x = Number(v);
+        if (Number.isFinite(x)) return x;
+      }
+    }
+    return null;
+  };
+  const remReq = num('x-ratelimit-remaining-requests', 'x-ratelimit-remaining', 'x-quota-remaining-requests');
+  const remTok = num('x-ratelimit-remaining-tokens', 'x-quota-remaining-tokens');
+  const limReq = num('x-ratelimit-limit-requests', 'x-ratelimit-limit', 'x-quota-limit-requests', 'x-quota-limit');
+  const limTok = num('x-ratelimit-limit-tokens', 'x-quota-limit-tokens');
+  let resetAt = null;
+  for (const k of ['x-ratelimit-reset-requests', 'x-ratelimit-reset-tokens', 'x-ratelimit-reset', 'x-quota-reset', 'retry-after', 'x-reset-after']) {
+    const parsed = parseResetAt(headers.get(k));
+    if (parsed && (!resetAt || parsed > resetAt)) resetAt = parsed;
+  }
+  if (remReq === null && remTok === null && limReq === null && limTok === null && resetAt === null) return null;
+  const useTok = remTok !== null && limTok !== null;
+  return {
+    remaining: useTok ? remTok : remReq,
+    limit: useTok ? limTok : limReq,
+    remainingRequests: remReq,
+    remainingTokens: remTok,
+    limitRequests: limReq,
+    limitTokens: limTok,
+    reset_at: resetAt
+  };
+}
+
+export function recordQuotaHeaders({ provider, model = '', headers } = {}) {
+  const p = String(provider || '').trim();
+  if (!p) return null;
+  const norm = normalizeQuotaHeaders(headers);
+  if (!norm) return null;
+  const m = String(model || '').trim();
+  return upsertQuotaSignal(quotaSignals, `${p}::${m}`, {
+    provider: p,
+    model_id: m,
+    remaining: norm.remaining,
+    limit: norm.limit,
+    reset_at: norm.reset_at,
+    source: 'headers',
+    error: null
+  });
+}
+
+export function recordOfficialQuota(provider, model, data = {}, source = 'official') {
+  const p = String(provider || '').trim();
+  if (!p) return null;
+  const m = String(model || '').trim();
+  const partial = {
+    provider: p,
+    model_id: m,
+    remaining: data.remaining !== undefined ? data.remaining : undefined,
+    limit: data.limit !== undefined ? data.limit : undefined,
+    used: data.used !== undefined ? data.used : undefined,
+    reset_at: data.reset_at !== undefined ? data.reset_at : undefined,
+    source,
+    error: data.error ? String(data.error).slice(0, 160) : null
+  };
+  if (m) return upsertQuotaSignal(quotaSignals, `${p}::${m}`, partial);
+  return upsertQuotaSignal(quotaAccountSignals, p, partial);
+}
+
+export async function fetchOfficialProviderQuota(provider, key, { fetchImpl = null, timeoutMs = null } = {}) {
+  const p = String(provider || '').trim().toLowerCase();
+  const timeout = Number(timeoutMs) > 0 ? Number(timeoutMs) : (Number(quotaConfig.quotaFetchTimeoutMs) || 5000);
+  const doFetch = fetchImpl || (typeof fetch === 'function' ? fetch : null);
+  if (p !== 'openrouter') return { provider: p, supported: false, ok: false };
+  if (!key || !doFetch) {
+    recordOfficialQuota(p, '', { error: 'no_key_or_fetch' });
+    return { provider: p, supported: true, ok: false, error: 'no_key_or_fetch' };
+  }
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, timeout) : null;
+  try {
+    const res = await doFetch('https://openrouter.ai/api/v1/auth/key', {
+      headers: { Authorization: `Bearer ${key}` },
+      signal: ctrl ? ctrl.signal : undefined
+    });
+    if (timer) clearTimeout(timer);
+    if (!res.ok) {
+      recordOfficialQuota(p, '', { error: `HTTP ${res.status}` });
+      return { provider: p, supported: true, ok: false, error: `HTTP ${res.status}` };
+    }
+    const json = await res.json().catch(() => null);
+    const d = json?.data || {};
+    const usage = Number.isFinite(Number(d.usage)) ? Number(d.usage) : null;
+    const limit = Number.isFinite(Number(d.limit)) && Number(d.limit) > 0 ? Number(d.limit) : null;
+    const resetSignal = d.rate_limit?.reset;
+    recordOfficialQuota(p, '', {
+      remaining: limit !== null && usage !== null ? Math.max(0, limit - usage) : null,
+      limit,
+      used: usage,
+      reset_at: parseResetAt(resetSignal) || (limit !== null && usage !== null && usage >= limit ? nextUtcMidnight() : null)
+    });
+    return { provider: p, supported: true, ok: true, usage, limit };
+  } catch (e) {
+    if (timer) clearTimeout(timer);
+    const msg = e?.name === 'AbortError' ? 'timeout' : String(e?.message || e).slice(0, 120);
+    recordOfficialQuota(p, '', { error: msg });
+    return { provider: p, supported: true, ok: false, error: msg };
+  }
+}
+
+export async function refreshProviderQuotas(entries = [], opts = {}) {
+  const byProvider = new Map();
+  for (const e of entries || []) {
+    const p = String(e?.provider || '').trim().toLowerCase();
+    if (p && !byProvider.has(p)) byProvider.set(p, e.key || null);
+  }
+  const results = await Promise.allSettled(
+    [...byProvider.entries()].map(([p, key]) => fetchOfficialProviderQuota(p, key, opts))
+  );
+  lastOfficialQuotaRefreshAt = Date.now();
+  return results.map((r, i) => {
+    const provider = [...byProvider.keys()][i];
+    return r.status === 'fulfilled'
+      ? r.value
+      : { provider, supported: false, ok: false, error: String(r.reason?.message || r.reason || 'fetch_failed') };
+  });
+}
+
+export function maybeRefreshProviderQuotas(entries = [], opts = {}) {
+  if (officialQuotaRefreshInFlight) return null;
+  const interval = Number(quotaConfig.quotaRefreshIntervalMs) || 60_000;
+  if (Date.now() - lastOfficialQuotaRefreshAt < interval) return null;
+  const p = refreshProviderQuotas(entries, opts)
+    .catch(() => [])
+    .finally(() => { if (officialQuotaRefreshInFlight === p) officialQuotaRefreshInFlight = null; });
+  officialQuotaRefreshInFlight = p;
+  return p;
+}
+
+export function getQuotaSignalSnapshot() {
+  return {
+    last_official_refresh_at: isoOrNull(lastOfficialQuotaRefreshAt),
+    signals: [...quotaSignals.values()].map(s => ({
+      provider: s.provider,
+      model_id: s.model_id,
+      remaining: s.remaining ?? null,
+      limit: s.limit ?? null,
+      used: s.used ?? null,
+      percent_remaining: s.percent_remaining ?? null,
+      reset_at: isoOrNull(s.reset_at),
+      last_checked: isoOrNull(s.last_checked),
+      source: s.source || null,
+      error: s.error || null
+    })),
+    account_signals: [...quotaAccountSignals.values()].map(s => ({
+      provider: s.provider,
+      remaining: s.remaining ?? null,
+      limit: s.limit ?? null,
+      used: s.used ?? null,
+      percent_remaining: s.percent_remaining ?? null,
+      reset_at: isoOrNull(s.reset_at),
+      last_checked: isoOrNull(s.last_checked),
+      source: s.source || null,
+      error: s.error || null
+    }))
+  };
+}
+
+function localUsageQuota(provider) {
+  const now = Date.now();
+  let percentRemaining = null;
+  let exhausted = null;
+  const b = quotaState.budgets?.providers?.[provider];
+  if (b) {
+    for (const w of ['daily', 'weekly', 'monthly']) {
+      const win = b[w];
+      if (!win || !(Number(win.limit) > 0)) continue;
+      const remaining = Math.max(0, Number(win.limit) - Number(win.used || 0));
+      const pct = quotaPct(remaining, win.limit);
+      if (pct !== null) percentRemaining = percentRemaining === null ? pct : Math.min(percentRemaining, pct);
+      if (remaining <= 0 && Number(win.resetAt) > now) {
+        if (!exhausted || Number(win.resetAt) < exhausted.resetAt) {
+          exhausted = { resetAt: Number(win.resetAt), reason: `local_${w}_budget_exhausted` };
+        }
+      }
+    }
+  }
+  if (!exhausted && String(provider).startsWith('workers_ai') && isWorkersAISoftCapped() && quotaConfig.enabled) {
+    exhausted = { resetAt: nextUtcMidnight(now), reason: 'workers_ai_neuron_soft_cap' };
+    percentRemaining = 0;
+  }
+  return { exhausted, percentRemaining };
+}
+
+export function getModelQuotaView(provider, model) {
+  const p = String(provider || '').trim();
+  const m = String(model || '').trim();
+  const now = Date.now();
+  const view = {
+    provider: p,
+    model_id: m,
+    status: 'UNKNOWN',
+    remaining: null,
+    limit: null,
+    used: null,
+    percent_remaining: null,
+    reset_at: null,
+    last_checked: null,
+    source: null,
+    error: null,
+    visible: true,
+    reason_hidden: null
+  };
+  if (!p || !m || quotaConfig.quotaVisibilityEnabled === false) return view;
+
+  const signal = quotaSignals.get(`${p}::${m}`) || quotaSignals.get(`${p}::`) || quotaAccountSignals.get(p) || null;
+  if (signal) {
+    view.remaining = signal.remaining ?? null;
+    view.limit = signal.limit ?? null;
+    view.used = signal.used ?? null;
+    view.percent_remaining = signal.percent_remaining ?? quotaPct(signal.remaining, signal.limit);
+    view.source = signal.source || null;
+    view.error = signal.error || null;
+    view.last_checked = isoOrNull(signal.last_checked);
+    if (view.error) view.status = 'ERROR';
+  }
+
+  const local = localUsageQuota(p);
+  const cd = getQuotaCooldown(p, m);
+  const resetPassed = signal && Number(signal.reset_at) > 0 && Number(signal.reset_at) <= now
+    && view.percent_remaining !== null && view.percent_remaining <= 0;
+
+  if (cd) {
+    view.status = 'EXHAUSTED';
+    view.remaining = 0;
+    view.percent_remaining = 0;
+    view.reset_at = isoOrNull(cd.until);
+    view.source = 'error_signal';
+    view.reason_hidden = 'quota_exhausted';
+    view.last_checked = isoOrNull(cd.at) || view.last_checked;
+  } else if (local.exhausted && quotaConfig.enabled) {
+    view.status = 'EXHAUSTED';
+    view.remaining = 0;
+    view.percent_remaining = 0;
+    view.reset_at = isoOrNull(local.exhausted.resetAt);
+    view.source = 'local_usage';
+    view.reason_hidden = local.exhausted.reason;
+  } else if (view.status !== 'ERROR') {
+    if (resetPassed) {
+      view.status = 'UNKNOWN';
+      view.percent_remaining = null;
+      view.reset_at = null;
+    } else if (view.percent_remaining !== null) {
+      view.status = view.percent_remaining <= 0 ? 'EXHAUSTED' : view.percent_remaining < 10 ? 'LOW' : 'AVAILABLE';
+      if (view.status === 'EXHAUSTED') view.reason_hidden = 'quota_exhausted';
+      view.reset_at = isoOrNull(signal?.reset_at);
+    } else if (local.percentRemaining !== null) {
+      view.percent_remaining = local.percentRemaining;
+      view.source = view.source || 'local_usage';
+      view.status = local.percentRemaining <= 0 ? 'EXHAUSTED' : local.percentRemaining < 10 ? 'LOW' : 'AVAILABLE';
+      if (view.status === 'EXHAUSTED') view.reason_hidden = 'local_usage_limit_reached';
+    }
+  }
+
+  const effective = view.status === 'ERROR'
+    ? (quotaLastKnownStatus.get(`${p}::${m}`) || 'UNKNOWN')
+    : view.status;
+  view.effective_status = effective;
+  view.visible = effective !== 'EXHAUSTED';
+  if (view.visible) view.reason_hidden = null;
+  noteQuotaTransition(p, m, view.status, view.reason_hidden || (view.status === 'ERROR' ? `fetch_error:${view.error || ''}` : view.status), view.reset_at ? Date.parse(view.reset_at) : null);
+  return view;
+}
+
+export function isModelQuotaVisible(provider, model) {
+  return getModelQuotaView(provider, model).visible;
+}
+
+const QUOTA_STATUS_RANK = { AVAILABLE: 0, LOW: 1, UNKNOWN: 2, ERROR: 2, EXHAUSTED: 3 };
+
+export function applyQuotaVisibility(entries = [], { includeHidden = false } = {}) {
+  const rank = (e) => QUOTA_STATUS_RANK[e.view?.status] ?? 2;
+  const sorted = entries
+    .map((e, i) => ({ e, i }))
+    .sort((a, b) => (rank(a.e) - rank(b.e)) || (a.i - b.i))
+    .map(x => x.e);
+  const hidden = sorted.filter(e => e.view && e.view.visible === false);
+  if (includeHidden) return { shown: sorted, hidden, fallbackUsed: false };
+  const shown = sorted.filter(e => !e.view || e.view.visible !== false);
+  if (shown.length === 0 && hidden.length > 0) {
+    const byReset = [...hidden].sort((a, b) => {
+      const ta = a.view?.reset_at ? Date.parse(a.view.reset_at) : Infinity;
+      const tb = b.view?.reset_at ? Date.parse(b.view.reset_at) : Infinity;
+      return ta - tb;
+    });
+    const fallback = byReset[0];
+    if (fallback.item) {
+      fallback.item.fallback_only = true;
+      fallback.item.reason_hidden = 'quota_exhausted_fallback_only_visible_model';
+    }
+    return { shown: [fallback], hidden: hidden.filter(e => e !== fallback), fallbackUsed: true };
+  }
+  return { shown, hidden, fallbackUsed: false };
+}
+
+// Park one key slot until `until` so pickAvailableKeys() stops offering an
+// account whose own bucket is spent. Wiped naturally when the day rolls over.
+export function restKeyUntil(env, provider, slotIndex, until) {
+  if (!provider || slotIndex === null || slotIndex === undefined) return 0;
+  const rec = getSlotRecord(provider, slotIndex);
+  const target = Math.min(Number(until) || 0, Date.now() + quotaMaxEstimateMs());
+  if (!target || target <= (rec.restUntil || 0)) return rec.restUntil || 0;
+  rec.restUntil = target;
+  if (env?.GATEWAY_KV) kvWriteMaybe(env, 'quota:v1', JSON.stringify(quotaState));
+  return rec.restUntil;
+}
+
+export async function clearProviderKeyRests(env, provider) {
+  const prefix = provider ? `${provider}#` : '';
+  let cleared = 0;
+  for (const [id, rec] of Object.entries(quotaState.providers || {})) {
+    if (id.startsWith(prefix) && rec && rec.restUntil) {
+      rec.restUntil = 0;
+      cleared += 1;
+    }
+  }
+  if (cleared && env?.GATEWAY_KV) {
+    try { await env.GATEWAY_KV.put('quota:v1', JSON.stringify(quotaState)); } catch {}
+  }
+  return cleared;
+}
+
 export function recordQuotaUsage(env, ctx, { provider, slotIndex, headers, usage, model }) {
   ensureCurrentDay();
 
@@ -996,6 +1664,11 @@ export function recordQuotaUsage(env, ctx, { provider, slotIndex, headers, usage
   }
 
   if (headers && typeof headers.get === 'function') {
+    try { recordQuotaHeaders({ provider, model: model || '', headers }); } catch {}
+    const limReqH = headers.get('x-ratelimit-limit-requests') || headers.get('x-ratelimit-limit');
+    const limTokH = headers.get('x-ratelimit-limit-tokens');
+    if (limReqH !== null && Number.isFinite(Number(limReqH))) rec.limitReq = Number(limReqH);
+    if (limTokH !== null && Number.isFinite(Number(limTokH))) rec.limitTok = Number(limTokH);
     const remReq = headers.get('x-ratelimit-remaining-requests');
     const remTok = headers.get('x-ratelimit-remaining-tokens');
     const resetReq = headers.get('x-ratelimit-reset-requests');
@@ -1022,17 +1695,134 @@ export function recordQuotaUsage(env, ctx, { provider, slotIndex, headers, usage
   }
 }
 
+// ── Query-aware extractive compaction ───────────────────────────────────────
+// Based on CPC (arXiv:2409.01227) and EffComp (arXiv:2611.02766): score each
+// line of an oversized turn by its overlap with the current request, keep the
+// head and tail verbatim, and fill the middle budget with the highest-scoring
+// lines in original order. Extractive (never rewrites text), so unlike
+// generative compressors (SCOPE, arXiv:2508.15813) it cannot hallucinate
+// content into the prompt. Falls back to plain head+tail when there is no
+// usable query or the text is one giant line.
+const COMPACT_STOP_WORDS = new Set([
+  'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'for', 'from', 'how', 'in',
+  'is', 'it', 'of', 'on', 'or', 'that', 'the', 'this', 'to', 'was', 'were',
+  'what', 'when', 'where', 'which', 'who', 'will', 'with', 'you', 'your',
+  'please', 'thanks', 'thank', 'just', 'like', 'make', 'need', 'want'
+]);
+
+export function queryTermsFromMessages(messages) {
+  if (!Array.isArray(messages)) return [];
+  const userTexts = [];
+  for (let i = messages.length - 1; i >= 0 && userTexts.length < 3; i--) {
+    const m = messages[i];
+    if (m?.role !== 'user') continue;
+    const text = typeof m.content === 'string'
+      ? m.content
+      : (Array.isArray(m.content) ? m.content.map(p => (typeof p === 'string' ? p : p?.text || '')).join(' ') : '');
+    if (text.trim()) userTexts.push(text);
+  }
+  const terms = new Set();
+  for (const text of userTexts) {
+    for (const tok of text.toLowerCase().match(/[a-z0-9][a-z0-9_.\-]{1,}/g) || []) {
+      if (tok.length > 2 && !COMPACT_STOP_WORDS.has(tok)) terms.add(tok);
+      if (terms.size >= 48) break;
+    }
+    if (terms.size >= 48) break;
+  }
+  return [...terms];
+}
+
+export function relevantExcerpt(text, queryTerms, { budgetChars = 900 } = {}) {
+  const str = String(text || '');
+  const budget = Math.max(200, Math.floor(Number(budgetChars) || 900));
+  if (str.length <= budget) return str;
+  const markerFor = (dropped) => `\n...[gateway compacted ${dropped} chars; kept lines most relevant to the current request]...\n`;
+  const headTail = () => {
+    const head = Math.ceil(budget * 0.65);
+    const tail = budget - head;
+    return `${str.slice(0, head)}${markerFor(str.length - budget)}${tail > 0 ? str.slice(-tail) : ''}`;
+  };
+  const terms = Array.isArray(queryTerms) ? queryTerms : [];
+  if (!terms.length) return headTail();
+  const lines = str.split('\n');
+  if (lines.length < 4 || lines.length > 12000) return headTail();
+
+  const termSet = new Set(terms);
+  const lineScore = (line) => {
+    const toks = line.toLowerCase().match(/[a-z0-9][a-z0-9_.\-]{1,}/g) || [];
+    if (!toks.length) return 0;
+    const counts = new Map();
+    for (const t of toks) if (termSet.has(t)) counts.set(t, (counts.get(t) || 0) + 1);
+    let s = 0;
+    for (const c of counts.values()) s += Math.min(c, 3);
+    return s;
+  };
+
+  const kept = new Array(lines.length).fill(false);
+  let used = 0;
+  const headBudget = Math.floor(budget * 0.3);
+  for (let i = 0; i < lines.length; i++) {
+    const len = lines[i].length + 1;
+    if (i > 0 && used + len > headBudget) break;
+    kept[i] = lines[i].length > 0;
+    used += len;
+    if (used >= headBudget) break;
+  }
+  const tailBudget = Math.floor(budget * 0.2);
+  let tailUsed = 0;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const len = lines[i].length + 1;
+    if (tailUsed > 0 && tailUsed + len > tailBudget) break;
+    kept[i] = lines[i].length > 0;
+    tailUsed += len;
+    if (tailUsed >= tailBudget) break;
+  }
+
+  const middle = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (kept[i]) continue;
+    const s = lineScore(lines[i]);
+    if (s > 0) middle.push({ i, s, len: lines[i].length + 1 });
+  }
+  middle.sort((a, b) => b.s - a.s || a.i - b.i);
+  let remaining = budget - used - tailUsed;
+  for (const cand of middle) {
+    if (remaining <= 0) break;
+    if (cand.len <= remaining) {
+      kept[cand.i] = true;
+      remaining -= cand.len;
+    }
+  }
+
+  const out = [];
+  let gapChars = 0;
+  const flushGap = () => {
+    if (gapChars > 0) { out.push(markerFor(gapChars).trim()); gapChars = 0; }
+  };
+  for (let i = 0; i < lines.length; i++) {
+    if (kept[i]) {
+      flushGap();
+      out.push(lines[i]);
+    } else {
+      gapChars += lines[i].length + 1;
+    }
+  }
+  flushGap();
+  return out.join('\n');
+}
+
 export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096) {
   let working = payload;
   let savedTokens = 0;
   let clampedMaxTokens = false;
   let compacted = false;
 
-  // 0. Output budget floor
-  const rawMax = working.max_tokens ?? working.max_completion_tokens;
+  // 0. Output budget floor + normalize max_completion_tokens / max_output_tokens into max_tokens
+  const rawMax = working.max_tokens ?? working.max_completion_tokens ?? working.max_output_tokens;
   const reqMax = rawMax !== undefined ? Number(rawMax) : 0;
+  const hasValidReqMax = Number.isFinite(reqMax) && reqMax > 0;
   const needsToolFloor = Boolean(intent?.hasTools) || ((group === 'agent' || group === 'coding') && (intent?.estimatedTokens || 0) > 1000);
-  if (!reqMax || !Number.isFinite(reqMax)) {
+  if (!hasValidReqMax) {
     const defaultMax = needsToolFloor ? Math.max(groupDefaultMax || 8192, 4096) : (groupDefaultMax || 4096);
     working = { ...working, max_tokens: defaultMax };
   } else if (needsToolFloor && reqMax < 4096) {
@@ -1040,6 +1830,8 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096) 
     if (working.max_completion_tokens !== undefined && Number(working.max_completion_tokens) < 4096) {
       delete working.max_completion_tokens;
     }
+  } else if (working.max_tokens === undefined) {
+    working = { ...working, max_tokens: Math.trunc(reqMax) };
   }
 
   if (!quotaConfig.enabled) {
@@ -1057,6 +1849,9 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096) 
 
     if (cap < curMax) {
       working = { ...working, max_tokens: cap };
+      if (working.max_completion_tokens !== undefined) {
+        working.max_completion_tokens = cap;
+      }
       clampedMaxTokens = true;
     }
   }
@@ -1066,10 +1861,11 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096) 
     const msgs = working.messages;
     const keepTail = 6;
     const cutoff = Math.max(1, msgs.length - keepTail);
+    const qTerms = queryTermsFromMessages(msgs);
     let charsSaved = 0;
     const nextMsgs = msgs.map((m, idx) => {
       if (idx > 0 && idx < cutoff && m.role === 'tool' && typeof m.content === 'string' && m.content.length > 1800) {
-        const compactedStr = `${m.content.slice(0, 600)}\n...[quota-saver compacted ${m.content.length - 900} chars from older tool turn]...\n${m.content.slice(-300)}`;
+        const compactedStr = relevantExcerpt(m.content, qTerms, { budgetChars: 900 });
         charsSaved += m.content.length - compactedStr.length;
         return { ...m, content: compactedStr };
       }
@@ -1095,12 +1891,13 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096) 
     const msgs = working.messages;
     const keepTail = 8;
     const cutoff = Math.max(1, msgs.length - keepTail);
+    const qTerms = queryTermsFromMessages(msgs);
     let deepSaved = 0;
     const deepNext = msgs.map((m, idx) => {
       if (idx >= cutoff) return m;
       if (idx === 0 && m.role === 'system') return m;
       if (m.role === 'tool' && typeof m.content === 'string' && m.content.length > 1200) {
-        const c = `${m.content.slice(0, 300)}\n...[quota-saver deep-compacted ${m.content.length - 500} chars]...\n${m.content.slice(-200)}`;
+        const c = relevantExcerpt(m.content, qTerms, { budgetChars: 500 });
         deepSaved += m.content.length - c.length;
         return { ...m, content: c };
       }
@@ -1109,7 +1906,7 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096) 
           ? m.content
           : (Array.isArray(m.content) ? m.content.map(p => (typeof p === 'string' ? p : p?.text || '')).join('') : '');
         if (text.length > 4000) {
-          const c = `${text.slice(0, 1500)}\n...[quota-saver deep-compacted ${text.length - 1900} chars]...\n${text.slice(-400)}`;
+          const c = relevantExcerpt(text, qTerms, { budgetChars: 1900 });
           deepSaved += text.length - c.length;
           return { ...m, content: c };
         }
@@ -1146,7 +1943,7 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096) 
         ? m.content
         : (Array.isArray(m.content) ? m.content.map(p => (typeof p === 'string' ? p : p?.text || '')).join('') : '');
       if (text.length > 6000) {
-        const c = `${text.slice(0, 3000)}\n...[quota-saver trimmed ${text.length - 3600} chars from oversized turn]...\n${text.slice(-600)}`;
+        const c = relevantExcerpt(text, queryTermsFromMessages(working.messages), { budgetChars: 3600 });
         hugeSaved += text.length - c.length;
         return { ...m, content: c };
       }
@@ -1281,11 +2078,11 @@ export function fitPayloadToContext(payload, maxContextTokens, opts = {}) {
       if (text.length < 2000) return m;
       const keep = Math.max(1200, Math.floor(text.length * ratio));
       if (keep >= text.length) return m;
-      // Keep head AND tail: for compaction transcripts the instruction and
-      // the most recent turns live at the end of the blob.
-      const headKeep = Math.ceil(keep * 0.5);
-      const tailKeep = keep - headKeep;
-      return { ...m, content: `${text.slice(0, headKeep)}\n...[gateway context fit truncated ${text.length - keep} chars]...\n${text.slice(-tailKeep)}` };
+      // Keep head AND tail plus the lines most relevant to the latest turns:
+      // for compaction transcripts the instruction and the most recent turns
+      // live at the end of the blob, and the answer usually hides mid-blob.
+      const c = relevantExcerpt(text, queryTermsFromMessages(payload.messages), { budgetChars: keep });
+      return { ...m, content: c };
     });
     const shrunkPayload = { ...candidate, messages: shrunk };
     if (estimatePayloadTokens(shrunkPayload) < est) candidate = shrunkPayload;
@@ -1332,6 +2129,13 @@ export function getQuotaSnapshot() {
     savedTokensEst: quotaState.savedTokensEst,
     compactedRequests: quotaState.compactedRequests,
     byProvider,
+    // Quota exhaustion cooldown: models parked until their bucket refills
+    quotaCooldowns: getQuotaCooldowns(),
+    quotaVisibility: {
+      signals: getQuotaSignalSnapshot(),
+      events: getQuotaVisibilityEvents(20)
+    },
+    quotaCooldownCount: quotaCooldowns.size,
     // PHASE 1
     predictedExhaustions: predictions,
     predictExhaustionEnabled: quotaConfig.predictExhaustionEnabled

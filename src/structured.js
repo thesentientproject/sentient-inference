@@ -29,21 +29,74 @@ export function extractJsonString(rawText) {
   }
 }
 
-function validateAgainstSchema(parsed, schema) {
-  if (!schema || typeof schema !== 'object') return { valid: true };
-  if (schema.type === 'object' && (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))) {
-    return { valid: false, reason: 'Expected JSON object' };
-  }
-  if (schema.type === 'array' && !Array.isArray(parsed)) {
-    return { valid: false, reason: 'Expected JSON array' };
-  }
-  if (Array.isArray(schema.required) && parsed && typeof parsed === 'object') {
-    const missing = schema.required.filter(k => !(k in parsed));
-    if (missing.length) {
-      return { valid: false, reason: `Missing required fields: ${missing.join(', ')}` };
+// Schema validation with actionable feedback (Self-Refine, arXiv:2303.17651):
+// `errors` are hard failures that trigger repair; `warnings` are soft schema
+// mismatches (declared property types, enums, bounds) reported back to the
+// caller and included in repair prompts, but they do not invalidate output
+// that satisfies the previous hard rules (root type + required fields).
+export function validateAgainstSchema(parsed, schema) {
+  const errors = [];
+  const warnings = [];
+  if (!schema || typeof schema !== 'object') return { valid: true, errors, warnings };
+
+  const typeOf = (v) => v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v;
+  const matchesType = (v, t) => {
+    switch (t) {
+      case 'object': return v !== null && typeof v === 'object' && !Array.isArray(v);
+      case 'array': return Array.isArray(v);
+      case 'string': return typeof v === 'string';
+      case 'number': return typeof v === 'number' && Number.isFinite(v);
+      case 'integer': return Number.isInteger(v);
+      case 'boolean': return typeof v === 'boolean';
+      default: return true;
     }
+  };
+
+  const walk = (value, sch, path, hard) => {
+    if (!sch || typeof sch !== 'object') return;
+    if (typeof sch.type === 'string' && !matchesType(value, sch.type)) {
+      (hard ? errors : warnings).push(`${path}: expected ${sch.type}, got ${typeOf(value)}`);
+      return;
+    }
+    if (Array.isArray(sch.enum) && !sch.enum.includes(value)) {
+      warnings.push(`${path}: value ${JSON.stringify(value)} is not one of ${JSON.stringify(sch.enum)}`);
+    }
+    if (typeof value === 'string') {
+      if (Number(sch.minLength) > 0 && value.length < sch.minLength) warnings.push(`${path}: shorter than minLength ${sch.minLength}`);
+      if (Number(sch.maxLength) > 0 && value.length > sch.maxLength) warnings.push(`${path}: longer than maxLength ${sch.maxLength}`);
+    }
+    if (typeof value === 'number') {
+      if (Number.isFinite(Number(sch.minimum)) && value < sch.minimum) warnings.push(`${path}: ${value} is below minimum ${sch.minimum}`);
+      if (Number.isFinite(Number(sch.maximum)) && value > sch.maximum) warnings.push(`${path}: ${value} is above maximum ${sch.maximum}`);
+    }
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      if (Array.isArray(sch.required)) {
+        const missing = sch.required.filter(k => !(k in value));
+        if (missing.length) {
+          const msg = `${path}: missing required field${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}`;
+          if (hard) errors.push(msg); else warnings.push(msg);
+        }
+      }
+      if (sch.properties && typeof sch.properties === 'object') {
+        for (const [key, propSchema] of Object.entries(sch.properties)) {
+          if (key in value) walk(value[key], propSchema, `${path}.${key}`, false);
+        }
+      }
+    }
+    if (Array.isArray(value) && sch.items && typeof sch.items === 'object') {
+      value.forEach((item, i) => walk(item, sch.items, `${path}[${i}]`, false));
+    }
+  };
+
+  walk(parsed, schema, '$', true);
+  // Preserve the historical messages for root-type failures.
+  if (errors.length && schema.type === 'object' && (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))) {
+    return { valid: false, errors: ['Expected JSON object'], warnings };
   }
-  return { valid: true };
+  if (errors.length && schema.type === 'array' && !Array.isArray(parsed)) {
+    return { valid: false, errors: ['Expected JSON array'], warnings };
+  }
+  return { valid: errors.length === 0, errors, warnings };
 }
 
 export async function executeStructuredJson({ env, ctx, payload, forcedGroup = null, sessionKey = null, schema = null, deadlineAt = null }) {
@@ -65,12 +118,14 @@ export async function executeStructuredJson({ env, ctx, payload, forcedGroup = n
 
   const rawContent = first.json?.choices?.[0]?.message?.content || '';
   const extracted = extractJsonString(rawContent);
+  let firstErrors = ['Output was not parseable as JSON'];
   if (extracted) {
     const check = validateAgainstSchema(extracted.parsed, schema);
     if (check.valid) {
       return {
         ...first,
         jsonStatus: 'VALIDATED',
+        ...(check.warnings?.length ? { jsonWarnings: check.warnings } : {}),
         parsed: extracted.parsed,
         json: {
           ...first.json,
@@ -81,43 +136,60 @@ export async function executeStructuredJson({ env, ctx, payload, forcedGroup = n
         }
       };
     }
+    if (check.errors?.length) firstErrors = [...check.errors, ...(check.warnings || [])];
   }
 
-  // Single automated repair pass if first model returned malformed JSON
-  const repairPayload = {
-    ...enrichedPayload,
-    temperature: 0,
-    messages: [
-      ...enrichedPayload.messages,
-      { role: 'assistant', content: rawContent },
-      { role: 'user', content: `Your previous output was not valid JSON matching the schema. Output ONLY valid raw JSON now.${schemaText}` }
-    ]
-  };
-
-  const second = await routeChatCompletion({ env, ctx, payload: repairPayload, forcedGroup: 'agent', sessionKey: null, deadlineAt: overallDeadlineAt });
-  if (!second.ok) return first;
-
-  const repairedContent = second.json?.choices?.[0]?.message?.content || '';
-  const extracted2 = extractJsonString(repairedContent);
-  if (extracted2 && validateAgainstSchema(extracted2.parsed, schema).valid) {
-    return {
-      ...second,
-      jsonStatus: 'REPAIRED',
-      parsed: extracted2.parsed,
-      json: {
-        ...second.json,
-        choices: [{
-          ...second.json.choices[0],
-          message: { ...second.json.choices[0].message, content: JSON.stringify(extracted2.parsed) }
-        }]
-      }
+  // Bounded feedback-repair loop (max 2): each attempt tells the model exactly
+  // which schema rules failed (Self-Refine style) instead of a generic retry.
+  let lastRaw = rawContent;
+  let lastErrors = firstErrors;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    if (attempt === 2 && Number.isFinite(overallDeadlineAt) && Date.now() > overallDeadlineAt - 5000) break;
+    const repairPayload = {
+      ...enrichedPayload,
+      temperature: 0,
+      messages: [
+        ...enrichedPayload.messages,
+        { role: 'assistant', content: lastRaw },
+        { role: 'user', content: `Your previous output was not valid JSON matching the schema. Errors:\n- ${lastErrors.join('\n- ')}\nOutput ONLY valid raw JSON now, fixing exactly those errors.${schemaText}` }
+      ]
     };
+
+    const second = await routeChatCompletion({ env, ctx, payload: repairPayload, forcedGroup: 'agent', sessionKey: null, deadlineAt: overallDeadlineAt });
+    if (!second.ok) return first;
+
+    const repairedContent = second.json?.choices?.[0]?.message?.content || '';
+    const extracted2 = extractJsonString(repairedContent);
+    if (extracted2) {
+      const check2 = validateAgainstSchema(extracted2.parsed, schema);
+      if (check2.valid) {
+        return {
+          ...second,
+          jsonStatus: 'REPAIRED',
+          ...(check2.warnings?.length ? { jsonWarnings: check2.warnings } : {}),
+          parsed: extracted2.parsed,
+          json: {
+            ...second.json,
+            choices: [{
+              ...second.json.choices[0],
+              message: { ...second.json.choices[0].message, content: JSON.stringify(extracted2.parsed) }
+            }]
+          }
+        };
+      }
+      lastErrors = [...(check2.errors || []), ...(check2.warnings || [])];
+      if (!lastErrors.length) lastErrors = ['Output still does not match the schema.'];
+    } else {
+      lastErrors = ['Output was not parseable as JSON'];
+    }
+    lastRaw = repairedContent;
   }
 
   return {
     ok: false,
     status: 422,
     group: first.group,
-    error: 'Upstream model output could not be parsed into valid JSON matching schema.'
+    error: 'Upstream model output could not be parsed into valid JSON matching schema.',
+    jsonErrors: lastErrors
   };
 }

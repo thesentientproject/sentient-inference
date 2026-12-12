@@ -116,6 +116,7 @@ export function normalizeInputTools(rawTools) {
   const usedSafeNames = new Set();
   const tools = [];
 
+  const descCap = flat.length > 80 ? 180 : 512;
   for (const item of flat) {
     const origName = String(item.name);
     let safeBase = origName.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60) || 'tool';
@@ -135,12 +136,55 @@ export function normalizeInputTools(rawTools) {
       type: 'function',
       function: {
         name: safeName,
-        description: String(item.description || '').slice(0, 1024),
+        description: String(item.description || '').slice(0, descCap),
         parameters: sanitizeToolSchema(item.parameters)
       }
     });
   }
   return { tools, forwardMap, reverseMap, allowedNames, normalizedLookup };
+}
+
+/**
+ * Selects up to `maxTools` tools while preserving core IDE/coding tools,
+ * tools referenced in conversation history, and tools matching recent user intent.
+ */
+export function selectToolsForProvider(tools, messages = [], maxTools = 128) {
+  if (!Array.isArray(tools) || !maxTools || tools.length <= maxTools) return tools;
+  const usedNames = new Set();
+  const recentTokens = new Set();
+  const msgs = Array.isArray(messages) ? messages : [];
+  for (const m of msgs) {
+    if (m?.role === 'tool' && m.name) usedNames.add(String(m.name));
+    if (Array.isArray(m?.tool_calls)) {
+      for (const tc of m.tool_calls) {
+        const n = tc?.function?.name || tc?.name;
+        if (n) usedNames.add(String(n));
+      }
+    }
+  }
+  for (const m of msgs.slice(-6)) {
+    const txt = typeof m?.content === 'string'
+      ? m.content
+      : (Array.isArray(m?.content) ? m.content.map(p => (typeof p?.text === 'string' ? p.text : '')).join(' ') : '');
+    for (const w of txt.toLowerCase().split(/[^a-z0-9_-]+/)) {
+      if (w.length >= 3) recentTokens.add(w);
+    }
+  }
+  const scored = tools.map((t, idx) => {
+    const name = String(t?.function?.name || '');
+    const lower = name.toLowerCase();
+    let score = 0;
+    if (usedNames.has(name)) score += 1000;
+    // Built-in core coding tools typically have short names without extension_/mcp_ prefixes
+    if (!/^(extension_|mcp_)/.test(lower)) score += 200;
+    for (const tok of lower.split(/[_-]+/)) {
+      if (tok.length >= 3 && recentTokens.has(tok)) score += 50;
+    }
+    return { t, idx, score };
+  });
+  scored.sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
+  const picked = scored.slice(0, maxTools).sort((a, b) => a.idx - b.idx).map(x => x.t);
+  return picked;
 }
 
 function resolveAllowedToolName(rawName, reverseMap, allowedNames, normalizedLookup) {
@@ -337,8 +381,8 @@ export function normalizeToolCallsInResponse(oai, reverseMap = null, hasTools = 
 
 const GEMINI_TYPES = new Set(['STRING', 'NUMBER', 'INTEGER', 'BOOLEAN', 'ARRAY', 'OBJECT']);
 
-function cleanSchemaForGemini(schema) {
-  const cleaned = sanitizeToolSchema(schema);
+function cleanSchemaForGemini(schema, alreadySanitized = false) {
+  const cleaned = alreadySanitized ? schema : sanitizeToolSchema(schema);
   if (!cleaned || typeof cleaned !== 'object') return { type: 'OBJECT', properties: {} };
   const copy = {};
   if (cleaned.type) {
@@ -354,7 +398,7 @@ function cleanSchemaForGemini(schema) {
   if (cleaned.properties && typeof cleaned.properties === 'object' && Object.keys(cleaned.properties).length > 0) {
     copy.properties = {};
     for (const [k, v] of Object.entries(cleaned.properties)) {
-      copy.properties[k] = cleanSchemaForGemini(v);
+      copy.properties[k] = cleanSchemaForGemini(v, alreadySanitized);
     }
     if (!copy.type) copy.type = 'OBJECT';
     if (Array.isArray(cleaned.required)) {
@@ -365,7 +409,7 @@ function cleanSchemaForGemini(schema) {
     // Gemini rejects OBJECT with empty properties unless omitted or given a dummy optional field
     copy.properties = {};
   }
-  if (cleaned.items) copy.items = cleanSchemaForGemini(cleaned.items);
+  if (cleaned.items) copy.items = cleanSchemaForGemini(cleaned.items, alreadySanitized);
   if (copy.type === 'ARRAY' && !copy.items) copy.items = { type: 'STRING' };
   if (!copy.type) copy.type = 'STRING';
   return copy;
@@ -530,6 +574,13 @@ function normalizeReasoningEffort(v) {
   return null;
 }
 
+export function resolveMaxTokens(payload) {
+  const raw = payload?.max_tokens ?? payload?.max_completion_tokens ?? payload?.max_output_tokens;
+  if (raw === undefined || raw === null) return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : undefined;
+}
+
 export function sanitizeOpenAIPayload(payload, model, providerMeta, toolCtx = null) {
   const ctxTools = toolCtx || normalizeInputTools(payload.tools);
   const usePolyfill = ctxTools.tools.length > 0 && (!providerMeta.supportsTools || payload._polyfillTools);
@@ -544,10 +595,8 @@ export function sanitizeOpenAIPayload(payload, model, providerMeta, toolCtx = nu
     stream: Boolean(payload.stream)
   };
 
-  if (payload.max_tokens !== undefined) out.max_tokens = payload.max_tokens;
-  if (payload.max_completion_tokens !== undefined && out.max_tokens === undefined) {
-    out.max_tokens = payload.max_completion_tokens;
-  }
+  const effMax = resolveMaxTokens(payload);
+  if (effMax !== undefined) out.max_tokens = effMax;
   if (!payload._stripOptional) {
     if (payload.temperature !== undefined && Number.isFinite(Number(payload.temperature))) {
       const maxTemp = providerMeta.baseUrl?.includes('mistral') ? 1 : 2;
@@ -585,7 +634,10 @@ export function sanitizeOpenAIPayload(payload, model, providerMeta, toolCtx = nu
   }
 
   if (!usePolyfill && ctxTools.tools.length) {
-    out.tools = ctxTools.tools;
+    const cappedTools = (providerMeta.maxTools && ctxTools.tools.length > providerMeta.maxTools)
+      ? selectToolsForProvider(ctxTools.tools, messages, providerMeta.maxTools)
+      : ctxTools.tools;
+    out.tools = cappedTools;
     if (payload.tool_choice !== undefined && !payload._stripOptional) {
       out.tool_choice = normalizeToolChoice(payload.tool_choice, ctxTools.forwardMap, 'openai');
     }
@@ -667,7 +719,8 @@ function openAIToGeminiRequest(payload, toolCtx = null) {
   }
 
   const generationConfig = {};
-  if (payload.max_tokens !== undefined) generationConfig.maxOutputTokens = payload.max_tokens;
+  const effMax = resolveMaxTokens(payload);
+  if (effMax !== undefined) generationConfig.maxOutputTokens = effMax;
   if (payload.temperature !== undefined) generationConfig.temperature = payload.temperature;
   if (payload.top_p !== undefined) generationConfig.topP = payload.top_p;
   if (Array.isArray(payload.stop)) generationConfig.stopSequences = payload.stop;
@@ -678,7 +731,7 @@ function openAIToGeminiRequest(payload, toolCtx = null) {
       functionDeclarations: ctxTools.tools.map(t => ({
         name: t.function.name,
         description: t.function.description || '',
-        parameters: cleanSchemaForGemini(t.function.parameters)
+        parameters: cleanSchemaForGemini(t.function.parameters, true)
       }))
     }];
     if (payload.tool_choice !== undefined && !payload._stripOptional) {
@@ -738,7 +791,7 @@ function geminiToOpenAIResponse(gem, model, reverseMap = null) {
   };
 }
 
-async function readWithKeepalive(reader, readState, encoder, controller, idleLimitMs = 90000) {
+async function readWithKeepalive(reader, readState, encoder, controller, idleLimitMs = 55000) {
   let silentMs = 0;
   while (true) {
     if (!readState.pending) readState.pending = reader.read();
@@ -1269,9 +1322,27 @@ async function verifyAndNormalizeSSEStream(upstreamReadable, model, providerName
   };
 
   const reader = upstreamReadable.getReader();
+  const makeAbortErr = () => {
+    const e = new Error('Aborted');
+    e.name = 'AbortError';
+    return e;
+  };
+  const readNext = async () => {
+    const sig = opts.signal;
+    if (!sig) return await reader.read();
+    if (sig.aborted) throw makeAbortErr();
+    return await new Promise((resolve, reject) => {
+      const onAbort = () => reject(makeAbortErr());
+      sig.addEventListener('abort', onAbort, { once: true });
+      reader.read().then(
+        res => { sig.removeEventListener('abort', onAbort); resolve(res); },
+        err => { sig.removeEventListener('abort', onAbort); reject(err); }
+      );
+    });
+  };
   try {
     while (!hasValidChunk && !preflightError) {
-      const { done, value } = await reader.read();
+      const { done, value } = await readNext();
       if (done) {
         if (buffer.trim()) {
           handleParsedLine(buffer, ev => initialEvents.push(ev));
@@ -1383,7 +1454,8 @@ function puterArgsFromPayload(payload, model, toolCtx = null) {
     messages: sanitizeMessagesForOpenAI(payload.messages, ctxTools.forwardMap),
     model
   };
-  if (payload.max_tokens !== undefined) args.max_tokens = payload.max_tokens;
+  const effMax = resolveMaxTokens(payload);
+  if (effMax !== undefined) args.max_tokens = effMax;
   if (payload.temperature !== undefined) args.temperature = payload.temperature;
   if (payload.top_p !== undefined) args.top_p = payload.top_p;
   if (Array.isArray(payload.stop)) args.stopSequences = payload.stop;
@@ -1742,7 +1814,8 @@ export async function callChatProvider({ env, provider, model, key, payload, sig
     hasTools,
     reverseMap: toolCtx.reverseMap,
     allowedNames: toolCtx.allowedNames,
-    normalizedLookup: toolCtx.normalizedLookup
+    normalizedLookup: toolCtx.normalizedLookup,
+    signal
   };
 
   if (meta.protocol === 'puter') {
@@ -1752,22 +1825,46 @@ export async function callChatProvider({ env, provider, model, key, payload, sig
   if (meta.protocol === 'workers-ai') {
     if (!env?.AI) return { ok: false, status: 503, error: 'Workers AI binding not configured' };
     const usePolyfill = hasTools && Boolean(payload._polyfillTools);
+    const workersTools = (meta.maxTools && toolCtx.tools.length > meta.maxTools)
+      ? selectToolsForProvider(toolCtx.tools, payload.messages, meta.maxTools)
+      : toolCtx.tools;
     let cleanMessages = sanitizeMessagesForOpenAI(payload.messages, toolCtx.forwardMap);
-    if (usePolyfill) cleanMessages = buildToolPolyfillMessages(cleanMessages, toolCtx.tools);
+    if (usePolyfill) cleanMessages = buildToolPolyfillMessages(cleanMessages, workersTools);
     const aiInput = {
       messages: cleanMessages,
-      stream: Boolean(payload.stream)
+      stream: Boolean(payload.stream),
+      // Workers AI defaults to max_tokens=256 when omitted; always forward an explicit budget.
+      max_tokens: resolveMaxTokens(payload) ?? 4096
     };
-    if (payload.max_tokens !== undefined) aiInput.max_tokens = payload.max_tokens;
     if (!payload._stripOptional) {
       if (payload.temperature !== undefined) aiInput.temperature = payload.temperature;
     }
     if (!usePolyfill && hasTools) {
-      aiInput.tools = toolCtx.tools;
+      aiInput.tools = workersTools;
     }
 
     try {
-      const out = await env.AI.run(model, aiInput);
+      const raceAbort = (p) => {
+        if (!signal) return p;
+        if (signal.aborted) {
+          const e = new Error('Aborted');
+          e.name = 'AbortError';
+          return Promise.reject(e);
+        }
+        return new Promise((resolve, reject) => {
+          const onAbort = () => {
+            const e = new Error('Aborted');
+            e.name = 'AbortError';
+            reject(e);
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+          p.then(
+            v => { signal.removeEventListener('abort', onAbort); resolve(v); },
+            e => { signal.removeEventListener('abort', onAbort); reject(e); }
+          );
+        });
+      };
+      const out = await raceAbort(env.AI.run(model, aiInput));
       if (payload.stream && out instanceof ReadableStream) {
         const verified = await verifyAndNormalizeSSEStream(out, model, provider, sseOpts);
         if (!verified.ok) return verified;
@@ -1818,6 +1915,7 @@ export async function callChatProvider({ env, provider, model, key, payload, sig
         }, toolCtx.reverseMap, hasTools)
       };
     } catch (err) {
+      if (err?.name === 'AbortError') throw err;
       return { ok: false, status: 502, error: err?.message || 'Workers AI execution error' };
     }
   }
@@ -1869,7 +1967,19 @@ export async function callChatProvider({ env, provider, model, key, payload, sig
     'Content-Type': 'application/json',
     ...(meta.extraHeaders || {})
   };
-  if (!meta.keyless) {
+  if (meta.baseUrl?.includes('opencode.ai') && !headers['x-opencode-session']) {
+    let h = 0x811c9dc5;
+    const seed = String(key || 'gw');
+    for (let i = 0; i < seed.length; i++) {
+      h ^= seed.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    const hex = (h >>> 0).toString(16).padStart(8, '0');
+    headers['x-opencode-session'] = `${hex}-4000-8000-a000-${hex}0000`;
+  }
+  // Send auth whenever a real key is in hand; the 'keyless' sentinel (and
+  // missing keys) means genuinely unauthenticated keyless access.
+  if (key && key !== 'keyless') {
     headers.Authorization = `Bearer ${key}`;
   }
 
@@ -1933,6 +2043,11 @@ export async function callChatProvider({ env, provider, model, key, payload, sig
   if (json._hallucinatedToolError) {
     return { ok: false, status: 422, error: `${provider}: ${json._hallucinatedToolError}`, headers: res.headers };
   }
+  const replyTxt = String(json?.choices?.[0]?.message?.content || '');
+  if (replyTxt.length > 0 && replyTxt.length < 400 && !json?.choices?.[0]?.message?.tool_calls?.length
+    && /(insufficient\s+credits|not\s+enough\s+credits|upgrade\s+your\s+plan|top\s*up\s+your\s+(?:account|balance)|credit\s+balance\s+(?:is\s+)?exhausted)/i.test(replyTxt)) {
+    return { ok: false, status: 402, error: `${provider}: ${replyTxt.slice(0, 180)}`, headers: res.headers };
+  }
   return {
     ok: true,
     status: 200,
@@ -1948,11 +2063,17 @@ export async function callImageProvider({ env, provider, model, key, prompt, siz
 
   if (meta.protocol === 'workers-ai-image') {
     if (!env?.AI) return { ok: false, status: 503, error: 'Workers AI binding not configured' };
+    const [wRaw, hRaw] = String(size).split('x');
+    const clampDim = (v) => Math.max(256, Math.min(2048, Number(v) || 1024));
+    const width = clampDim(wRaw);
+    const height = clampDim(hRaw);
     try {
       let runInput = { prompt };
       if (model.includes('flux-2')) {
         const form = new FormData();
         form.append('prompt', prompt);
+        form.append('width', String(width));
+        form.append('height', String(height));
         const formReq = new Request('http://internal', { method: 'POST', body: form });
         runInput = {
           multipart: {
@@ -1989,7 +2110,19 @@ export async function callImageProvider({ env, provider, model, key, prompt, siz
         }
       };
     } catch (err) {
-      return { ok: false, status: 502, error: err?.message || 'Workers AI image generation error' };
+      const msg = err?.message || 'Workers AI image generation error';
+      // Workers AI enforces a per-account daily free neuron allocation. Report
+      // it as a quota error so the router/app can show an honest message and
+      // try another provider instead of a generic 502.
+      if (/daily free allocation|neurons/i.test(msg)) {
+        return {
+          ok: false,
+          status: 429,
+          code: 'free_daily_quota_exhausted',
+          error: `Workers AI daily free neuron allocation exhausted: ${msg}`
+        };
+      }
+      return { ok: false, status: 502, error: msg };
     }
   }
 
@@ -2030,15 +2163,42 @@ export async function callImageProvider({ env, provider, model, key, prompt, siz
   }
 
   if (meta.protocol === 'pollinations-image') {
+    const keyed = Boolean(key && key !== 'keyless');
     const [wRaw, hRaw] = String(size).split('x');
     const width = Number(wRaw) || 1024;
     const height = Number(hRaw) || 1024;
     const seed = Math.floor(Math.random() * 1_000_000);
-    const imageUrl = `${meta.baseUrl}/prompt/${encodeURIComponent(prompt)}?width=${width}&height=${height}&model=${encodeURIComponent(model)}&seed=${seed}&nologo=true`;
-    const res = await fetch(imageUrl, { signal });
-    if (!res.ok) {
-      return { ok: false, status: res.status, error: await res.text(), headers: res.headers };
+
+    if (keyed) {
+      // Official keyed Pollinations API. `POLLINATIONS_KEYS` + Cloudflare KV
+      // key `pollinations`; secret keys are sent only in Authorization.
+      const keyedModel = model === 'sana' ? 'black-forest-labs/flux.1-schnell' : model;
+      const res = await fetch('https://gen.pollinations.ai/v1/images/generations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        body: JSON.stringify({
+          model: keyedModel,
+          prompt,
+          size: `${width}x${height}`,
+          n: 1,
+          response_format: 'b64_json'
+        }),
+        signal
+      });
+      if (!res.ok) return { ok: false, status: res.status, error: await res.text(), headers: res.headers };
+      const json = await res.json();
+      if (json?.error) return { ok: false, status: 502, error: JSON.stringify(json.error).slice(0, 500), headers: res.headers };
+      json.model = json.model || keyedModel;
+      json.provider = json.provider || 'pollinations_image';
+      return { ok: true, status: 200, json };
     }
+
+    // Classic keyless API: one Sana, JPEG + Pollinations logo, at most 768×768
+    // total area, 45 s per IP. `model`, `nologo`, `enhance` aren't supported.
+    const classicModel = 'sana';
+    const imageUrl = `${meta.baseUrl}/prompt/${encodeURIComponent(prompt)}?width=${width}&height=${height}&model=${encodeURIComponent(classicModel)}&seed=${seed}&nologo=true`;
+    const res = await fetch(imageUrl, { signal });
+    if (!res.ok) return { ok: false, status: res.status, error: await res.text(), headers: res.headers };
     const buf = await res.arrayBuffer();
     const b64 = bytesToBase64(new Uint8Array(buf));
     return {
@@ -2046,8 +2206,8 @@ export async function callImageProvider({ env, provider, model, key, prompt, siz
       status: 200,
       json: {
         created: Math.floor(Date.now() / 1000),
-        model,
-        provider,
+        model: classicModel,
+        provider: 'pollinations_image',
         data: [{
           url: imageUrl,
           b64_json: b64,
@@ -2209,6 +2369,34 @@ export async function callAudioTranscription({ env, provider, model, key, formDa
   return { ok: false, status: 400, error: `Unsupported audio protocol: ${meta.protocol}` };
 }
 
+function pcmToWav(pcm, rate = 24000) {
+  const channels = 1;
+  const bits = 16;
+  const data = pcm instanceof Uint8Array ? pcm : new Uint8Array(pcm || []);
+  const header = new ArrayBuffer(44);
+  const view = new DataView(header);
+  const write = (offset, text) => {
+    for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
+  };
+  write(0, 'RIFF');
+  view.setUint32(4, 36 + data.length, true);
+  write(8, 'WAVE');
+  write(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, channels, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, Math.round(rate * channels * bits / 8), true);
+  view.setUint16(32, Math.round(channels * bits / 8), true);
+  view.setUint16(34, bits, true);
+  write(36, 'data');
+  view.setUint32(40, data.length, true);
+  const out = new Uint8Array(44 + data.length);
+  out.set(new Uint8Array(header), 0);
+  out.set(data, 44);
+  return out;
+}
+
 export async function callTTSProvider({ env, provider, model, key, input, voice = 'autumn', signal }) {
   const meta = getProviderMeta(provider);
   if (!meta) throw new Error(`Unknown TTS provider: ${provider}`);
@@ -2231,6 +2419,47 @@ export async function callTTSProvider({ env, provider, model, key, input, voice 
     } catch (err) {
       return { ok: false, status: 502, error: err?.message || 'Workers AI TTS error' };
     }
+  }
+
+  if (meta.protocol === 'gemini-tts') {
+    const modelName = String(model || '').replace(/^models\//, '');
+    const voices = {
+      autumn: 'Kore',
+      diana: 'Aoede',
+      hannah: 'Leda',
+      austin: 'Puck',
+      daniel: 'Charon',
+      troy: 'Orus'
+    };
+    const voiceName = voices[String(voice || '').toLowerCase()] || 'Kore';
+    const res = await fetch(`${meta.baseUrl}/models/${modelName}:generateContent?key=${encodeURIComponent(key)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: String(input || '') }] }],
+        generationConfig: {
+          responseModalities: ['AUDIO'],
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } }
+        }
+      }),
+      signal
+    });
+    if (!res.ok) {
+      return { ok: false, status: res.status, error: await res.text() };
+    }
+    const json = await res.json();
+    const part = (json?.candidates?.[0]?.content?.parts || []).find((p) => p?.inlineData?.data);
+    if (!part) {
+      const blocked = json?.promptFeedback?.blockReason || json?.candidates?.[0]?.finishReason;
+      return { ok: false, status: 502, error: `Gemini TTS returned no audio${blocked ? ` (${blocked})` : ''}` };
+    }
+    const mime = String(part.inlineData.mimeType || 'audio/wav');
+    const bytes = Uint8Array.from(atob(part.inlineData.data), (c) => c.charCodeAt(0));
+    if (/l16|pcm/i.test(mime)) {
+      const rate = Number((mime.match(/rate=(\d+)/) || [])[1] || 24000);
+      return { ok: true, status: 200, body: pcmToWav(bytes, rate), contentType: 'audio/wav' };
+    }
+    return { ok: true, status: 200, body: bytes, contentType: mime || 'audio/wav' };
   }
 
   if (meta.protocol === 'groq-tts') {

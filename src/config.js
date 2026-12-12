@@ -7,11 +7,13 @@ export const FREE_ONLY_PRINCIPLE = Object.freeze({
   id: 'free_ai_only_v1',
   immutable: true,
   name: '100% Free AI for Free Use',
-  policy: 'Constant and never-changing principle: route and expose ONLY verified free models. Block paid-only providers and hide all paid or unsubscribed models when no active free tier or valid subscription key is found.',
-  blockedPaidProviders: ['puter'],
-  requireFreeTagProviders: ['openrouter', 'xkiro'],
+  policy: 'Constant and never-changing principle: route and expose ONLY verified free models. Block paid-only or card-required providers and hide all paid, premium, or unsubscribed models when no active free tier or valid free key is found.',
+  blockedPaidProviders: ['puter', 'sail', 'blockrun'],
+  requireFreeTagProviders: ['openrouter', 'xkiro', 'routeway', 'kenari', 'lucidity', 'orcarouter', 'bazaarlink'],
   hideUnsubscribedProviders: true
 });
+
+export const NON_CHAT_MODEL_RE = /whisper|embed|rerank|guard|pii|tts|transcribe|orpheus|detector|robotics|computer-use|deep-research|lyria|audio|antigravity|decision|genie|(?:-|_)live\b|live-translate|bidi|^aqa$/i;
 
 export const CUSTOM_PROVIDER_REGISTRY = {};
 
@@ -32,13 +34,50 @@ export function getAllProvidersMeta() {
   return { ...PROVIDER_META, ...CUSTOM_PROVIDER_REGISTRY };
 }
 
+// Explicit $0-cost allowlists for mixed free+paid hubs (verified against freellmapi / models.dev).
+const OPENCODE_FREE_MODELS = new Set(['big-pickle', 'grok-code']);
+const KILO_FREE_MODELS = new Set([
+  'openrouter/auto', 'openrouter/free', 'openrouter/pareto-code',
+  'kilo-auto/free', 'recursive/flint-v1.1', 'subquadratic/subq-savant-1.4',
+  'meta/muse-ember-1.1', 'scaledown/toolcall'
+]);
+const FREE_SUFFIX_ONLY_PROVIDERS = new Set(['xkiro', 'routeway', 'kenari', 'lucidity', 'orcarouter', 'bazaarlink']);
+const STRICT_ALLOWLIST_FREE = {
+  llmkiwi: new Set(['auto', 'hrllm']),
+  freeinference: new Set(['qwen3.6-35b', 'deepseek-v4-flash']),
+  zhipu: new Set(['glm-4.7-flash', 'glm-4.5-flash', 'glm-4.6v-flash']),
+  siliconflow: new Set([
+    'qwen/qwen2.5-7b-instruct', 'qwen/qwen2.5-coder-7b-instruct',
+    'qwen/qwen3-8b', 'thudm/glm-4-9b-chat',
+    'deepseek-ai/deepseek-r1-distill-qwen-7b'
+  ]),
+  kiosapi: new Set(['meta/llama-3.1-8b', 'qwen/qwen3-30b', 'zai/glm-4.7-flash', 'google/gemma-4-26b', 'aisingapore/sea-lion-27b']),
+  nabh: new Set(),
+  plugsky: new Set(),
+  llmtr: new Set(),
+  apinex: new Set(),
+  gizmo: new Set(),
+  silvr: new Set(),
+  router9: new Set(),
+  septor: new Set(),
+  clod: new Set(),
+  zro: new Set()
+};
+
 export function isFreeOnlyBlockedCandidate(provider, model = '') {
   const p = String(provider || '').trim().toLowerCase();
   const m = String(model || '').trim().toLowerCase();
   if (!p) return true;
-  if (p === 'puter') return true;
+  if (FREE_ONLY_PRINCIPLE.blockedPaidProviders.includes(p)) return true;
   if (p === 'openrouter' && m && m !== 'openrouter/free' && !m.endsWith(':free')) return true;
-  if (p === 'xkiro' && m && !m.endsWith(':free')) return true;
+  if (FREE_SUFFIX_ONLY_PROVIDERS.has(p) && m && !m.endsWith(':free') && !m.endsWith('-free') && !m.endsWith('/free')) return true;
+  if (p === 'opencode' && m && !OPENCODE_FREE_MODELS.has(m) && !m.endsWith('-free') && !m.endsWith(':free')) return true;
+  if (p === 'kilo' && m && !KILO_FREE_MODELS.has(m) && !m.endsWith(':free') && !m.endsWith('-free')) return true;
+  if (m && Object.prototype.hasOwnProperty.call(STRICT_ALLOWLIST_FREE, p)) {
+    if (m.endsWith(':free') || m.endsWith('-free') || m.endsWith('/free')) return false;
+    if (p === 'zro' && m.includes('deepseek')) return false;
+    if (!STRICT_ALLOWLIST_FREE[p].has(m)) return true;
+  }
   return false;
 }
 
@@ -100,6 +139,11 @@ export const GROUPS = {
       { provider: 'nvidia', model: 'nvidia/nemotron-3.5-lightning-30b-a3b' },
       { provider: 'workers_ai', model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast' },
       { provider: 'freemodel', model: 'glm-5.3-flash' },
+      { provider: 'opencode', model: 'deepseek-v4.1-flash-free' },
+      { provider: 'ovh', model: 'Meta-Llama-3_3-70B-Instruct' },
+      { provider: 'ovh', model: 'Qwen3.8-27B' },
+      { provider: 'kilo', model: 'meta/muse-ember-1.1:free' },
+      { provider: 'kilo', model: 'google/gemma-4-31b-it:free' },
       { provider: 'pollinations_text', model: 'openai-fast' }
     ]
   },
@@ -120,6 +164,11 @@ export const GROUPS = {
       { provider: 'xkiro', model: 'qwen/qwen3.8-max:free' },
       { provider: 'workers_ai', model: '@cf/zai-org/glm-5.3' },
       { provider: 'freemodel', model: 'deepseek-v4.1-flash-1017' },
+      { provider: 'opencode', model: 'big-pickle' },
+      { provider: 'opencode', model: 'deepseek-v4.1-flash-free' },
+      { provider: 'ovh', model: 'gpt-oss-120b' },
+      { provider: 'ovh', model: 'DeepSeek-V4.1-Flash-1017' },
+      { provider: 'kilo', model: 'kilo-auto/free' },
       { provider: 'openrouter', model: 'openrouter/free' }
     ]
   },
@@ -142,6 +191,14 @@ export const GROUPS = {
       { provider: 'xkiro', model: 'qwen/qwen3-coder-plus:free' },
       { provider: 'nvidia', model: 'nvidia/nemotron-3.5-lightning-30b-a3b' },
       { provider: 'freemodel', model: 'deepseek-v4.1-flash-1017' },
+      { provider: 'opencode', model: 'big-pickle' },
+      { provider: 'opencode', model: 'deepseek-v4.1-flash-free' },
+      { provider: 'opencode', model: 'nemotron-3.5-super-vl-free' },
+      { provider: 'opencode', model: 'hy4-flash-free' },
+      { provider: 'ovh', model: 'gpt-oss-120b' },
+      { provider: 'ovh', model: 'DeepSeek-V4.1-Flash-1017' },
+      { provider: 'ovh', model: 'qwen3.6-35b-a3b' },
+      { provider: 'kilo', model: 'kilo-auto/free' },
       { provider: 'workers_ai', model: '@cf/qwen/qwen2.5-coder-32b-instruct' },
       { provider: 'openrouter', model: 'openrouter/free' }
     ]
@@ -161,6 +218,8 @@ export const GROUPS = {
       { provider: 'openrouter', model: 'nvidia/nemotron-3.5-lightning:free' },
       { provider: 'nvidia', model: 'nvidia/nemotron-3.5-lightning-30b-a3b' },
       { provider: 'gemini', model: 'gemini-3.5-flash-lite' },
+      { provider: 'ovh', model: 'Meta-Llama-3_3-70B-Instruct' },
+      { provider: 'ovh', model: 'gpt-oss-20b' },
       { provider: 'workers_ai', model: '@cf/google/gemma-4-26b-a4b-it' },
       { provider: 'freemodel', model: 'glm-5.3-flash' },
       { provider: 'pollinations_text', model: 'openai-fast' }
@@ -185,13 +244,24 @@ export const GROUPS = {
   pics: {
     id: 'pics',
     title: 'Image Generation (Pics)',
-    description: 'Text-to-image generation routed across Cloudflare Workers AI FLUX, Gemini Image, and Pollinations.',
+    description: 'Text-to-image generation routed across Cloudflare Workers AI (free daily neurons), Gemini Image, and Pollinations.',
+    // Workers AI is billed in neurons against a 10,000/day free account
+    // allocation shared with text models. Approx cost at 1024x1024 (official
+    // Cloudflare model pricing): klein-4b ~126, flux-1-schnell ~58,
+    // klein-9b ~1364, flux-2-dev ~1500+, phoenix ~2400, lucid-origin ~2600.
+    // Cheap models are first so auto routing lasts the day (~80 or ~170
+    // images); expensive/high-quality models stay selectable by exact id
+    // (`"model": "@cf/leonardo/lucid-origin"`) for ~3-7 images.
     candidates: [
-      { provider: 'workers_ai_image', model: '@cf/black-forest-labs/flux-1-schnell' },
+      { provider: 'workers_ai_image', model: '@cf/black-forest-labs/flux-2-klein-4b' },
       { provider: 'workers_ai_image', model: '@cf/black-forest-labs/flux-2-klein-9b' },
+      { provider: 'workers_ai_image', model: '@cf/black-forest-labs/flux-1-schnell' },
+      { provider: 'workers_ai_image', model: '@cf/black-forest-labs/flux-2-dev' },
+      { provider: 'workers_ai_image', model: '@cf/leonardo/lucid-origin' },
+      { provider: 'workers_ai_image', model: '@cf/leonardo/phoenix-1.0' },
       { provider: 'gemini_image', model: 'gemini-3.1-flash-image' },
       { provider: 'gemini_image', model: 'gemini-2.5-flash-image' },
-      { provider: 'pollinations_image', model: 'sana' }
+      { provider: 'pollinations_image', model: 'black-forest-labs/flux.1-schnell' }
     ]
   },
 
@@ -269,6 +339,8 @@ export const VISION_CANDIDATES = [
   { provider: 'gemini', model: 'gemini-3.5-flash-lite' },
   { provider: 'openrouter', model: 'nvidia/nemotron-3.5-super-vl:free' },
   { provider: 'nvidia', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b' },
+  { provider: 'ovh', model: 'Qwen2.5-VL-72B-Instruct' },
+  { provider: 'ovh', model: 'qwen3-vl-30b-a3b' },
   { provider: 'workers_ai', model: '@cf/meta/llama-3.2-11b-vision-instruct' },
   { provider: 'cohere', model: 'command-a-vision-07-2025' }
 ];
@@ -285,6 +357,8 @@ export const AUDIO_CANDIDATES = [
 ];
 
 export const TTS_CANDIDATES = [
+  { provider: 'gemini_tts', model: 'gemini-3.8-flash-tts' },
+  { provider: 'gemini_tts', model: 'gemini-2.5-flash-preview-tts' },
   { provider: 'workers_ai_tts', model: '@cf/deepgram/aura-2-es' },
   { provider: 'groq_tts', model: 'canopylabs/orpheus-v1-english' }
 ];
@@ -331,7 +405,7 @@ export function getModelMaxContext(provider, model = '') {
     if (m.includes('qwen2.5-coder') || m.includes('llama-4')) return 128_000;
     return 32_768;
   }
-  if (provider === 'groq' || provider === 'openrouter' || provider === 'xkiro' || provider === 'nvidia' || provider === 'cohere' || provider === 'freemodel' || provider === 'puter') {
+  if (provider === 'groq' || provider === 'openrouter' || provider === 'xkiro' || provider === 'nvidia' || provider === 'cohere' || provider === 'freemodel' || provider === 'ovh' || provider === 'ollama' || provider === 'siliconflow' || provider === 'modelscope' || provider === 'zhipu' || provider === 'reka' || provider === 'typhoon' || provider === 'iteracompute' || provider === 'routeway' || provider === 'orcarouter' || provider === 'bazaarlink' || provider === 'llm7') {
     return 128_000;
   }
   if (provider === 'github') return 128_000;
@@ -379,7 +453,8 @@ export const PROVIDER_META = {
     bindingKey: 'AI',
     supportsTools: true,
     supportsReasoningEffort: true,
-    timeoutMs: 60000
+    maxTools: 64,
+    timeoutMs: 25000
   },
   workers_ai_image: {
     label: 'Cloudflare Workers AI Image (FLUX)',
@@ -394,6 +469,7 @@ export const PROVIDER_META = {
     envKey: 'GROQ_KEYS',
     supportsTools: true,
     supportsReasoningEffort: true,
+    maxTools: 128,
     timeoutMs: 60000
   },
   gemini: {
@@ -435,7 +511,8 @@ export const PROVIDER_META = {
     baseUrl: 'https://integrate.api.nvidia.com/v1',
     envKey: 'NVIDIA_KEYS',
     supportsTools: true,
-    timeoutMs: 6000
+    maxTools: 128,
+    timeoutMs: 15000
   },
   mistral: {
     label: 'Mistral / Codestral',
@@ -443,6 +520,7 @@ export const PROVIDER_META = {
     baseUrl: 'https://api.mistral.ai/v1',
     envKey: 'MISTRAL_KEYS',
     supportsTools: true,
+    maxTools: 128,
     timeoutMs: 60000
   },
   github: {
@@ -459,6 +537,7 @@ export const PROVIDER_META = {
     baseUrl: 'https://api.cohere.com/compatibility/v1',
     envKey: 'COHERE_KEYS',
     supportsTools: true,
+    maxTools: 128,
     timeoutMs: 60000
   },
   xkiro: {
@@ -476,6 +555,37 @@ export const PROVIDER_META = {
     envKey: 'FREEMODEL_KEYS',
     supportsTools: true,
     timeoutMs: 60000
+  },
+  opencode: {
+    // OpenCode Zen: free models are $0 but require a free Zen API key
+    // (OPENCODE_KEYS env or KV vault via POST /v1/admin/keys). Paid Zen
+    // models are blocked by isFreeOnlyBlockedCandidate.
+    label: 'OpenCode Zen (free pool)',
+    protocol: 'openai',
+    baseUrl: 'https://opencode.ai/inference/openai/v1',
+    envKey: 'OPENCODE_KEYS',
+    supportsTools: true,
+    timeoutMs: 60000,
+    extraHeaders: {
+      'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
+    }
+  },
+  kilo: {
+    // Kilo Gateway: $0 models verified keyless from non-Workers egress;
+    // Workers-egress keyless calls are edge-filtered (see commits), so a
+    // free KILO_KEYS key is recommended for reliable serving. Paid
+    // catalog blocked by isFreeOnlyBlockedCandidate. If Kilo starts
+    // requiring keys, drop keyless and set KILO_KEYS instead.
+    label: 'Kilo Gateway (free pool, keyless)',
+    protocol: 'openai',
+    baseUrl: 'https://api.kilo.ai/api/gateway',
+    envKey: 'KILO_KEYS',
+    keyless: true,
+    supportsTools: true,
+    timeoutMs: 12000,
+    extraHeaders: {
+      'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
+    }
   },
   anyapi: {
     label: 'Anyapi.ai',
@@ -503,10 +613,19 @@ export const PROVIDER_META = {
     timeoutMs: 60000
   },
   pollinations_image: {
-    label: 'Pollinations Image (Keyless)',
+    label: 'Pollinations Image (Keyless + keyed)',
     protocol: 'pollinations-image',
     baseUrl: 'https://image.pollinations.ai',
-    envKey: null,
+    envKey: 'POLLINATIONS_KEYS',
+    keyless: true
+  },
+  aihorde_image: {
+    // Free, community-run, asynchronous. Never part of the `pics` auto chain:
+    // queue times are minutes, so it is reached only through /v1/images/jobs.
+    label: 'AI Horde (free community queue)',
+    protocol: 'aihorde-image',
+    baseUrl: 'https://aihorde.net/api/v2',
+    envKey: 'AIHORDE_KEY',
     keyless: true
   },
   workers_ai_embed: {
@@ -544,6 +663,12 @@ export const PROVIDER_META = {
     protocol: 'groq-tts',
     baseUrl: 'https://api.groq.com/openai/v1',
     envKey: 'GROQ_KEYS'
+  },
+  gemini_tts: {
+    label: 'Google Gemini TTS',
+    protocol: 'gemini-tts',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    envKey: 'GEMINI_KEYS'
   },
   sealion: {
     label: 'SEA-LION (AI Singapore)',
@@ -600,5 +725,237 @@ export const PROVIDER_META = {
     envKey: 'ZAI_KEYS',
     supportsTools: true,
     timeoutMs: 20000
+  },
+  // ── FreeLLMAPI catalog integrations (free-only; keyed providers stay hidden until key added) ──
+  ovh: {
+    label: 'OVH AI Endpoints (Free Key)',
+    protocol: 'openai',
+    baseUrl: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1',
+    envKey: 'OVH_KEYS',
+    keyless: false,
+    supportsTools: true,
+    supportsReasoningEffort: true,
+    maxTools: 128,
+    timeoutMs: 25000
+  },
+  siliconflow: {
+    label: 'SiliconFlow (Free Tier)',
+    protocol: 'openai',
+    baseUrl: 'https://api.siliconflow.com/v1',
+    envKey: 'SILICONFLOW_KEYS',
+    supportsTools: true,
+    maxTools: 128,
+    timeoutMs: 25000
+  },
+  ollama: {
+    label: 'Ollama Cloud (Free Tier)',
+    protocol: 'openai',
+    baseUrl: 'https://ollama.com/v1',
+    envKey: 'OLLAMA_KEYS',
+    supportsTools: true,
+    supportsReasoningEffort: true,
+    timeoutMs: 30000
+  },
+  modelscope: {
+    label: 'ModelScope Inference (Free Tier)',
+    protocol: 'openai',
+    baseUrl: 'https://api-inference.modelscope.cn/v1',
+    envKey: 'MODELSCOPE_KEYS',
+    supportsTools: true,
+    timeoutMs: 30000
+  },
+  zhipu: {
+    label: 'Zhipu AI (GLM Flash Free)',
+    protocol: 'openai',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    envKey: 'ZHIPU_KEYS',
+    supportsTools: true,
+    timeoutMs: 25000
+  },
+  reka: {
+    label: 'Reka AI (Free Tier)',
+    protocol: 'openai',
+    baseUrl: 'https://api.reka.ai/v1',
+    envKey: 'REKA_KEYS',
+    supportsTools: true,
+    timeoutMs: 25000
+  },
+  typhoon: {
+    label: 'OpenTyphoon (Research Free)',
+    protocol: 'openai',
+    baseUrl: 'https://api.opentyphoon.ai/v1',
+    envKey: 'TYPHOON_KEYS',
+    supportsTools: true,
+    timeoutMs: 25000
+  },
+  iteracompute: {
+    label: 'IteraCompute (30M/mo Free)',
+    protocol: 'openai',
+    baseUrl: 'https://api.iteracompute.com/v1',
+    envKey: 'ITERACOMPUTE_KEYS',
+    supportsTools: true,
+    timeoutMs: 30000
+  },
+  llm7: {
+    label: 'LLM7.io (Free Tier)',
+    protocol: 'openai',
+    baseUrl: 'https://api.llm7.io/v1',
+    envKey: 'LLM7_KEYS',
+    supportsTools: true,
+    timeoutMs: 25000
+  },
+  llmkiwi: {
+    label: 'LLM.kiwi (Free Plan: auto/hrllm)',
+    protocol: 'openai',
+    baseUrl: 'https://api.llm.kiwi/v1',
+    envKey: 'LLMKIWI_KEYS',
+    supportsTools: true,
+    timeoutMs: 20000
+  },
+  freeinference: {
+    label: 'FreeInference (Free Research)',
+    protocol: 'openai',
+    baseUrl: 'https://freeinference.org/v1',
+    envKey: 'FREEINFERENCE_KEYS',
+    supportsTools: true,
+    timeoutMs: 25000
+  },
+  routeway: {
+    label: 'Routeway (:free pool)',
+    protocol: 'openai',
+    baseUrl: 'https://api.routeway.ai/v1',
+    envKey: 'ROUTEWAY_KEYS',
+    supportsTools: true,
+    timeoutMs: 25000,
+    extraHeaders: { 'User-Agent': 'Mozilla/5.0 FreeLLMAPI/1.0' }
+  },
+  bazaarlink: {
+    label: 'BazaarLink (:free pool)',
+    protocol: 'openai',
+    baseUrl: 'https://bazaarlink.ai/api/v1',
+    envKey: 'BAZAARLINK_KEYS',
+    supportsTools: true,
+    timeoutMs: 25000
+  },
+  orcarouter: {
+    label: 'OrcaRouter (:free pool)',
+    protocol: 'openai',
+    baseUrl: 'https://api.orcarouter.ai/v1',
+    envKey: 'ORCAROUTER_KEYS',
+    supportsTools: true,
+    timeoutMs: 25000
+  },
+  unorouter: {
+    label: 'UnoRouter (Free Tier)',
+    protocol: 'openai',
+    baseUrl: 'https://api.unorouter.com/v1',
+    envKey: 'UNOROUTER_KEYS',
+    supportsTools: true,
+    timeoutMs: 25000
+  },
+  navy: {
+    label: 'NavyAI (Free Tier)',
+    protocol: 'openai',
+    baseUrl: 'https://api.navy/v1',
+    envKey: 'NAVY_KEYS',
+    supportsTools: true,
+    timeoutMs: 25000,
+    extraHeaders: { 'User-Agent': 'FreeLLMAPI/1.0' }
+  },
+  nara: {
+    label: 'NaraRouter (Free Tier)',
+    protocol: 'openai',
+    baseUrl: 'https://router.bynara.id/v1',
+    envKey: 'NARA_KEYS',
+    supportsTools: true,
+    timeoutMs: 25000
+  },
+  ainative: {
+    label: 'AINative Studio (Free Tier)',
+    protocol: 'openai',
+    baseUrl: 'https://api.ainative.studio/api/v1',
+    envKey: 'AINATIVE_KEYS',
+    supportsTools: true,
+    timeoutMs: 25000
+  },
+  aion: {
+    label: 'Aion Labs (Free Tier)',
+    protocol: 'openai',
+    baseUrl: 'https://api.aionlabs.ai/v1',
+    envKey: 'AION_KEYS',
+    supportsTools: true,
+    timeoutMs: 25000
+  },
+  longcat: {
+    label: 'LongCat AI (Free Tier)',
+    protocol: 'openai',
+    baseUrl: 'https://api.longcat.chat/openai/v1',
+    envKey: 'LONGCAT_KEYS',
+    supportsTools: true,
+    timeoutMs: 25000
+  },
+  moondream: {
+    label: 'Moondream Vision ($5/mo Free)',
+    protocol: 'openai',
+    baseUrl: 'https://api.moondream.ai/v1',
+    envKey: 'MOONDREAM_KEYS',
+    supportsTools: false,
+    timeoutMs: 25000
+  },
+  qianfan: {
+    label: 'Baidu Qianfan (Free Tier)',
+    protocol: 'openai',
+    baseUrl: 'https://qianfan.baidubce.com/v2',
+    envKey: 'QIANFAN_KEYS',
+    supportsTools: true,
+    timeoutMs: 25000
+  },
+  volcengine: {
+    label: 'Volcengine Ark (Free Tier)',
+    protocol: 'openai',
+    baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+    envKey: 'VOLCENGINE_KEYS',
+    supportsTools: true,
+    timeoutMs: 25000
+  },
+  xfyun: {
+    label: 'iFlytek Spark (Free Tier)',
+    protocol: 'openai',
+    baseUrl: 'https://spark-api-open.xf-yun.com/v1',
+    envKey: 'XFYUN_KEYS',
+    supportsTools: true,
+    timeoutMs: 25000
+  },
+  logfare: {
+    label: 'Logfare AI (Free Tier)',
+    protocol: 'openai',
+    baseUrl: 'https://logfare.ai/v1',
+    envKey: 'LOGFARE_KEYS',
+    supportsTools: true,
+    timeoutMs: 25000
+  },
+  simplellm: {
+    label: 'SimpleLLM (Free Tier)',
+    protocol: 'openai',
+    baseUrl: 'https://api.simplellm.eu/v1',
+    envKey: 'SIMPLELLM_KEYS',
+    supportsTools: true,
+    timeoutMs: 25000
+  },
+  airforce: {
+    label: 'Airforce API (Free Tier)',
+    protocol: 'openai',
+    baseUrl: 'https://api.airforce/v1',
+    envKey: 'AIRFORCE_KEYS',
+    supportsTools: true,
+    timeoutMs: 25000
+  },
+  requesty: {
+    label: 'Requesty (:free pool)',
+    protocol: 'openai',
+    baseUrl: 'https://router.requesty.ai/v1',
+    envKey: 'REQUESTY_KEYS',
+    supportsTools: true,
+    timeoutMs: 25000
   }
 };

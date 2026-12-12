@@ -398,6 +398,152 @@ async function run() {
   assert.equal(qRes.status, 200);
   const qJson = await qRes.json();
   assert.equal(qJson.quota?.config?.enabled, true);
+  assert.ok(Array.isArray(qJson.quota?.quotaCooldowns), 'quota snapshot should expose quotaCooldowns');
+
+  // 23a. Verified near-duplicate cache stats are exposed on the cache admin endpoint
+  const cacheRes = await api('/v1/admin/cache');
+  assert.equal(cacheRes.status, 200);
+  const cacheJson = await cacheRes.json();
+  assert.ok(cacheJson.cache?.nearDuplicateCache, 'cache stats should expose nearDuplicateCache');
+  assert.equal(typeof cacheJson.cache.nearDuplicateCache.entries, 'number');
+  assert.equal(cacheJson.cache.nearDuplicateCache.capacity, 200);
+  console.log('✓ Near-duplicate cache stats exposed on /v1/admin/cache');
+
+  // 23b. Quota-exhaustion cooldown: a spent bucket hides the model from
+  // /v1/models and parks it in /v1/admin/quota-cooldowns until it refills.
+  const beforeRes = await api('/v1/models');
+  assert.equal(beforeRes.status, 200);
+  const beforeIds = (await beforeRes.json()).data.map(m => m.id);
+  const victimId = beforeIds.find(id => id !== 'auto');
+  assert.ok(victimId, 'need at least one non-auto model to park');
+  const vIdx = victimId.indexOf(':');
+  const vProvider = victimId.slice(0, vIdx);
+  const vModel = victimId.slice(vIdx + 1);
+
+  try {
+    const parkRes = await api('/v1/admin/quota-cooldowns', {
+      body: { provider: vProvider, model: vModel, minutes: 5, scope: 'daily', reason: 'ci_quota_park' }
+    });
+    assert.equal(parkRes.status, 200);
+    const parkJson = await parkRes.json();
+    assert.equal(parkJson.ok, true);
+    assert.equal(parkJson.cooldown.scope, 'daily');
+
+    const hiddenRes = await api('/v1/models');
+    assert.equal(hiddenRes.status, 200);
+    const hiddenBody = await hiddenRes.json();
+    const stillListed = hiddenBody.data.some(m => m.id === victimId);
+    assert.equal(stillListed, false, `${victimId} should be hidden while quota is exhausted`);
+    assert.ok(hiddenBody.quota_parked >= 1, 'quota_parked count missing from /v1/models');
+    assert.ok(hiddenBody.data.some(m => m.id === 'auto'), 'auto model must survive parking');
+
+    const cdRes = await api('/v1/admin/quota-cooldowns');
+    assert.equal(cdRes.status, 200);
+    const cdJson = await cdRes.json();
+    const entry = cdJson.cooldowns.find(c => c.provider === vProvider && c.model === vModel);
+    assert.ok(entry, 'parked model missing from /v1/admin/quota-cooldowns');
+    assert.ok(entry.remainingMin >= 1, 'cooldown should have a remaining window');
+    assert.ok(entry.reason, 'cooldown should carry a reason');
+
+    // An explicitly named model stays first even while parked, and a working
+    // answer clears the park as a side effect.
+    const directRes = await api('/v1/chat/completions', {
+      body: { model: victimId, messages: [{ role: 'user', content: 'reply OK' }], max_tokens: 16, no_cache: true }
+    });
+    assert.ok([200, 400, 422, 503].includes(directRes.status), `unexpected direct status ${directRes.status}`);
+    await directRes.text();
+    if (directRes.status === 200) {
+      const cdAfter = await (await api('/v1/admin/quota-cooldowns')).json();
+      const stillParked = cdAfter.cooldowns.some(c => c.provider === vProvider && c.model === vModel);
+      assert.equal(stillParked, false, 'a successful answer must clear the park');
+    }
+    console.log(`✓ Quota cooldown: ${victimId} hidden, direct-request status=${directRes.status}`);
+  } finally {
+    const clearRes = await api('/v1/admin/quota-cooldowns/clear', {
+      method: 'POST', body: { provider: vProvider, model: vModel }
+    });
+    assert.equal(clearRes.status, 200);
+    const cleared = (await clearRes.json()).cleared;
+    // 1 = still parked here; 0 = a successful direct answer already cleared it.
+    assert.ok(cleared === 0 || cleared === 1, `unexpected cleared=${cleared}`);
+  }
+
+  const afterRes = await api('/v1/models');
+  assert.equal(afterRes.status, 200);
+  const afterBody = await afterRes.json();
+  assert.ok(afterBody.data.some(m => m.id === victimId), `${victimId} should reappear after clearing`);
+  assert.equal(afterBody.quota_parked, undefined, 'quota_parked should be absent when nothing is parked');
+  console.log(`✓ Quota cooldown lifecycle: ${victimId} hidden then restored`);
+
+  // 23d. Memory files (R2) + Agent profiles (R3) + Plan Mode (R1)
+  const memScope = 'ci-mem-test';
+  try {
+    const putRes = await api(`/v1/memory/${memScope}`, { method: 'PUT', body: { content: 'Project codeword: CI-MEMORY-CODEWORD-7. When asked for the codeword, reply with it exactly.' } });
+    assert.equal(putRes.status, 200);
+    await putRes.text();
+    const getRes = await api(`/v1/memory/${memScope}`);
+    assert.equal(getRes.status, 200);
+    assert.ok((await getRes.json()).content.includes('CI-MEMORY-CODEWORD-7'));
+
+    const memChat = await api('/v1/chat/completions', { body: { model: 'text', memory_scope: memScope, temperature: 0, max_tokens: 64, no_cache: true, messages: [{ role: 'user', content: 'Reply with exactly the project codeword from your memory, nothing else.' }] } });
+    assert.equal(memChat.status, 200);
+    assert.equal(memChat.headers.get('x-gateway-memory'), memScope);
+    const memReply = (await memChat.json()).choices?.[0]?.message?.content || '';
+    assert.ok(memReply.includes('CI-MEMORY-CODEWORD-7'), `memory not recalled: ${memReply.slice(0, 120)}`);
+    console.log('✓ Memory files: PUT/GET roundtrip + injection recalled codeword');
+
+    const profRes = await api('/v1/admin/profiles', { body: { id: 'ci-prof', group: 'text', temperature: 0, fusionVision: false } });
+    assert.equal(profRes.status, 200);
+    assert.equal((await profRes.json()).profile.id, 'ci-prof');
+    const profTokRes = await api('/v1/admin/tokens', { body: { label: 'ci-profile-token', allowedGroups: ['text'], profileId: 'ci-prof', rpmLimit: 60 } });
+    assert.equal(profTokRes.status, 200);
+    const profTok = (await profTokRes.json()).created;
+    assert.ok(profTok?.token, 'profile-bound token not created');
+    try {
+      const profChatRes = await fetch(`${baseUrl}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${profTok.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: [{ role: 'user', content: 'Reply with just: OK' }], max_tokens: 16, no_cache: true })
+      });
+      assert.equal(profChatRes.status, 200);
+      assert.equal(profChatRes.headers.get('x-gateway-profile'), 'ci-prof');
+      await profChatRes.text();
+      console.log('✓ Agent profiles: token-bound profile applied (X-Gateway-Profile)');
+    } finally {
+      const revokeRes = await api(`/v1/admin/tokens/${profTok.id}`, { method: 'DELETE' });
+      assert.equal(revokeRes.status, 200);
+      await revokeRes.text();
+    }
+    const delProf = await api('/v1/admin/profiles/ci-prof', { method: 'DELETE' });
+    assert.equal(delProf.status, 200);
+    await delProf.text();
+
+    const planRes = await api('/v1/agent/plan', { body: { goal: 'Greet the user with a one-line summary of gateway health.' } });
+    assert.equal(planRes.status, 200);
+    const planJson = await planRes.json();
+    assert.ok(planJson.plan?.id, 'plan id missing');
+    assert.ok(Array.isArray(planJson.plan.steps) && planJson.plan.steps.length >= 1, 'plan must have steps');
+    const cancelRes = await api(`/v1/agent/plan/${planJson.plan.id}/cancel`, { method: 'POST', body: {} });
+    assert.equal(cancelRes.status, 200);
+    assert.equal((await cancelRes.json()).plan.status, 'cancelled');
+    console.log(`✓ Plan Mode: created ${planJson.plan.id} (${planJson.plan.steps.length} step(s)) and cancelled`);
+
+    // OpenCode Zen (keyed) + Kilo Gateway (keyless today) free pools:
+    // Paid models from either catalog must never be listed or routed.
+    const modelsRes = await api('/v1/models');
+    assert.equal(modelsRes.status, 200);
+    const modelIds = (await modelsRes.json()).data.map(m => m.id);
+    assert.ok(modelIds.includes('kilo:kilo-auto/free'), 'kilo free models should be listed (keyless)');
+    assert.ok(!modelIds.some(id => id.startsWith('kilo:anthropic/')), 'paid kilo models must not be listed');
+    assert.ok(!modelIds.some(id => id.startsWith('opencode:claude')), 'paid opencode models must not be listed');
+    const kiloChat = await api('/v1/chat/completions', { body: { model: 'kilo:kilo-auto/free', temperature: 0, max_tokens: 32, no_cache: true, messages: [{ role: 'user', content: 'Reply with just: OK' }] } });
+    assert.equal(kiloChat.status, 200);
+    await kiloChat.text();
+    console.log('✓ OpenCode/Kilo: kilo keyless free pool listed + serving; paid catalogs excluded');
+  } finally {
+    const delMem = await api(`/v1/memory/${memScope}`, { method: 'DELETE' });
+    if (delMem.ok) await delMem.text();
+  }
 
   const bigToolOutput = 'LOG_LINE_DATA '.repeat(9000); // ~126k chars (~33k tokens)
   const compactRes = await api('/v1/chat/completions', {

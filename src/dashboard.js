@@ -284,8 +284,11 @@ export function renderDashboardHTML(initialTab = 'chat') {
         <option value="cohere">cohere</option>
         <option value="xkiro">xkiro</option>
         <option value="freemodel">freemodel</option>
+        <option value="opencode">opencode (OpenCode Zen, free pool)</option>
+        <option value="kilo">kilo (Kilo Gateway, free pool)</option>
+        <option value="pollinations">pollinations (Pollinations keyed + keyless)</option>
+        <option value="ovh">ovh (OVH AI Endpoints, keyless + optional key)</option>
         <option value="anyapi">anyapi</option>
-        <option value="puter">puter (Puter.js)</option>
       </select>
       <label>API Keys (one per line)</label>
       <textarea id="kvKeys" placeholder="sk-..."></textarea>
@@ -662,6 +665,20 @@ async function refreshAll() {
         '<td>' + statusTxt + '</td></tr>';
     }).join('');
     $('statusRows').innerHTML = rows;
+
+    const kvSel = $('kvProv');
+    if (kvSel && j.providers) {
+      const blocked = new Set(['puter', 'sail', 'blockrun']);
+      const curKv = kvSel.value;
+      const opts = Object.entries(j.providers)
+        .filter(([id, p]) => !blocked.has(id) && !p.binding)
+        .map(([id, p]) => '<option value="' + id + '">' + id + ' (' + (p.label || id) + ')</option>')
+        .join('');
+      if (opts) {
+        kvSel.innerHTML = opts;
+        if (curKv && j.providers[curKv] && !blocked.has(curKv)) kvSel.value = curKv;
+      }
+    }
 
     const aRows = (j.recentLogs || []).map(l => {
       const flags = [l.sticky ? 'sticky' : '', l.redacted ? ('redacted:' + l.redacted) : ''].filter(Boolean).join(', ') || '-';

@@ -10,17 +10,31 @@ import {
   runServerManagerAction,
   getEvolutionSnapshot,
   runServerEvolutionCycle,
-  rollbackEvolution
+  rollbackEvolution,
+  getSoulPlan
 } from './state.js';
 import { listSkills, getSkill, listRemoteMcps } from './skills.js';
 import { webSearch } from './websearch.js';
 import { conciseReply, wantsSourceOutput } from './output.js';
 import {
+  getMemory,
+  setMemory,
+  deleteMemory,
+  normalizeMemoryScope,
+  validateMemoryContent,
+  injectMemoryMessage
+} from './memory.js';
+import {
   runGatewayAgentLoop,
   listPipelines,
   runSmartPipeline,
   synthesizeEvolutionFeature,
-  applyEvolutionProposalDecision
+  applyEvolutionProposalDecision,
+  planSoulWorkflow,
+  runSoulPlanExecution,
+  decideSoulPlanApproval,
+  cancelSoulPlan,
+  generatePlanClarifyingQuestions
 } from './agent.js';
 
 const MCP_TOOLS = [
@@ -162,6 +176,43 @@ const MCP_TOOLS = [
         proposalId: { type: 'string', description: 'Staged proposal id for approve/reject' }
       }
     }
+  },
+  {
+    name: 'gateway_plan',
+    description: 'Plan Mode over the SOUL engine: create an editable step DAG from a goal (optionally with clarifying questions first), inspect it, approve/deny Level-3 steps, edit steps, execute, or cancel.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['create', 'get', 'execute', 'decide', 'edit', 'cancel'], default: 'create' },
+        goal: { type: 'string', description: 'Goal text when action=create' },
+        prompt: { type: 'string', description: 'Alias for goal' },
+        context: { type: 'string' },
+        skill: { type: 'string', description: 'Optional skill id to guide planning' },
+        clarify: { type: 'boolean', description: 'When true, generate clarifying questions before planning' },
+        answers: { type: 'object', description: 'Answers to clarifying questions, folded into plan context' },
+        steps: { type: 'array', items: { type: 'object' }, description: 'Explicit steps for create, or replacement steps for edit' },
+        executeNow: { type: 'boolean', description: 'Execute immediately after creating (create only)' },
+        planId: { type: 'string' },
+        stepId: { type: 'string', description: 'Step to decide (defaults to the awaiting-approval step)' },
+        decision: { type: 'string', enum: ['approve', 'deny'] },
+        editedArgs: { type: 'object', description: 'Replacement args for the approved step' },
+        useMcps: { type: 'array', items: { type: 'string' } }
+      },
+      required: ['action']
+    }
+  },
+  {
+    name: 'gateway_memory',
+    description: 'Persistent memory files (AGENTS.md-style markdown per scope, KV-backed): get, set, or delete the memory that is auto-injected into chat/agent system prompts. Scope defaults to your token scope or shared.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['get', 'set', 'delete'], default: 'get' },
+        scope: { type: 'string', description: 'Memory scope: "shared" or a virtual-token id' },
+        content: { type: 'string', description: 'Markdown content when action=set (max 100k chars)' }
+      },
+      required: ['action']
+    }
   }
 ];
 
@@ -171,6 +222,21 @@ function rpcResult(id, result) {
 
 function rpcError(id, code, message) {
   return { jsonrpc: '2.0', id, error: { code, message } };
+}
+
+// Minimal memory resolution for MCP tools (mirrors worker.js rules):
+// explicit scope → owning token id → 'shared'; non-admins read own/shared.
+async function mcpMemoryMessages(env, authCtx, args, messages) {
+  if (args?.noMemory) return messages;
+  const candidates = [args?.memoryScope, authCtx && !authCtx.isAdmin ? authCtx.id : null, 'shared'];
+  for (const cand of candidates) {
+    const scope = normalizeMemoryScope(cand);
+    if (!scope) continue;
+    if (authCtx && !authCtx.isAdmin && scope !== 'shared' && scope !== String(authCtx.id || '').toLowerCase()) continue;
+    const mem = await getMemory(env, scope);
+    if (mem?.content?.trim()) return injectMemoryMessage(messages, scope, mem.content).messages;
+  }
+  return messages;
 }
 
 export async function handleMCPRequest(request, env, ctx, authCtx, routeChatFn) {
@@ -300,7 +366,7 @@ export async function handleMCPRequest(request, env, ctx, authCtx, routeChatFn) 
       const res = await runGatewayAgentLoop({
         env,
         ctx,
-        messages: [{ role: 'user', content: String(args.prompt || '') }],
+        messages: await mcpMemoryMessages(env, authCtx, args, [{ role: 'user', content: String(args.prompt || '') }]),
         group: grp,
         skillId: args.skill || null,
         useMcps: args.useMcps || null,
@@ -332,10 +398,11 @@ export async function handleMCPRequest(request, env, ctx, authCtx, routeChatFn) 
       if (skill) messages.push({ role: 'system', content: skill.systemPrompt });
       if (args.system) messages.push({ role: 'system', content: String(args.system) });
       messages.push({ role: 'user', content: String(args.prompt || '') });
+      const finalMessages = await mcpMemoryMessages(env, authCtx, args, messages);
       const res = await routeChatFn({
         env,
         ctx,
-        payload: { model: grp, messages, race: Boolean(args.race) },
+        payload: { model: grp, messages: finalMessages, race: Boolean(args.race) },
         forcedGroup: grp
       });
       if (!res.ok) return rpcError(id, -32000, res.error || 'Upstream error');
@@ -461,6 +528,109 @@ export async function handleMCPRequest(request, env, ctx, authCtx, routeChatFn) 
         return rpcResult(id, { content: [{ type: 'text', text: JSON.stringify(res, null, 2) }] });
       }
       return rpcError(id, -32602, `Unknown evolution mode: ${mode}`);
+    }
+
+    if (toolName === 'gateway_plan') {
+      const action = String(args.action || 'create').toLowerCase();
+      try {
+        if (action === 'create') {
+          let contextText = String(args.context || '');
+          let questions = [];
+          if (args.clarify === true && !Array.isArray(args.steps)) {
+            questions = await generatePlanClarifyingQuestions({ env, ctx, goal: args.goal || args.prompt, context: contextText });
+            if (args.answers && typeof args.answers === 'object') {
+              contextText = `${contextText}\nClarifying answers: ${JSON.stringify(args.answers).slice(0, 1500)}`.trim();
+            }
+          }
+          const plan = await planSoulWorkflow({
+            env, ctx,
+            goal: args.goal || args.prompt,
+            context: contextText,
+            skillId: args.skill || null,
+            useMcps: args.useMcps || null,
+            explicitSteps: Array.isArray(args.steps) ? args.steps : null
+          });
+          const resultPlan = args.executeNow === true
+            ? await runSoulPlanExecution({ env, ctx, planId: plan.id })
+            : plan;
+          return rpcResult(id, { content: [{ type: 'text', text: JSON.stringify({ ok: true, mode: 'plan', plan: resultPlan, questions }, null, 2) }] });
+        }
+        if (action === 'get') {
+          const plan = await getSoulPlan(env, String(args.planId || ''));
+          if (!plan) return rpcError(id, -32602, 'Plan not found');
+          return rpcResult(id, { content: [{ type: 'text', text: JSON.stringify({ ok: true, plan }, null, 2) }] });
+        }
+        if (action === 'execute') {
+          const plan = await runSoulPlanExecution({ env, ctx, planId: String(args.planId || '') });
+          return rpcResult(id, { content: [{ type: 'text', text: JSON.stringify({ ok: true, plan }, null, 2) }] });
+        }
+        if (action === 'decide') {
+          if (!authCtx?.isAdmin) return rpcError(id, -32003, 'Admin master token required to decide plan approvals');
+          const plan = await decideSoulPlanApproval({
+            env, ctx,
+            planId: String(args.planId || ''),
+            stepId: args.stepId || null,
+            decision: args.decision === 'deny' ? 'deny' : 'approve',
+            editedArgs: args.editedArgs || null
+          });
+          return rpcResult(id, { content: [{ type: 'text', text: JSON.stringify({ ok: true, plan }, null, 2) }] });
+        }
+        if (action === 'edit') {
+          if (!authCtx?.isAdmin) return rpcError(id, -32003, 'Admin master token required to edit plans');
+          if (!Array.isArray(args.steps) || !args.steps.length) return rpcError(id, -32602, 'steps array is required to edit a plan');
+          const old = await getSoulPlan(env, String(args.planId || ''));
+          if (!old) return rpcError(id, -32602, 'Plan not found');
+          if (old.status !== 'planned' && old.status !== 'awaiting_approval') {
+            return rpcError(id, -32602, `Cannot edit a plan in status "${old.status}"`);
+          }
+          const oldId = old.id;
+          await cancelSoulPlan({ env, planId: oldId });
+          const plan = await planSoulWorkflow({
+            env, ctx,
+            goal: old.goal,
+            context: old.context || '',
+            skillId: old.skillId || null,
+            useMcps: old.useMcps ?? null,
+            explicitSteps: args.steps
+          });
+          return rpcResult(id, { content: [{ type: 'text', text: JSON.stringify({ ok: true, plan, supersedes: oldId }, null, 2) }] });
+        }
+        if (action === 'cancel') {
+          const plan = await cancelSoulPlan({ env, planId: String(args.planId || '') });
+          if (!plan) return rpcError(id, -32602, 'Plan not found');
+          return rpcResult(id, { content: [{ type: 'text', text: JSON.stringify({ ok: true, plan }, null, 2) }] });
+        }
+        return rpcError(id, -32602, `Unknown plan action: ${action}`);
+      } catch (err) {
+        return rpcError(id, -32000, err?.message || 'Plan operation failed');
+      }
+    }
+
+    if (toolName === 'gateway_memory') {
+      const action = String(args.action || 'get').toLowerCase();
+      const scope = normalizeMemoryScope(args.scope || (!authCtx?.isAdmin ? authCtx?.id : null) || 'shared');
+      if (!scope) return rpcError(id, -32602, 'Invalid memory scope');
+      const ownScope = String(authCtx?.id || '').toLowerCase();
+      const canRead = Boolean(authCtx?.isAdmin) || scope === 'shared' || scope === ownScope;
+      const canWrite = Boolean(authCtx?.isAdmin) || scope === ownScope;
+      if (action === 'get') {
+        if (!canRead) return rpcError(id, -32003, 'Memory scope not readable by this token');
+        const mem = await getMemory(env, scope);
+        return rpcResult(id, { content: [{ type: 'text', text: JSON.stringify({ ok: true, scope, content: mem?.content || '', updatedAt: mem?.updatedAt || null }, null, 2) }] });
+      }
+      if (action === 'set') {
+        if (!canWrite) return rpcError(id, -32003, 'Memory scope not writable by this token');
+        const check = validateMemoryContent(args.content);
+        if (!check.ok) return rpcError(id, -32602, check.error);
+        const rec = await setMemory(env, scope, args.content);
+        return rpcResult(id, { content: [{ type: 'text', text: JSON.stringify({ ok: true, scope, updatedAt: rec.updatedAt, chars: rec.content.length }, null, 2) }] });
+      }
+      if (action === 'delete') {
+        if (!canWrite) return rpcError(id, -32003, 'Memory scope not writable by this token');
+        const deleted = await deleteMemory(env, scope);
+        return rpcResult(id, { content: [{ type: 'text', text: JSON.stringify({ ok: true, deleted }, null, 2) }] });
+      }
+      return rpcError(id, -32602, `Unknown memory action: ${action}`);
     }
 
     return rpcError(id, -32601, `Unknown tool: ${toolName}`);

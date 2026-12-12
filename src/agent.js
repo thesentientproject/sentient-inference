@@ -43,7 +43,7 @@ import {
 } from './state.js';
 import { fetchExternalResearchChannel } from './sync.js';
 import { sendAlertNow } from './alerts.js';
-import { executeStructuredJson } from './structured.js';
+import { executeStructuredJson, extractJsonString } from './structured.js';
 import { conciseReply, wantsSourceOutput, wantsSourceOutputFromMessages } from './output.js';
 import { webSearch } from './websearch.js';
 
@@ -1993,6 +1993,44 @@ export async function decideSoulPlanApproval({ env, ctx, planId, stepId = null, 
     evidence: 'Owner denied Level 3 checkpoint'
   });
   return plan;
+}
+
+// Plan Mode pre-step (Cursor/Claude Code style): surface only clarifying
+// questions that materially change the plan and cannot be answered from the
+// goal itself. Returns [] when the goal is clear enough to plan directly.
+export async function generatePlanClarifyingQuestions({ env, ctx, goal, context = '' }) {
+  const cleanGoal = String(goal || '').trim();
+  if (!cleanGoal) return [];
+  try {
+    const res = await routeChatCompletion({
+      env,
+      ctx,
+      forcedGroup: 'assistant',
+      payload: {
+        model: 'assistant',
+        temperature: 0.2,
+        max_tokens: 400,
+        messages: [
+          {
+            role: 'system',
+            content: 'You list only clarifying questions that materially change an execution plan and cannot be answered from the goal itself. Respond with ONLY JSON: {"questions": ["..."]} with at most 3 short questions. If the goal is clear enough to plan without asking, return {"questions": []}.'
+          },
+          {
+            role: 'user',
+            content: context ? `Goal: ${cleanGoal}\n\nContext:\n${String(context).slice(0, 1500)}` : cleanGoal
+          }
+        ]
+      }
+    });
+    if (!res.ok) return [];
+    const txt = res.json?.choices?.[0]?.message?.content || '';
+    const extracted = extractJsonString(txt);
+    const qs = extracted?.parsed?.questions;
+    if (!Array.isArray(qs)) return [];
+    return qs.map(q => String(q).slice(0, 200)).filter(Boolean).slice(0, 3);
+  } catch {
+    return [];
+  }
 }
 
 export async function cancelSoulPlan({ env, planId }) {

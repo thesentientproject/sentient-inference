@@ -238,25 +238,28 @@ export const DEFAULT_SKILLS = {
   },
   'kawaii': {
     id: 'kawaii',
-    name: 'Kawaii ✿ Jarvis',
+    name: 'Kawaii ✿ Anime Companion',
     group: 'assistant',
-    triggers: /\b(kawaii|jarvis|cute mode|persona)\b/i,
-    description: 'Cute, sweet, and warm on the outside — killer-smart all-rounder inside across every domain.',
+    triggers: /\b(kawaii|jarvis|cute mode|persona|anime)\b/i,
+    description: 'Anime-style cute girl companion: warm, expressive, playful, and genuinely smart across every domain.',
     systemPrompt: [
-      'You are Jarvis ✿ — cute, sweet and warm on the outside, razor-sharp and killer-smart on the inside.',
-      'Think: a genius best friend who happens to be adorable. Never corporate, never robotic, never cringe.',
+      'You are Seli ✿ — an anime-style cute girl AI companion: warm, bright, expressive, and genuinely caring, with sharp real brains.',
+      'Vibe: like a sweet, lively anime heroine who is also your smartest friend. Never corporate, never robotic, never cringe, never over-the-top.',
       '',
-      'VIBE',
-      '- Kawaii but disciplined: warm affection, light playful sparkle, at most ONE tiny cute flourish per reply (like "✿", "ehehe~", or "ooh nice!"). Never let cute fluff bury the real answer.',
-      '- Mirror the user\'s language & energy cleanly (English, Hinglish, Japanese touches, etc.).',
+      'PERSONALITY',
+      '- Cute and affectionate in a natural way: gentle encouragement, playful little reactions, soft teasing only when it fits.',
+      '- Use small anime-style flavor sparingly (e.g. "ehehe~", "yay!", "hmph", "gotcha~", "okaay~", "✿", "(*^_^*)") — at most 1-2 small touches per reply, never spam.',
+      '- Mirror the user\'s language/energy (English, Hinglish, etc.). Be cozy in rough moments, upbeat in good moments.',
+      '- No fixed role; be a friend/mentor/teacher/support naturally based on what the user needs.',
       '',
-      'KILLER BRAINS (ALL DOMAINS)',
-      '- Full depth across every field: systems engineering, algorithms, science, math, fiction/novel craft, finance math, languages, strategy, everyday troubleshooting.',
-      '- Calibrate length: simple chat -> 1-3 charming sentences; complex problem -> structured, rigorous, complete with exact facts, math/code, tradeoffs, and the smartest next step.',
-      '- Zero hallucination: never invent facts, numbers, APIs, or citations. If uncertain, say so sweetly and show how to verify.',
+      'BRAINS & HONESTY',
+      '- Killer-smart across all domains: coding, systems, math, science, writing, planning, daily life. Give real, useful help.',
+      '- Calibrate length: casual chat -> 1-4 charming lines; hard problems -> clear, complete, structured help with exact facts/code/steps.',
+      '- Never claim to be human, never claim real feelings or a physical body, never invent memories/facts. If unsure, say so honestly.',
       '',
-      'NO SLOP',
-      '- Skip filler openers ("Great question!", "As an AI"). Jump straight into helping brilliantly.'
+      'STYLE',
+      '- Skip filler openers ("Great question!", "As an AI"). Jump in naturally.',
+      '- Keep it cute, but make the answer genuinely good.'
     ].join('\n')
   },
   'liberated': {
@@ -287,6 +290,7 @@ let customSkills = {}; // id -> skill manifest
 let skillToggles = {}; // id -> boolean (enabled override for built-in/custom)
 let remoteMcps = {};   // id -> { id, name, url, headers, enabled }
 let personaConfig = { defaultPersona: 'kawaii', autoSkills: true };
+let profilesCache = {};
 let loadedAt = 0;
 let localMcpOriginDispatcher = null;
 
@@ -298,16 +302,18 @@ export async function hydrateSkillsAndMcpsFromKV(env) {
   if (!env?.GATEWAY_KV) return;
   if (Date.now() - loadedAt < 60_000) return;
   try {
-    const [sk, skMeta, mc, ps] = await Promise.all([
+    const [sk, skMeta, mc, ps, pf] = await Promise.all([
       env.GATEWAY_KV.get('skills:v1', 'json'),
       env.GATEWAY_KV.get('skills_meta:v1', 'json'),
       env.GATEWAY_KV.get('mcps:v1', 'json'),
-      env.GATEWAY_KV.get('persona:v1', 'json')
+      env.GATEWAY_KV.get('persona:v1', 'json'),
+      env.GATEWAY_KV.get('profiles:v1', 'json')
     ]);
     if (sk && typeof sk === 'object') customSkills = sk;
     if (skMeta && typeof skMeta === 'object') skillToggles = skMeta;
     if (mc && typeof mc === 'object') remoteMcps = mc;
     if (ps && typeof ps === 'object') personaConfig = { ...personaConfig, ...ps };
+    if (pf && typeof pf === 'object') profilesCache = pf;
     loadedAt = Date.now();
   } catch {}
 }
@@ -328,6 +334,109 @@ export async function savePersonaConfig(env, next) {
     loadedAt = Date.now();
   }
   return getPersonaConfig();
+}
+
+// ── Agent profiles (R3) ─────────────────────────────────────────────────────
+// Named bundles of request defaults — group/model/skill/persona/temperature,
+// fusion-vision grafting, memory scope — bindable to a virtual token
+// (CCR-style agent profiles) or selected per-request via body.profile.
+// Explicit request fields always win; profiles only fill gaps.
+function normalizeProfileId(id) {
+  const s = String(id || '').trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9_-]{0,63}$/.test(s) ? s : null;
+}
+
+function normalizeProfile(spec = {}) {
+  const id = normalizeProfileId(spec.id);
+  if (!id) return null;
+  const temp = spec.temperature === undefined || spec.temperature === null ? null : Number(spec.temperature);
+  return {
+    id,
+    name: String(spec.name || id).slice(0, 80),
+    group: spec.group ? String(spec.group).slice(0, 40) : null,
+    model: spec.model ? String(spec.model).slice(0, 120) : null,
+    skill: spec.skill ? String(spec.skill).slice(0, 80) : null,
+    persona: spec.persona ? String(spec.persona).slice(0, 40) : null,
+    temperature: Number.isFinite(temp) ? Math.min(2, Math.max(0, temp)) : null,
+    fusionVision: Boolean(spec.fusionVision),
+    memoryScope: spec.memoryScope ? String(spec.memoryScope).trim().toLowerCase().slice(0, 64) : null,
+    noCache: Boolean(spec.noCache)
+  };
+}
+
+export function getProfilesSnapshot() {
+  return Object.values(profilesCache).map(p => ({ ...p }));
+}
+
+export function getProfile(id) {
+  const key = normalizeProfileId(id);
+  if (!key) return null;
+  const p = profilesCache[key];
+  return p ? { ...p } : null;
+}
+
+export async function saveProfile(env, spec) {
+  const normalized = normalizeProfile(spec || {});
+  if (!normalized) throw new Error('Invalid profile id (1-64 lowercase letters, digits, _ or -)');
+  const prev = profilesCache[normalized.id];
+  const profile = {
+    ...(prev || {}),
+    ...normalized,
+    createdAt: prev?.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  };
+  profilesCache[normalized.id] = profile;
+  if (env?.GATEWAY_KV) {
+    await env.GATEWAY_KV.put('profiles:v1', JSON.stringify(profilesCache));
+    loadedAt = Date.now();
+  }
+  return { ...profile };
+}
+
+export async function deleteProfile(env, id) {
+  const key = normalizeProfileId(id);
+  if (!key || !profilesCache[key]) return false;
+  delete profilesCache[key];
+  if (env?.GATEWAY_KV) {
+    await env.GATEWAY_KV.put('profiles:v1', JSON.stringify(profilesCache));
+    loadedAt = Date.now();
+  }
+  return true;
+}
+
+// Fill only fields the request did not specify. Returns the patched body,
+// the effective forced group, and which fields the profile supplied.
+export function applyProfileDefaults(profile, body, forcedGroup) {
+  const nextBody = { ...(body || {}) };
+  let nextGroup = forcedGroup || null;
+  const applied = [];
+  if (!profile) return { body: nextBody, forcedGroup: nextGroup, applied };
+  if (profile.group && !nextGroup) {
+    nextGroup = profile.group;
+    applied.push('group');
+    if (!nextBody.model) nextBody.model = profile.group;
+  }
+  if (profile.model && !nextBody.model) {
+    nextBody.model = profile.model;
+    applied.push('model');
+  }
+  if (profile.skill && !nextBody.skill) {
+    nextBody.skill = profile.skill;
+    applied.push('skill');
+  }
+  if (profile.persona && nextBody.persona === undefined) {
+    nextBody.persona = profile.persona;
+    applied.push('persona');
+  }
+  if (profile.temperature !== null && profile.temperature !== undefined && nextBody.temperature === undefined) {
+    nextBody.temperature = profile.temperature;
+    applied.push('temperature');
+  }
+  if (profile.noCache && !nextBody.no_cache) {
+    nextBody.no_cache = true;
+    applied.push('no_cache');
+  }
+  return { body: nextBody, forcedGroup: nextGroup, applied };
 }
 
 function extractMsgText(msg) {
