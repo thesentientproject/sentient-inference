@@ -53,6 +53,10 @@ export const THEMES: ThemeOption[] = [
 
 export const CORE_MODEL_IDS = [
   "auto",
+  "gateway-coder",
+  "gateway-agent",
+  "gateway-fast",
+  "gateway-assistant",
   "coding",
   "agent",
   "assistant",
@@ -519,6 +523,17 @@ export async function reviveWatchdogSubsystem(
     body: JSON.stringify(opts),
   });
   return res.json();
+}
+
+export async function runQuotaCanaryHealer(baseUrl: string, token: string, limit = 4) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/quota/canary`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify({ limit }),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j;
 }
 
 export async function saveCustomSkill(

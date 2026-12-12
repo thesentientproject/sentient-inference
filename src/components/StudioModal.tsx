@@ -55,6 +55,7 @@ import {
   registerTelegramWebhook,
   reviveWatchdogSubsystem,
   rollbackCustomSkill,
+  runQuotaCanaryHealer,
   runRenderProbe,
   runSchedule,
   runWatchdogHeal,
@@ -1684,6 +1685,28 @@ export function StudioModal({
                       style={{ borderColor: "var(--border)" }}
                     >
                       <RotateCcw className="w-3 h-3" /> Rollback
+                    </button>
+                    <button
+                      type="button"
+                      disabled={wdBusy}
+                      onClick={async () => {
+                        setWdBusy(true);
+                        setSyncMsg("Probing parked quota buckets...");
+                        try {
+                          const r = await runQuotaCanaryHealer(baseUrl, token, 4);
+                          const healed = Number(r?.healed ?? 0);
+                          setSyncMsg(`✓ Canary Healer probed ${Number(r?.probed ?? 0)} keys, restored ${healed}`);
+                          loadTelemetry();
+                        } catch (e) {
+                          setSyncMsg(`✗ ${(e as Error).message}`);
+                        } finally {
+                          setWdBusy(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px]"
+                      style={{ borderColor: "var(--border)" }}
+                    >
+                      <RefreshCw className="w-3 h-3" /> Canary Heal
                     </button>
                   </div>
                 </div>

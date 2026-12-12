@@ -19,8 +19,8 @@
 
 ## Features
 
-- **Streaming AI Chat**: Real-time SSE completion client (`streamChatCompletion`) with syntax-highlighted Markdown rendering (`react-markdown`, `remark-gfm`, `highlight.js`).
-- **Agentic Loop & Skills**: Multi-step tool execution (`runAgentLoop`), skill loading (`fetchSkills`), and live model catalog discovery (`fetchModels`).
+- **Streaming AI Chat & Virtual Models**: Real-time SSE completion client (`streamChatCompletion`) supporting zero-pause virtual aliases (`auto`, `gateway-coder`, `gateway-agent`, `gateway-fast`, `gateway-assistant`) with syntax-highlighted Markdown (`react-markdown`, `remark-gfm`, `highlight.js`).
+- **Agentic Loop, Skills & Canary Healer**: Multi-step tool execution (`runAgentLoop`), skill loading (`fetchSkills`), live model discovery (`fetchModels`), and on-demand quota recovery (`runQuotaCanaryHealer`).
 - **Built-In Studio & Soul Planner**: Integrated **Studio Modal**, **Soul Planner Panel**, and **Workspace Context Panel** for managing personas, global project context, schedules, and bridge devices.
 - **Image Generation**: Connects cleanly to the gateway's free-tier image pipeline (`generateImage`).
 - **Multi-Theme Interface**: Ships with multiple built-in themes (`Claude Warm`, `ChatGPT Slate`, `Midnight Aurora`, `Kawaii Sakura`, and more).
