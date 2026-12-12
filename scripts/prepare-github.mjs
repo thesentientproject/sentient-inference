@@ -230,7 +230,7 @@ writeFileSync(join(OUT, 'package.json'), JSON.stringify({
     'llm-router'
   ],
   license: 'MIT',
-  repository: { 'type': 'git', 'url': 'git+https://github.com/kashyap-digital/sentient-gateway.git' },
+  repository: { 'type': 'git', 'url': 'git+https://github.com/xyro-nyx/sentient-gateway.git' },
   homepage: 'https://thesentientproject.github.io/'
 }, null, 2));
 console.log('  package.json');

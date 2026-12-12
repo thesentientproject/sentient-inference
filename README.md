@@ -6,11 +6,11 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Platform: Cloudflare Workers](https://img.shields.io/badge/Platform-Cloudflare%20Workers-orange)](https://workers.cloudflare.com)
-[![Free Only](https://img.shields.io/badge/Policy-100%25%20Free--Only-brightgreen)](https://github.com/kashyap-digital/sentient-gateway)
+[![Free Only](https://img.shields.io/badge/Policy-100%25%20Free--Only-brightgreen)](https://github.com/xyro-nyx/sentient-gateway)
 [![Website](https://img.shields.io/badge/Website-thesentientproject.github.io-purple)](https://thesentientproject.github.io/)
-[![Web UI](https://img.shields.io/badge/Frontend-sentient--web-blue)](https://github.com/kashyap-digital/sentient-web)
+[![Web UI](https://img.shields.io/badge/Frontend-sentient--web-blue)](https://github.com/xyro-nyx/sentient-web)
 [![PRs Welcome](https://img.shields.io/badge/PRs-Welcome-brightgreen)](CONTRIBUTING.md)
-[![Releases](https://img.shields.io/github/v/release/kashyap-digital/sentient-gateway)](https://github.com/kashyap-digital/sentient-gateway/releases)
+[![Releases](https://img.shields.io/github/v/release/xyro-nyx/sentient-gateway)](https://github.com/xyro-nyx/sentient-gateway/releases)
 
 ---
 
@@ -103,7 +103,7 @@ node scripts/model-autopilot.mjs --canary --sync-opencode
 ## Deploy Your Own Copy
 
 ```bash
-git clone https://github.com/kashyap-digital/sentient-gateway.git
+git clone https://github.com/xyro-nyx/sentient-gateway.git
 cd sentient-gateway
 
 # Configure free provider keys (Groq, Gemini, OpenRouter, NVIDIA, Cohere, Mistral, etc.)
@@ -122,8 +122,8 @@ node scripts/deploy-and-backup.mjs
 ## Related Repositories
 
 - 🌐 **Landing Page**: [thesentientproject.github.io](https://thesentientproject.github.io/)
-- 💬 **Web Frontend**: [kashyap-digital/sentient-web](https://github.com/kashyap-digital/sentient-web) (React + Vite + Tailwind chat UI)
-- 👤 **Author Profile**: [github.com/kashyap-digital](https://github.com/kashyap-digital)
+- 💬 **Web Frontend**: [xyro-nyx/sentient-web](https://github.com/xyro-nyx/sentient-web) (React + Vite + Tailwind chat UI)
+- 👤 **Author Profile**: [github.com/xyro-nyx](https://github.com/xyro-nyx)
 
 ## License
 
