@@ -257,8 +257,28 @@ function persistNearDupIndex(env) {
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-api-key, anthropic-version, anthropic-beta, openai-beta, x-session-id, x-opencode-session, x-no-redact, x-gateway-skill, x-gateway-persona, x-gateway-race, x-request-id, x-title, http-referer, cache-control, pragma, x-stainless-lang, x-stainless-package-version, x-stainless-os, x-stainless-arch, x-stainless-runtime, x-stainless-runtime-version, x-stainless-retry-count, x-stainless-timeout'
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-api-key, anthropic-version, anthropic-beta, anthropic-dangerous-direct-browser-access, openai-beta, x-session-id, x-opencode-session, x-opencode-session-id, x-opencode-parent-session-id, x-opencode-request-id, x-interaction-id, x-initiator, x-no-redact, x-no-memory, x-gateway-skill, x-gateway-persona, x-gateway-race, x-request-id, x-title, http-referer, cache-control, pragma, x-stainless-lang, x-stainless-package-version, x-stainless-os, x-stainless-arch, x-stainless-runtime, x-stainless-runtime-version, x-stainless-retry-count, x-stainless-timeout, x-stainless-read-timeout, x-stainless-helper-method, x-stainless-async'
 };
+
+function getOpenCodeSessionId(request) {
+  return request.headers.get('x-opencode-session-id')
+    || request.headers.get('x-opencode-session')
+    || request.headers.get('x-interaction-id')
+    || null;
+}
+
+function hasCodingAgentHeader(request) {
+  return Boolean(
+    getOpenCodeSessionId(request)
+    || request.headers.get('x-initiator') === 'agent'
+    || request.headers.get('anthropic-version')
+    || request.headers.get('openai-beta')
+  );
+}
+
+function isCodingAgentRequest(request, body = {}) {
+  return hasCodingAgentHeader(request) || (Array.isArray(body?.tools) && body.tools.length > 0);
+}
 
 function fnv1a(str) {
   let h = 0x811c9dc5;
@@ -271,7 +291,11 @@ function fnv1a(str) {
 
 function computeSessionKey(request, body, forcedGroup = null) {
   const groupHint = forcedGroup || body?.model || 'assistant';
-  const hdr = request.headers.get('x-session-id') || request.headers.get('x-opencode-session') || body?.user;
+  const hdr = request.headers.get('x-session-id')
+    || getOpenCodeSessionId(request)
+    || body?.prompt_cache_key
+    || body?.metadata?.user_id
+    || body?.user;
   if (hdr) return `hdr:${groupHint}:${String(hdr).slice(0, 64)}`;
   const msgs = Array.isArray(body?.messages) ? body.messages : [];
   if (!msgs.length) return null;
@@ -649,7 +673,7 @@ function applySkillToPayload(request, body, forcedGroup) {
     .reduce((acc, m) => acc + (typeof m.content === 'string' ? m.content.length : 0), 0);
   const hasRichClientSystem = clientSysLen > 1200;
 
-  const hasOpencodeHdr = Boolean(request.headers.get('x-opencode-session'));
+  const hasOpencodeHdr = hasCodingAgentHeader(request);
 
   // Uncensored-group targeting auto-applies the Liberated persona so even
   // mainstream fallback models (used when abliterated candidates are
@@ -802,7 +826,7 @@ async function handleChat(request, env, ctx, forcedGroup = null, authCtx = null)
     ...(activeProfile ? { 'X-Gateway-Profile': activeProfile.id } : {}),
     ...(memoryScopeUsed ? { 'X-Gateway-Memory': memoryScopeUsed } : {})
   };
-  if (forcedGroup === 'coding' || (Array.isArray(body?.tools) && body.tools.length > 0) || request.headers.get('x-opencode-session')) {
+  if (forcedGroup === 'coding' || isCodingAgentRequest(request, body)) {
     markCodingTraffic();
   }
 
@@ -974,7 +998,8 @@ async function handleChat(request, env, ctx, forcedGroup = null, authCtx = null)
     });
   }
 
-  const outputJson = conciseChatCompletion(result.json, body);
+  const agentPreserving = isCodingAgentRequest(request, body);
+  const outputJson = agentPreserving ? result.json : conciseChatCompletion(result.json, body);
   if (cacheKeyUrl) writeEdgeCache(ctx, cacheKeyUrl, outputJson);
   // PHASE 5 (Option B): Write semantic cache
   if (semCacheKey && result.ok) {
@@ -1001,7 +1026,7 @@ async function handleAnthropicMessages(request, env, ctx, forcedGroup = 'coding'
   const skilled = applySkillToPayload(request, rawOpenAI, resolvedGroup === 'auto' ? null : resolvedGroup);
   const openaiPayload = skilled.body;
   const finalGroup = skilled.forcedGroup || (resolvedGroup === 'auto' ? 'auto' : resolvedGroup);
-  if (finalGroup === 'coding' || (Array.isArray(openaiPayload?.tools) && openaiPayload.tools.length > 0) || request.headers.get('x-opencode-session')) {
+  if (finalGroup === 'coding' || isCodingAgentRequest(request, openaiPayload)) {
     markCodingTraffic();
   }
   const sessionKey = computeSessionKey(request, body, finalGroup || requestedModel);
@@ -1056,8 +1081,7 @@ async function handleAnthropicMessages(request, env, ctx, forcedGroup = 'coding'
     });
   }
 
-  const outputJson = conciseChatCompletion(result.json, { ...body, messages: rawOpenAI.messages || body.messages || [] });
-  return jsonResponse(openAIToAnthropicResponse(outputJson, requestedModel), 200, metaHeaders);
+  return jsonResponse(openAIToAnthropicResponse(result.json, requestedModel), 200, metaHeaders);
 }
 
 async function handleAnthropicCountTokens(request) {
@@ -1080,7 +1104,7 @@ async function handleResponses(request, env, ctx) {
   const skilled = applySkillToPayload(request, rawOpenAI, null);
   const openaiPayload = skilled.body;
   const finalGroup = skilled.forcedGroup || null;
-  if (finalGroup === 'coding' || (Array.isArray(openaiPayload?.tools) && openaiPayload.tools.length > 0) || request.headers.get('x-opencode-session')) {
+  if (finalGroup === 'coding' || isCodingAgentRequest(request, openaiPayload)) {
     markCodingTraffic();
   }
   const sessionKey = computeSessionKey(request, openaiPayload, finalGroup || openaiPayload.model);
@@ -1117,12 +1141,7 @@ async function handleResponses(request, env, ctx) {
       }
     });
   }
-  const outputJson = conciseChatCompletion(result.json, {
-    ...body,
-    messages: rawOpenAI.messages || openaiPayload.messages || body.messages || [],
-    response_format: body.response_format || body.text?.format || null
-  });
-  return jsonResponse(openAIToResponsesResponse(outputJson, body?.model || 'auto'), 200, metaHeaders);
+  return jsonResponse(openAIToResponsesResponse(result.json, body?.model || 'auto'), 200, metaHeaders);
 }
 
 async function handleImages(request, env, ctx) {
@@ -2118,7 +2137,8 @@ export default {
       ctx.waitUntil(syncDynamicCatalog(env, ctx));
     }
     const url = new URL(request.url);
-    const path = url.pathname.replace(/\/+$/, '') || '/';
+    let path = url.pathname.replace(/\/+$/, '') || '/';
+    if (path.startsWith('/v1/v1/')) path = path.slice(3);
 
     if (request.method === 'GET' && path === '/manifest.webmanifest') {
       return jsonResponse({
@@ -2270,7 +2290,7 @@ export default {
         return { handled: false };
       }
     });
-    const isAdminOrMeta = path.startsWith('/v1/admin') || path === '/v1/status' || path === '/v1/groups' || path === '/v1/models' || path.startsWith('/v1/models/') || path === '/v1/sync' || path === '/v1/sync/clients';
+    const isAdminOrMeta = path.startsWith('/v1/admin') || path === '/v1/status' || path === '/v1/groups' || path === '/v1/models' || path.startsWith('/v1/models/') || path === '/models' || path.startsWith('/models/') || path === '/v1/sync' || path === '/v1/sync/clients';
     if (!isAdminOrMeta) {
       if (mgrCfg.maintenanceMode && request.headers.get('x-gateway-bypass-maintenance') !== 'true') {
         return jsonResponse({
@@ -2297,7 +2317,7 @@ export default {
       return jsonResponse({ groups: GROUPS, aliases: MODEL_ALIASES });
     }
 
-    if (request.method === 'GET' && path === '/v1/models') {
+    if (request.method === 'GET' && (path === '/v1/models' || path === '/models')) {
       backgroundQuotaRefresh(env, ctx);
       const wantHidden = url.searchParams.get('include_hidden') === 'true' && authCtx.isAdmin;
       return jsonResponse(buildModelsList(env, { includeHidden: wantHidden }));
@@ -2335,8 +2355,9 @@ export default {
       });
     }
 
-    if (request.method === 'GET' && path.startsWith('/v1/models/')) {
-      const reqId = decodeURIComponent(path.slice('/v1/models/'.length));
+    if (request.method === 'GET' && (path.startsWith('/v1/models/') || path.startsWith('/models/'))) {
+      const prefix = path.startsWith('/v1/models/') ? '/v1/models/' : '/models/';
+      const reqId = decodeURIComponent(path.slice(prefix.length));
       const found = buildModelsList(env, { includeHidden: true }).data.find(m => m.id === reqId);
       if (!found) {
         return jsonResponse({ error: { message: `Model not found: ${reqId}`, type: 'invalid_request_error', param: 'model', code: 'model_not_found' } }, 404);
@@ -2403,6 +2424,7 @@ export default {
             baseURL: `${origin}/v1`,
             npm: '@ai-sdk/openai-compatible',
             defaultModel: 'cloudflare/auto',
+            compatibility: { maxTokensField: 'max_tokens' },
             models: opencodeModels
           },
           anthropic: {
@@ -3793,7 +3815,7 @@ export default {
       return handleVideos(request, env);
     }
 
-    if (request.method === 'POST' && path === '/v1/embeddings') {
+    if (request.method === 'POST' && (path === '/v1/embeddings' || path === '/embeddings')) {
       if (!isEndpointEnabled('embeddings')) return jsonResponse({ error: { message: 'Embeddings disabled by Server Manager', code: 'endpoint_disabled' } }, 503);
       return handleEmbeddings(request, env, ctx);
     }

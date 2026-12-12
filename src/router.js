@@ -443,8 +443,8 @@ export function classifyAutoTask(payload, intent) {
   const hasCodeFiles = /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|cpp|c|h|cs|rb|php|sql|css|scss|html|sh|yaml|yml|toml)\b/i.test(combinedText);
   const hasCodeKeywords = /\b(code|coding|function|class|method|bug|debug|fix|error|exception|traceback|stack\s*trace|refactor|implement|typescript|javascript|python|golang|rust|react|node|sql|regex|api|endpoint|compile|build|git|unit\s*test|test\s*case|patch|diff|syntax|worker|script)\b/i.test(combinedText);
   const toolNames = Array.isArray(payload?.tools) ? payload.tools.map(t => t.function?.name || t.name || '').join(' ') : '';
-  const hasCodingTools = /\b(edit_file|write_file|apply_patch|bash|run_command|execute_command|compile|test)\b/i.test(toolNames)
-    && /\b(file|code|edit|write|patch|fix|implement|refactor|run|test|error)\b/i.test(lower);
+  const hasCodingTools = /\b(read|write|edit|multiedit|edit_file|write_file|apply_patch|bash|shell|glob|grep|read_file|list_dir|run_command|execute_command|compile|test)\b/i.test(toolNames)
+    && /\b(file|code|edit|write|patch|fix|implement|refactor|run|test|error|bug|repo|function|script)\b/i.test(lower);
 
   if (hasCodeFence || hasCodeFiles || hasCodeKeywords || hasCodingTools) {
     return { group: 'coding', reason: hasCodeFence ? 'code_block' : 'coding_task' };

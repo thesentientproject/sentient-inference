@@ -70,7 +70,7 @@ export function anthropicToOpenAI(body, resolvedModel) {
           toolResults.push({
             role: 'tool',
             tool_call_id: block.tool_use_id,
-            content: contentStr
+            content: contentStr || (block.is_error ? '[Tool error]' : '[ok]')
           });
         }
       }
@@ -86,12 +86,17 @@ export function anthropicToOpenAI(body, resolvedModel) {
   const openaiReq = {
     model: resolvedModel || body.model || 'coding',
     messages,
-    max_tokens: body.max_tokens || 4096,
+    max_tokens: body.max_tokens ?? body.max_output_tokens ?? body.max_completion_tokens ?? 4096,
     stream: Boolean(body.stream)
   };
 
   if (body.temperature !== undefined) openaiReq.temperature = body.temperature;
   if (body.top_p !== undefined) openaiReq.top_p = body.top_p;
+  if (body.metadata?.user_id) openaiReq.user = String(body.metadata.user_id);
+  if (body.thinking?.type === 'enabled') {
+    const budget = Number(body.thinking.budget_tokens || 0);
+    openaiReq.reasoning_effort = budget >= 8192 ? 'high' : (budget >= 2048 ? 'medium' : 'low');
+  }
   if (Array.isArray(body.stop_sequences) && body.stop_sequences.length) {
     openaiReq.stop = body.stop_sequences;
   }
@@ -219,8 +224,8 @@ export function openAIStreamToAnthropicStream(openaiReadable, requestedModel) {
           controller.enqueue(sse('content_block_stop', { type: 'content_block_stop', index: textBlockIndex }));
           textBlockIndex = -1;
         }
-        for (const [, blockIdx] of toolBlocks.entries()) {
-          controller.enqueue(sse('content_block_stop', { type: 'content_block_stop', index: blockIdx }));
+        for (const [, entry] of toolBlocks.entries()) {
+          controller.enqueue(sse('content_block_stop', { type: 'content_block_stop', index: entry.blockIdx }));
         }
         toolBlocks.clear();
       }
@@ -308,15 +313,21 @@ export function openAIStreamToAnthropicStream(openaiReadable, requestedModel) {
               }
               for (const tc of delta.tool_calls) {
                 const tcIdx = tc.index ?? 0;
+                const existing = toolBlocks.get(tcIdx);
+                if (existing && tc.id && existing.id && tc.id !== existing.id) {
+                  controller.enqueue(sse('content_block_stop', { type: 'content_block_stop', index: existing.blockIdx }));
+                  toolBlocks.delete(tcIdx);
+                }
                 if (!toolBlocks.has(tcIdx)) {
                   const blockIdx = nextBlockIndex++;
-                  toolBlocks.set(tcIdx, blockIdx);
+                  const toolId = tc.id || `toolu_${blockIdx}`;
+                  toolBlocks.set(tcIdx, { blockIdx, id: toolId });
                   controller.enqueue(sse('content_block_start', {
                     type: 'content_block_start',
                     index: blockIdx,
                     content_block: {
                       type: 'tool_use',
-                      id: tc.id || `toolu_${blockIdx}`,
+                      id: toolId,
                       name: tc.function?.name || 'tool',
                       input: {}
                     }
@@ -325,7 +336,7 @@ export function openAIStreamToAnthropicStream(openaiReadable, requestedModel) {
                 if (tc.function?.arguments) {
                   controller.enqueue(sse('content_block_delta', {
                     type: 'content_block_delta',
-                    index: toolBlocks.get(tcIdx),
+                    index: toolBlocks.get(tcIdx).blockIdx,
                     delta: { type: 'input_json_delta', partial_json: tc.function.arguments }
                   }));
                 }
@@ -400,8 +411,13 @@ export function responsesToOpenAI(body, resolvedModel) {
         continue;
       }
       flushCalls();
+      if (item.type === 'reasoning' || item.type === 'item_reference') {
+        continue;
+      }
       if (item.type === 'function_call_output') {
-        const outStr = typeof item.output === 'string' ? item.output : JSON.stringify(item.output ?? '');
+        const outStr = Array.isArray(item.output)
+          ? item.output.map(p => (typeof p === 'string' ? p : (p?.text ?? JSON.stringify(p)))).join('\n')
+          : (typeof item.output === 'string' ? item.output : JSON.stringify(item.output ?? ''));
         messages.push({
           role: 'tool',
           tool_call_id: item.call_id || item.id || '',
@@ -442,11 +458,13 @@ export function responsesToOpenAI(body, resolvedModel) {
     messages: messages.length ? messages : [{ role: 'user', content: '' }],
     stream: Boolean(body?.stream)
   };
-  if (body?.max_output_tokens !== undefined) out.max_tokens = body.max_output_tokens;
-  if (body?.max_tokens !== undefined && out.max_tokens === undefined) out.max_tokens = body.max_tokens;
+  const effMax = body?.max_output_tokens ?? body?.max_tokens ?? body?.max_completion_tokens;
+  if (effMax !== undefined) out.max_tokens = effMax;
   if (body?.temperature !== undefined) out.temperature = body.temperature;
   if (body?.top_p !== undefined) out.top_p = body.top_p;
   if (body?.reasoning?.effort) out.reasoning_effort = body.reasoning.effort;
+  if (body?.prompt_cache_key) out.prompt_cache_key = body.prompt_cache_key;
+  if (body?.user) out.user = body.user;
   if (body?.text?.format && typeof body.text.format === 'object') {
     const fmt = body.text.format;
     if (fmt.type === 'json_object') out.response_format = { type: 'json_object' };
@@ -517,11 +535,13 @@ export function openAIToResponsesResponse(oai, requestedModel) {
     });
   }
 
+  const isIncomplete = ch.finish_reason === 'length';
   return {
     id: respId,
     object: 'response',
     created_at: oai?.created || Math.floor(Date.now() / 1000),
-    status: 'completed',
+    status: isIncomplete ? 'incomplete' : 'completed',
+    incomplete_details: isIncomplete ? { reason: 'max_output_tokens' } : null,
     model: requestedModel || oai?.model || 'auto',
     output,
     output_text: typeof msg.content === 'string' ? msg.content : '',
@@ -540,9 +560,11 @@ export function openAIStreamToResponsesStream(openaiReadable, requestedModel) {
   const msgItemId = `msg_${Date.now()}`;
   let buffer = '';
   let textOpened = false;
+  let msgOutputIdx = null;
   let fullText = '';
   const toolItems = new Map();
   let outputIndex = 0;
+  let finishReason = null;
   let usage = { input_tokens: 0, output_tokens: 0, total_tokens: 0 };
   let reader = null;
 
@@ -555,24 +577,32 @@ export function openAIStreamToResponsesStream(openaiReadable, requestedModel) {
       const emitCompleted = () => {
         if (closed) return;
         closed = true;
-        const output = [];
+        const indexedOutput = [];
         if (textOpened) {
           controller.enqueue(sse('response.output_text.done', {
             type: 'response.output_text.done',
             item_id: msgItemId,
-            output_index: 0,
+            output_index: msgOutputIdx,
             content_index: 0,
             text: fullText
+          }));
+          const textPart = { type: 'output_text', text: fullText, annotations: [] };
+          controller.enqueue(sse('response.content_part.done', {
+            type: 'response.content_part.done',
+            item_id: msgItemId,
+            output_index: msgOutputIdx,
+            content_index: 0,
+            part: textPart
           }));
           const msgItem = {
             id: msgItemId,
             type: 'message',
             role: 'assistant',
             status: 'completed',
-            content: [{ type: 'output_text', text: fullText, annotations: [] }]
+            content: [textPart]
           };
-          controller.enqueue(sse('response.output_item.done', { type: 'response.output_item.done', output_index: 0, item: msgItem }));
-          output.push(msgItem);
+          controller.enqueue(sse('response.output_item.done', { type: 'response.output_item.done', output_index: msgOutputIdx, item: msgItem }));
+          indexedOutput.push({ idx: msgOutputIdx, item: msgItem });
         }
         for (const [, ti] of toolItems.entries()) {
           const fcItem = {
@@ -590,15 +620,19 @@ export function openAIStreamToResponsesStream(openaiReadable, requestedModel) {
             arguments: ti.args
           }));
           controller.enqueue(sse('response.output_item.done', { type: 'response.output_item.done', output_index: ti.outputIdx, item: fcItem }));
-          output.push(fcItem);
+          indexedOutput.push({ idx: ti.outputIdx, item: fcItem });
         }
-        controller.enqueue(sse('response.completed', {
-          type: 'response.completed',
+        indexedOutput.sort((a, b) => a.idx - b.idx);
+        const output = indexedOutput.map(x => x.item);
+        const isIncomplete = finishReason === 'length';
+        controller.enqueue(sse(isIncomplete ? 'response.incomplete' : 'response.completed', {
+          type: isIncomplete ? 'response.incomplete' : 'response.completed',
           response: {
             id: respId,
             object: 'response',
             created_at: Math.floor(Date.now() / 1000),
-            status: 'completed',
+            status: isIncomplete ? 'incomplete' : 'completed',
+            incomplete_details: isIncomplete ? { reason: 'max_output_tokens' } : null,
             model: requestedModel || 'auto',
             output,
             output_text: fullText,
@@ -637,21 +671,23 @@ export function openAIStreamToResponsesStream(openaiReadable, requestedModel) {
                 total_tokens: chunk.usage.total_tokens || 0
               };
             }
-            const delta = chunk.choices?.[0]?.delta;
+            const choice = chunk.choices?.[0];
+            if (choice?.finish_reason) finishReason = choice.finish_reason;
+            const delta = choice?.delta;
             if (!delta) continue;
             if (typeof delta.content === 'string' && delta.content.length > 0) {
               if (!textOpened) {
                 textOpened = true;
-                outputIndex = Math.max(outputIndex, 1);
+                msgOutputIdx = outputIndex++;
                 controller.enqueue(sse('response.output_item.added', {
                   type: 'response.output_item.added',
-                  output_index: 0,
+                  output_index: msgOutputIdx,
                   item: { id: msgItemId, type: 'message', role: 'assistant', status: 'in_progress', content: [] }
                 }));
                 controller.enqueue(sse('response.content_part.added', {
                   type: 'response.content_part.added',
                   item_id: msgItemId,
-                  output_index: 0,
+                  output_index: msgOutputIdx,
                   content_index: 0,
                   part: { type: 'output_text', text: '', annotations: [] }
                 }));
@@ -660,7 +696,7 @@ export function openAIStreamToResponsesStream(openaiReadable, requestedModel) {
               controller.enqueue(sse('response.output_text.delta', {
                 type: 'response.output_text.delta',
                 item_id: msgItemId,
-                output_index: 0,
+                output_index: msgOutputIdx,
                 content_index: 0,
                 delta: delta.content
               }));

@@ -507,7 +507,7 @@ function sanitizeMessagesForOpenAI(rawMessages, forwardMap = null) {
               ? `data:${part.source.media_type || 'image/png'};base64,${part.source.data}`
               : part.source.url;
             if (url) mediaParts.push({ type: 'image_url', image_url: { url } });
-          } else if (part.type === 'text' && part.text !== undefined) {
+          } else if ((part.type === 'text' || part.type === 'input_text' || part.type === 'output_text') && part.text !== undefined) {
             mediaParts.push({ type: 'text', text: String(part.text) });
           } else {
             const { cache_control, ...rest } = part;
@@ -931,7 +931,8 @@ function normalizeSSEFinishReason(reason) {
 
 function normalizeSSEToolCall(tc, fallbackIndex, reverseMap = null, state = null) {
   if (!tc || typeof tc !== 'object') return null;
-  const index = Number.isInteger(tc.index) && tc.index >= 0
+  const hasExplicitIndex = Number.isInteger(tc.index) && tc.index >= 0;
+  let index = hasExplicitIndex
     ? tc.index
     : (Number.isFinite(Number(tc.index)) && Number(tc.index) >= 0 ? Math.trunc(Number(tc.index)) : fallbackIndex);
   const fnObj = tc.function && typeof tc.function === 'object' ? tc.function : {};
@@ -941,6 +942,10 @@ function normalizeSSEToolCall(tc, fallbackIndex, reverseMap = null, state = null
   const name = rawName
     ? (resolveAllowedToolName(rawName, state?.reverseMap || reverseMap, state?.allowedNames, state?.normalizedLookup) || reverseMap?.get(rawName) || rawName)
     : undefined;
+  if (!hasExplicitIndex && !tc.id && name && state?.toolIdsByIndex?.has(index)) {
+    state.toolIndex = Math.max(state.toolIndex || 0, index + 1);
+    index = state.toolIndex++;
+  }
   const rawArgs = fnObj.arguments !== undefined ? fnObj.arguments : tc.arguments;
   let args;
   if (typeof rawArgs === 'string') args = rawArgs;
