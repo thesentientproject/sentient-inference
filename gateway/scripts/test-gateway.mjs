@@ -170,8 +170,8 @@ async function run() {
     body: { prompt: 'minimalist geometric blue triangle icon on white background', size: '256x256' }
   });
   const picText = await picRes.text();
-  if (picRes.status === 503 && picText.includes('4006')) {
-    console.log('✓ Pics /v1/pics -> status=503 (Workers AI 10k daily neurons used up today; fallbacks also rate-limited)');
+  if (picRes.status === 503 && (picText.includes('4006') || (!hJson.bindings?.workersAI && /All image generation providers failed/i.test(picText)))) {
+    console.log('✓ Pics /v1/pics -> status=503 (no local AI binding & external free image pools exhausted/rate-limited)');
   } else {
     assert.equal(picRes.status, 200, `Pics failed (${picRes.status}): ${picText}`);
     const picJson = JSON.parse(picText);
@@ -410,10 +410,13 @@ async function run() {
   console.log('✓ Near-duplicate cache stats exposed on /v1/admin/cache');
 
   // 23b. Quota-exhaustion cooldown: a spent bucket hides the model from
-  // /v1/models and parks it in /v1/admin/quota-cooldowns until it refills.
+  // /v1/models, triggers Track 1 auto-swap unless _strictModel=true, exposes
+  // diagnostics/canary endpoints, and restores cleanly on clear.
   const beforeRes = await api('/v1/models');
   assert.equal(beforeRes.status, 200);
-  const beforeIds = (await beforeRes.json()).data.map(m => m.id);
+  const beforeJson = await beforeRes.json();
+  const beforeParkCount = beforeJson.quota_parked || 0;
+  const beforeIds = beforeJson.data.map(m => m.id);
   const victimId = beforeIds.find(id => id !== 'auto');
   assert.ok(victimId, 'need at least one non-auto model to park');
   const vIdx = victimId.indexOf(':');
@@ -422,57 +425,79 @@ async function run() {
 
   try {
     const parkRes = await api('/v1/admin/quota-cooldowns', {
-      body: { provider: vProvider, model: vModel, minutes: 5, scope: 'daily', reason: 'ci_quota_park' }
+      body: { provider: vProvider, model: vModel, minutes: 5, scope: 'daily', granularity: 'model', reason: 'ci_quota_park' }
     });
     assert.equal(parkRes.status, 200);
     const parkJson = await parkRes.json();
     assert.equal(parkJson.ok, true);
     assert.equal(parkJson.cooldown.scope, 'daily');
+    assert.equal(parkJson.cooldown.granularity, 'model');
 
     const hiddenRes = await api('/v1/models');
     assert.equal(hiddenRes.status, 200);
     const hiddenBody = await hiddenRes.json();
     const stillListed = hiddenBody.data.some(m => m.id === victimId);
     assert.equal(stillListed, false, `${victimId} should be hidden while quota is exhausted`);
-    assert.ok(hiddenBody.quota_parked >= 1, 'quota_parked count missing from /v1/models');
+    assert.ok(hiddenBody.quota_parked >= beforeParkCount + 1, 'quota_parked count missing from /v1/models');
     assert.ok(hiddenBody.data.some(m => m.id === 'auto'), 'auto model must survive parking');
 
     const cdRes = await api('/v1/admin/quota-cooldowns');
     assert.equal(cdRes.status, 200);
     const cdJson = await cdRes.json();
+    assert.ok(cdJson.diagnostics && typeof cdJson.diagnostics.parkedModels === 'number', 'diagnostics missing on /v1/admin/quota-cooldowns');
+    assert.ok(Array.isArray(cdJson.restingSlots), 'restingSlots missing on /v1/admin/quota-cooldowns');
     const entry = cdJson.cooldowns.find(c => c.provider === vProvider && c.model === vModel);
     assert.ok(entry, 'parked model missing from /v1/admin/quota-cooldowns');
     assert.ok(entry.remainingMin >= 1, 'cooldown should have a remaining window');
     assert.ok(entry.reason, 'cooldown should carry a reason');
 
-    // An explicitly named model stays first even while parked, and a working
-    // answer clears the park as a side effect.
-    const directRes = await api('/v1/chat/completions', {
+    // Non-strict request to a parked model uses Track 1 auto-swap cleanly.
+    const swapRes = await api('/v1/chat/completions', {
       body: { model: victimId, messages: [{ role: 'user', content: 'reply OK' }], max_tokens: 16, no_cache: true }
     });
-    assert.ok([200, 400, 422, 503].includes(directRes.status), `unexpected direct status ${directRes.status}`);
-    await directRes.text();
-    if (directRes.status === 200) {
-      const cdAfter = await (await api('/v1/admin/quota-cooldowns')).json();
-      const stillParked = cdAfter.cooldowns.some(c => c.provider === vProvider && c.model === vModel);
-      assert.equal(stillParked, false, 'a successful answer must clear the park');
-    }
-    console.log(`✓ Quota cooldown: ${victimId} hidden, direct-request status=${directRes.status}`);
+    assert.ok([200, 429, 503].includes(swapRes.status), `unexpected parked request status ${swapRes.status}`);
+    await swapRes.text();
+
+    // Strict request to parked model rejects immediately with MODEL_QUOTA_EXHAUSTED (429).
+    const strictRes = await api('/v1/chat/completions', {
+      body: { model: victimId, _strictModel: true, messages: [{ role: 'user', content: 'reply OK' }], max_tokens: 16, no_cache: true }
+    });
+    assert.equal(strictRes.status, 429, `expected 429 MODEL_QUOTA_EXHAUSTED for strict parked model, got ${strictRes.status}`);
+    const strictJson = await strictRes.json();
+    assert.equal(strictJson.error?.code, 'MODEL_QUOTA_EXHAUSTED');
+
+    // Canary endpoint runs cleanly and exposes probe/heal summary.
+    const canaryRes = await api('/v1/admin/quota/canary', { method: 'POST', body: { maxProbes: 1, maxRestProbes: 0 } });
+    assert.equal(canaryRes.status, 200);
+    const canaryJson = await canaryRes.json();
+    assert.equal(canaryJson.ok, true);
+    assert.ok(Array.isArray(canaryJson.results));
+
+    // Quota status exposes upgraded parking diagnostics.
+    const qsRes = await api('/v1/quota/status');
+    assert.equal(qsRes.status, 200);
+    const qsJson = await qsRes.json();
+    assert.ok(qsJson.parking && typeof qsJson.parking.parkedModels === 'number', 'parking diagnostics missing from /v1/quota/status');
+
+    console.log(`✓ Quota cooldown: ${victimId} hidden, strict=429, auto-swap=${swapRes.status}, canary ok`);
   } finally {
     const clearRes = await api('/v1/admin/quota-cooldowns/clear', {
       method: 'POST', body: { provider: vProvider, model: vModel }
     });
     assert.equal(clearRes.status, 200);
     const cleared = (await clearRes.json()).cleared;
-    // 1 = still parked here; 0 = a successful direct answer already cleared it.
     assert.ok(cleared === 0 || cleared === 1, `unexpected cleared=${cleared}`);
+    const clearRestRes = await api('/v1/admin/quota/clear-rests', {
+      method: 'POST', body: { provider: vProvider }
+    });
+    assert.equal(clearRestRes.status, 200);
   }
 
   const afterRes = await api('/v1/models');
   assert.equal(afterRes.status, 200);
   const afterBody = await afterRes.json();
   assert.ok(afterBody.data.some(m => m.id === victimId), `${victimId} should reappear after clearing`);
-  assert.equal(afterBody.quota_parked, undefined, 'quota_parked should be absent when nothing is parked');
+  assert.equal(afterBody.quota_parked || 0, beforeParkCount, 'quota_parked should return to baseline after clearing');
   console.log(`✓ Quota cooldown lifecycle: ${victimId} hidden then restored`);
 
   // 23d. Memory files (R2) + Agent profiles (R3) + Plan Mode (R1)
@@ -560,7 +585,9 @@ async function run() {
         { role: 'user', content: 'Turn 4' },
         { role: 'user', content: 'Turn 5' },
         { role: 'user', content: 'Turn 6' },
-        { role: 'user', content: 'Turn 7: just reply OK' }
+        { role: 'user', content: 'Turn 7' },
+        { role: 'user', content: 'Turn 8' },
+        { role: 'user', content: 'Turn 9: just reply OK' }
       ],
       max_tokens: 20
     }
@@ -1348,7 +1375,8 @@ async function run() {
       },
       body: JSON.stringify({ update_id: 1, message: { chat: { id: 1 }, text: '/start' } }),
     });
-    assert.equal(tgBadSecret.status, 401, `Expected 401 on invalid Telegram webhook secret, got ${tgBadSecret.status}`);
+    const expectedTgStatus = tgStatus.configured ? 401 : 503;
+    assert.equal(tgBadSecret.status, expectedTgStatus, `Expected ${expectedTgStatus} on invalid Telegram webhook secret, got ${tgBadSecret.status}`);
     console.log(`✓ WebApp UI (/ + /app + manifest) & Telegram Webhook Guard [tgConfigured=${!!tgStatus.configured}]`);
   }
 

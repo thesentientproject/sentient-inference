@@ -12,12 +12,13 @@ import {
   AUDIO_CANDIDATES,
   TTS_CANDIDATES
 } from './config.js';
-import { isSlotResting, getSlotReqToday, getQuotaSnapshot, getKeyRpmLimit, setKeyRpmLimit, predictKeyExhaustion, getPredictedExhaustions, getUsageAnalytics, getProviderHealthReport, checkExhaustionAlerts, getAlertHistory, recordAnalytics, getAnalyticsHistory, setProviderBudget, recordBudgetUsage, getBudgetStatus, shouldDowngradeModel, setGlobalDailyBudget, getBudgetAlerts , kvWriteMaybe, noteKvRead } from './quota.js';
+import { isSlotResting, isModelSlotExhausted, getSlotReqToday, getQuotaSnapshot, getKeyRpmLimit, setKeyRpmLimit, predictKeyExhaustion, getPredictedExhaustions, getUsageAnalytics, getProviderHealthReport, checkExhaustionAlerts, getAlertHistory, recordAnalytics, getAnalyticsHistory, setProviderBudget, recordBudgetUsage, getBudgetStatus, shouldDowngradeModel, setGlobalDailyBudget, getBudgetAlerts , kvWriteMaybe, noteKvRead } from './quota.js';
 
 const cooldowns = new Map();
 const rrCursor = new Map();
 const stats = new Map();
 const deadModels = new Map(); // "provider::model" -> { until, status, reason }
+const providerKeyCount = new Map();
 // Operator-curated candidates from config: dynamic-catalog pruning must
 // never silently drop these (e.g. paid OpenRouter models are absent from
 // the :free live list, which previously filtered Dolphin/Cydonia out of
@@ -1171,8 +1172,9 @@ export function parseKeysForProvider(env, provider) {
   const merged = [...new Set([...kvKeys, ...envKeys])];
   // Hybrid keyless: prefer real keys when configured (per-key rate limits,
   // e.g. Kilo from shared egress IPs), otherwise fall back to keyless use.
-  if (meta.keyless) return merged.length ? merged : ['keyless'];
-  return merged;
+  const out = meta.keyless ? (merged.length ? merged : ['keyless']) : merged;
+  providerKeyCount.set(provider, out.length);
+  return out;
 }
 
 export function keySlotId(provider, index) {
@@ -1190,7 +1192,7 @@ export function isKeyOnCooldown(provider, index) {
   return true;
 }
 
-export function markKeyResult(provider, index, { ok, status, error, latencyMs, retryAfterSec }) {
+export function markKeyResult(provider, index, { ok, status, error, latencyMs, retryAfterSec, skipCooldown = false, totalKeys = null, env = null }) {
   const s = stats.get(provider) || { ok: 0, fail: 0, lastStatus: null, lastError: null, lastLatencyMs: null };
   if (ok) {
     s.ok += 1;
@@ -1209,6 +1211,9 @@ export function markKeyResult(provider, index, { ok, status, error, latencyMs, r
   s.lastLatencyMs = latencyMs ?? s.lastLatencyMs;
   stats.set(provider, s);
 
+  if (skipCooldown) {
+    return;
+  }
   if (getProviderMeta(provider)?.bindingKey && status !== 429) {
     return;
   }
@@ -1244,11 +1249,29 @@ export function markKeyResult(provider, index, { ok, status, error, latencyMs, r
 
   cooldowns.set(id, { until: Date.now() + cooldownMs, reason, status });
   if (status === 402 || status === 401 || status === 403) {
-    setProviderSubscriptionStatus(provider, { status: 'unsubscribed', code: status, reason });
+    // Only mark the whole provider unsubscribed when ALL configured key slots
+    // are blocked with 401/402/403 — a single spent key on a multi-key provider
+    // must never lock out healthy sibling keys.
+    const knownCount = Number(totalKeys)
+      || (env ? parseKeysForProvider(env, provider).length : 0)
+      || providerKeyCount.get(provider)
+      || 1;
+    let hasHealthySibling = false;
+    const now = Date.now();
+    for (let i = 0; i < knownCount; i++) {
+      const c = cooldowns.get(keySlotId(provider, i));
+      if (!c || now >= c.until || (c.status !== 401 && c.status !== 402 && c.status !== 403)) {
+        hasHealthySibling = true;
+        break;
+      }
+    }
+    if (!hasHealthySibling) {
+      setProviderSubscriptionStatus(provider, { status: 'unsubscribed', code: status, reason });
+    }
   }
 }
 
-export function pickAvailableKeys(env, provider) {
+export function pickAvailableKeys(env, provider, { model = null } = {}) {
   const keys = parseKeysForProvider(env, provider);
   if (!keys.length) return [];
 
@@ -1258,7 +1281,7 @@ export function pickAvailableKeys(env, provider) {
   const ordered = [];
   for (let offset = 0; offset < keys.length; offset++) {
     const idx = (start + offset) % keys.length;
-    if (!isKeyOnCooldown(provider, idx) && !isSlotResting(provider, idx)) {
+    if (!isKeyOnCooldown(provider, idx) && !isSlotResting(provider, idx) && (!model || !isModelSlotExhausted(provider, model, idx))) {
       ordered.push({ index: idx, key: keys[idx], reqToday: getSlotReqToday(provider, idx) });
     }
   }

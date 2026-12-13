@@ -159,7 +159,9 @@ import {
   getBudgetAlerts,
   getQuotaCooldowns,
   getQuotaCooldown,
+  getParkingDiagnostics,
   recordQuotaExhaustion,
+  persistQuotaCooldownsForce,
   clearQuotaCooldown,
   clearAllQuotaCooldowns,
   clearProviderKeyRests,
@@ -170,6 +172,7 @@ import {
   refreshProviderQuotas,
   getQuotaSignalSnapshot,
   getQuotaVisibilityEvents,
+  setQuotaWaitUntilCtx,
   kvWriteMaybe
 } from './quota.js';
 import {
@@ -2185,6 +2188,7 @@ export default {
     }
 
     await hydrateCatalogFromCache();
+    setQuotaWaitUntilCtx(ctx);
     await hydrateFromKV(env);
     await hydrateAlertsFromKV(env);
     await hydrateQuotaFromKV(env);
@@ -2412,6 +2416,7 @@ export default {
         generated_at: new Date().toISOString(),
         counts,
         models,
+        parking: getParkingDiagnostics(),
         signals: getQuotaSignalSnapshot(),
         events: getQuotaVisibilityEvents(50)
       });
@@ -2707,7 +2712,9 @@ export default {
       }
       // Quota-exhaustion cooldown: models parked until their bucket refills.
       if (request.method === 'GET' && path === '/v1/admin/quota-cooldowns') {
-        return jsonResponse({ ok: true, cooldowns: getQuotaCooldowns() });
+        await hydrateQuotaFromKV(env, { force: true });
+        const diagnostics = getParkingDiagnostics();
+        return jsonResponse({ ok: true, cooldowns: getQuotaCooldowns(), restingSlots: diagnostics.restingSlots, diagnostics });
       }
       // Manual park: hide a model now (broken, or its bucket is spent) instead
       // of waiting for the router to discover a 429 on its own.
@@ -2719,20 +2726,24 @@ export default {
         if (!provider || !model) {
           return jsonResponse({ error: { message: 'provider and model are required' } }, 400);
         }
+        await hydrateQuotaFromKV(env, { force: true });
         const minutes = Math.max(1, Math.min(Number(body?.minutes) || 60, 24 * 60));
         const cooldown = recordQuotaExhaustion(env, {
           provider,
           model,
           scope: String(body?.scope || 'manual').slice(0, 24),
+          granularity: body?.granularity === 'account' ? 'account' : 'model',
           resetAt: Date.now() + minutes * 60_000,
           reason: String(body?.reason || 'manually_parked_by_admin').slice(0, 160),
           status: 429
         });
+        if (cooldown) await persistQuotaCooldownsForce(env);
         return jsonResponse({ ok: Boolean(cooldown), cooldown, cooldowns: getQuotaCooldowns() }, cooldown ? 200 : 409);
       }
       if (request.method === 'POST' && path === '/v1/admin/quota-cooldowns/clear') {
         let body = {};
         try { body = await request.json(); } catch {}
+        await hydrateQuotaFromKV(env, { force: true });
         if (body?.provider && body?.model) {
           return jsonResponse({ ok: true, cleared: (await clearQuotaCooldown(env, body.provider, body.model)) ? 1 : 0 });
         }
@@ -2747,8 +2758,10 @@ export default {
       if (request.method === 'POST' && path === '/v1/admin/quota/canary') {
         let body = {};
         try { body = await request.json(); } catch {}
+        await hydrateQuotaFromKV(env, { force: true });
         const maxProbes = Math.min(6, Math.max(1, Number(body?.maxProbes || 3)));
-        const report = await runQuotaCanaryHealer(env, { maxProbes });
+        const maxRestProbes = body?.maxRestProbes === undefined ? 2 : Math.min(4, Math.max(0, Number(body.maxRestProbes) || 0));
+        const report = await runQuotaCanaryHealer(env, { maxProbes, maxRestProbes });
         return jsonResponse(report);
       }
       // PHASE 2: Usage analytics endpoints

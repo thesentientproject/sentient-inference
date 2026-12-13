@@ -155,21 +155,22 @@ export const GROUPS = {
     defaultMaxTokens: 8192,
     candidates: [
       { provider: 'groq', model: 'openai/gpt-oss-120b' },
-      { provider: 'cohere', model: 'command-a-plus-05-2026' },
-      { provider: 'workers_ai', model: '@cf/openai/gpt-oss-120b' },
       { provider: 'openrouter', model: 'nvidia/nemotron-3.5-super-vl:free' },
-      { provider: 'gemini', model: 'gemini-3.6-flash' },
-      { provider: 'gemini', model: 'gemini-3.5-flash-lite' },
+      { provider: 'mistral', model: 'codestral-latest' },
       { provider: 'nvidia', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b' },
       { provider: 'xkiro', model: 'qwen/qwen3.8-max:free' },
+      { provider: 'workers_ai', model: '@cf/openai/gpt-oss-120b' },
+      { provider: 'cohere', model: 'command-a-plus-05-2026' },
+      { provider: 'gemini', model: 'gemini-3.6-flash' },
+      { provider: 'gemini', model: 'gemini-3.5-flash-lite' },
       { provider: 'workers_ai', model: '@cf/zai-org/glm-5.3' },
       { provider: 'freemodel', model: 'deepseek-v4.1-flash-1017' },
       { provider: 'opencode', model: 'big-pickle' },
       { provider: 'opencode', model: 'deepseek-v4.1-flash-free' },
-      { provider: 'ovh', model: 'gpt-oss-120b' },
-      { provider: 'ovh', model: 'DeepSeek-V4.1-Flash-1017' },
       { provider: 'kilo', model: 'kilo-auto/free' },
-      { provider: 'openrouter', model: 'openrouter/free' }
+      { provider: 'openrouter', model: 'openrouter/free' },
+      { provider: 'ovh', model: 'gpt-oss-120b' },
+      { provider: 'ovh', model: 'DeepSeek-V4.1-Flash-1017' }
     ]
   },
 
@@ -180,27 +181,27 @@ export const GROUPS = {
     defaultMaxTokens: 8192,
     candidates: [
       { provider: 'groq', model: 'openai/gpt-oss-120b' },
-      { provider: 'workers_ai', model: '@cf/openai/gpt-oss-120b' },
       { provider: 'openrouter', model: 'nvidia/nemotron-3.5-super-vl:free' },
-      { provider: 'cohere', model: 'command-a-plus-05-2026' },
       { provider: 'mistral', model: 'codestral-latest' },
+      { provider: 'xkiro', model: 'qwen/qwen3-coder-plus:free' },
+      { provider: 'nvidia', model: 'nvidia/nemotron-3.5-lightning-30b-a3b' },
+      { provider: 'workers_ai', model: '@cf/openai/gpt-oss-120b' },
+      { provider: 'cohere', model: 'command-a-plus-05-2026' },
       { provider: 'gemini', model: 'gemini-3.6-flash' },
       { provider: 'gemini', model: 'gemini-3.5-flash-lite' },
       { provider: 'workers_ai', model: '@cf/deepseek-ai/deepseek-v4.1-flash-1017' },
       { provider: 'groq', model: 'qwen/qwen3.8-27b' },
-      { provider: 'xkiro', model: 'qwen/qwen3-coder-plus:free' },
-      { provider: 'nvidia', model: 'nvidia/nemotron-3.5-lightning-30b-a3b' },
       { provider: 'freemodel', model: 'deepseek-v4.1-flash-1017' },
       { provider: 'opencode', model: 'big-pickle' },
       { provider: 'opencode', model: 'deepseek-v4.1-flash-free' },
       { provider: 'opencode', model: 'nemotron-3.5-super-vl-free' },
       { provider: 'opencode', model: 'hy4-flash-free' },
-      { provider: 'ovh', model: 'gpt-oss-120b' },
-      { provider: 'ovh', model: 'DeepSeek-V4.1-Flash-1017' },
-      { provider: 'ovh', model: 'qwen3.6-35b-a3b' },
       { provider: 'kilo', model: 'kilo-auto/free' },
       { provider: 'workers_ai', model: '@cf/qwen/qwen2.5-coder-32b-instruct' },
-      { provider: 'openrouter', model: 'openrouter/free' }
+      { provider: 'openrouter', model: 'openrouter/free' },
+      { provider: 'ovh', model: 'gpt-oss-120b' },
+      { provider: 'ovh', model: 'DeepSeek-V4.1-Flash-1017' },
+      { provider: 'ovh', model: 'qwen3.6-35b-a3b' }
     ]
   },
 
@@ -392,7 +393,8 @@ export const VERIFIED_TOOL_MODELS = new Set([
   'gemini:gemini-3.8-flash',
   'xkiro:qwen/qwen3-coder-plus:free',
   'xkiro:qwen/qwen3.8-max:free',
-  'nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b'
+  'nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b',
+  'mistral:codestral-latest'
 ]);
 
 export function getModelMaxContext(provider, model = '') {

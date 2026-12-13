@@ -21,6 +21,7 @@ import {
   pickAvailableKeys,
   parseKeysForProvider,
   markKeyResult,
+  isKeyOnCooldown,
   getDynamicCatalog,
   getCustomProvidersSnapshot,
   getProviderSubscriptionStatus,
@@ -61,8 +62,15 @@ import {
   markWorkersAIExhausted,
   classifyQuotaExhaustion,
   recordQuotaExhaustion,
+  recordQuotaProbeOutcome,
+  isCooldownDueForCanaryProbe,
+  restModelSlotUntil,
+  clearModelSlotRest,
   clearQuotaCooldown,
   clearProviderKeyRests,
+  clearKeySlotRest,
+  getRestingProviderSlots,
+  noteRestSlotProbed,
   getQuotaCooldown,
   getQuotaCooldowns,
   getModelQuotaView,
@@ -768,17 +776,20 @@ export async function routeChatCompletion({
   if (group === 'direct' && candidates.length) {
     const pinned = candidates[0];
     const pinnedView = getModelQuotaView(pinned.provider, pinned.model);
-    if (pinnedView.status === 'EXHAUSTED') {
+    const pinnedConfigured = parseKeysForProvider(env, pinned.provider);
+    const pinnedAvail = pickAvailableKeys(env, pinned.provider, { model: pinned.model });
+    const pinnedKeysExhausted = pinnedConfigured.length > 0 && pinnedAvail.length === 0;
+    if (pinnedView.status === 'EXHAUSTED' || pinnedKeysExhausted) {
       const alt = candidates.slice(1).find(c =>
         getModelQuotaView(c.provider, c.model).status !== 'EXHAUSTED'
         && !isFreeOnlyBlockedCandidate(c.provider, c.model)
-        && pickAvailableKeys(env, c.provider).length > 0
+        && pickAvailableKeys(env, c.provider, { model: c.model }).length > 0
       ) || candidates.slice(1).find(c => getModelQuotaView(c.provider, c.model).status !== 'EXHAUSTED');
       if (!safePayload._strictModel && mgr.autoSwapExhaustedPinned !== false && alt) {
         swappedFrom = {
           provider: pinned.provider,
           model: pinned.model,
-          reason: pinnedView.reason_hidden || 'quota_exhausted'
+          reason: pinnedView.reason_hidden || (pinnedKeysExhausted ? 'provider_keys_exhausted' : 'quota_exhausted')
         };
         attempts.push({
           provider: pinned.provider,
@@ -789,6 +800,8 @@ export async function routeChatCompletion({
         });
         routeCandidates = [...candidates.slice(1), pinned];
       } else {
+        const restingMatch = getRestingProviderSlots().find(r => r.provider === pinned.provider);
+        const resetAtIso = pinnedView.reset_at || (restingMatch?.restUntil ? new Date(restingMatch.restUntil).toISOString() : null);
         const suggested = alt ? `${alt.provider}:${alt.model}` : 'auto';
         return {
           ok: false,
@@ -798,9 +811,9 @@ export async function routeChatCompletion({
           group,
           provider: pinned.provider,
           model: pinned.model,
-          reset_at: pinnedView.reset_at,
+          reset_at: resetAtIso,
           suggested_model: suggested,
-          error: `Model ${pinned.provider}:${pinned.model} is quota-exhausted until ${pinnedView.reset_at || 'its next reset'}. Suggested alternative: ${suggested}.`,
+          error: `Model ${pinned.provider}:${pinned.model} is quota-exhausted until ${resetAtIso || 'its next reset'}. Suggested alternative: ${suggested}.`,
           attempts: []
         };
       }
@@ -810,14 +823,20 @@ export async function routeChatCompletion({
   // Scope sticky pin by resolved group so switching tasks in auto mode switches models cleanly
   const scopedSessionKey = sessionKey ? `${sessionKey}:${group}` : null;
 
-  // Apply sticky session pin if healthy & compatible with current request intent
+  // Apply sticky session pin only if healthy, available, and compatible with current request intent
   const orderedCandidates = [...routeCandidates];
   if (isWorkersAISoftCapped()) {
     // Preserve remaining Workers AI Neurons as emergency reserve by moving workers_ai behind external pools
     orderedCandidates.sort((a, b) => (a.provider === 'workers_ai' ? 1 : 0) - (b.provider === 'workers_ai' ? 1 : 0));
   }
   const pin = getSessionPin(scopedSessionKey);
-  if (pin && group !== 'direct' && candidateMatchesIntent({ provider: pin.provider, model: pin.model }, intent)) {
+  if (
+    pin
+    && group !== 'direct'
+    && getProviderHeadroomScore(pin.provider) >= 0.4
+    && pickAvailableKeys(env, pin.provider, { model: pin.model }).length > 0
+    && candidateMatchesIntent({ provider: pin.provider, model: pin.model }, intent)
+  ) {
     const existingIdx = orderedCandidates.findIndex(c => c.provider === pin.provider && c.model === pin.model);
     if (existingIdx > 0) {
       const [pinned] = orderedCandidates.splice(existingIdx, 1);
@@ -827,18 +846,40 @@ export async function routeChatCompletion({
     }
   }
 
+  // Partition candidates using live key availability so unconfigured/resting
+  // providers (e.g. OVH without OVH_KEYS, or resting Gemini/Cohere slots) never
+  // crowd out healthy keyed providers inside maxCandidatesPerRequest.
+  const explicitPinnedFirst = (group === 'direct' && !swappedFrom && orderedCandidates.length)
+    ? orderedCandidates[0]
+    : null;
+  const readyCands = [];
+  const parkedCands = [];
+  const noKeyCands = [];
+  for (let i = 0; i < orderedCandidates.length; i++) {
+    const c = orderedCandidates[i];
+    if (explicitPinnedFirst && i === 0) {
+      readyCands.push(c);
+      continue;
+    }
+    const keys = pickAvailableKeys(env, c.provider, { model: c.model });
+    if (!keys.length) noKeyCands.push(c);
+    else if (getQuotaCooldown(c.provider, c.model)) parkedCands.push(c);
+    else readyCands.push(c);
+  }
+  const prioritizedCandidates = [...readyCands, ...parkedCands, ...noKeyCands];
+
   // Fusion capability grafting (Claude Code Router pattern): when a profile
   // opts in and the request carries images but the leading candidate cannot
   // see them, promote the first vision-capable candidate to the front. The
   // originally-resolved model stays next in line and fails over naturally.
   let fusionApplied = null;
-  if (fusionVision && intent?.hasImages && orderedCandidates.length) {
-    const head = orderedCandidates[0];
+  if (fusionVision && intent?.hasImages && prioritizedCandidates.length) {
+    const head = prioritizedCandidates[0];
     if (!isVisionModel(head.provider, head.model)) {
-      const vIdx = orderedCandidates.findIndex(c => isVisionModel(c.provider, c.model));
+      const vIdx = prioritizedCandidates.findIndex(c => isVisionModel(c.provider, c.model));
       if (vIdx > 0) {
-        const [visionCand] = orderedCandidates.splice(vIdx, 1);
-        orderedCandidates.unshift(visionCand);
+        const [visionCand] = prioritizedCandidates.splice(vIdx, 1);
+        prioritizedCandidates.unshift(visionCand);
         fusionApplied = { from: { provider: head.provider, model: head.model }, to: { provider: visionCand.provider, model: visionCand.model } };
       }
     }
@@ -867,7 +908,7 @@ export async function routeChatCompletion({
     Math.min(streamTtfbBase + Math.ceil(estTokens / 10000) * streamTtfbPer10k, streamTtfbMax)
   );
   const effectiveTimeout = isStreamRequest ? streamTtfbBudget : effectiveDefaultTimeout;
-  const cappedCandidates = orderedCandidates.slice(0, Math.min(24, Math.max(1, Number(mgr.maxCandidatesPerRequest) || 12)));
+  const cappedCandidates = prioritizedCandidates.slice(0, Math.min(24, Math.max(1, Number(mgr.maxCandidatesPerRequest) || 12)));
 
   // Quota-cooled models are parked at the end of the candidate list by
   // resolveCandidates(). Skip one whenever a healthy candidate still follows it
@@ -920,7 +961,7 @@ export async function routeChatCompletion({
       continue;
     }
 
-    const keySlots = pickAvailableKeys(env, cand.provider);
+    const keySlots = pickAvailableKeys(env, cand.provider, { model: cand.model });
     if (!keySlots.length) {
       attempts.push({ provider: cand.provider, model: cand.model, skipped: 'no_available_keys' });
       continue;
@@ -955,13 +996,25 @@ export async function routeChatCompletion({
       ? effectiveTimeout
       : Math.min(effectiveTimeout, getProviderMeta(cand.provider)?.timeoutMs || effectiveTimeout);
     let deadlineHit = false;
-    const candidatesLeft = cappedCandidates.length - candIdx;
+    let healthyRemaining = 0;
+    for (let j = candIdx; j < cappedCandidates.length; j++) {
+      const jc = cappedCandidates[j];
+      if (!parkedCd.has(`${jc.provider}::${jc.model}`) && pickAvailableKeys(env, jc.provider, { model: jc.model }).length > 0) {
+        healthyRemaining += 1;
+      }
+    }
+    const candidatesLeft = Math.max(1, healthyRemaining);
     for (let k = 0; k < maxKeysForProvider; k++) {
       if (remainingMs() < 4000) { deadlineHit = true; deadlineExceeded = true; break; }
-      const candTimeout = Math.min(
+      const rawCandBudget = Math.min(
         computeCandidateBudgetMs(remainingMs(), candidatesLeft, baseCandTimeout),
         Math.max(1000, remainingMs())
       );
+      // Cap primary candidate TTFB wait when healthy fallbacks exist so one slow
+      // thinking model never burns the entire route deadline before backups run.
+      const candTimeout = (candIdx === 0 && candidatesLeft > 1 && !(explicitDirect && workingPayload._strictModel))
+        ? Math.min(rawCandBudget, 10000)
+        : rawCandBudget;
       const slot = keySlots[k];
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), candTimeout);
@@ -995,14 +1048,25 @@ export async function routeChatCompletion({
           contextLimit: candMaxCtx
         });
       }
-      const wantHedge = isStreamRequest && k === 0 && candIdx === 0 && (Boolean(workingPayload._hedge) || Boolean(mgr.hedgeSlowStreams)) && remainingMs() > 7000;
+      const wantHedge = isStreamRequest
+        && k === 0
+        && candIdx === 0
+        && !workingPayload.no_hedge
+        && !(explicitDirect && workingPayload._strictModel)
+        && (Boolean(workingPayload._hedge) || mgr.hedgeSlowStreams !== false)
+        && remainingMs() > 6500;
       const hedgeCandidate = wantHedge
-        ? cappedCandidates.slice(1).find(c => !parkedCd.has(`${c.provider}::${c.model}`)
-          && !isFreeOnlyBlockedCandidate(c.provider, c.model)
-          && getProviderSubscriptionStatus(c.provider)?.status !== 'unsubscribed'
-          && pickAvailableKeys(env, c.provider).length > 0)
+        ? (cappedCandidates.slice(1).find(c => c.provider !== cand.provider
+            && !parkedCd.has(`${c.provider}::${c.model}`)
+            && !isFreeOnlyBlockedCandidate(c.provider, c.model)
+            && getProviderSubscriptionStatus(c.provider)?.status !== 'unsubscribed'
+            && pickAvailableKeys(env, c.provider, { model: c.model }).length > 0)
+          || cappedCandidates.slice(1).find(c => !parkedCd.has(`${c.provider}::${c.model}`)
+            && !isFreeOnlyBlockedCandidate(c.provider, c.model)
+            && getProviderSubscriptionStatus(c.provider)?.status !== 'unsubscribed'
+            && pickAvailableKeys(env, c.provider, { model: c.model }).length > 0))
         : null;
-      const hedgeDelayMs = Math.min(8000, Math.max(2000, Number(mgr.hedgeDelayMs) || 4500));
+      const hedgeDelayMs = Math.min(8000, Math.max(2000, Number(mgr.hedgeDelayMs) || 3500));
 
       let activeCand = cand;
       let activeSlot = slot;
@@ -1010,7 +1074,7 @@ export async function routeChatCompletion({
         let res;
 
         if (hedgeCandidate) {
-          const hedgeSlots = pickAvailableKeys(env, hedgeCandidate.provider);
+          const hedgeSlots = pickAvailableKeys(env, hedgeCandidate.provider, { model: hedgeCandidate.model });
           const hedgeSlot = hedgeSlots[0];
           const hedgeCtrl = new AbortController();
           const hedgeMaxCtx = getModelMaxContext(hedgeCandidate.provider, hedgeCandidate.model);
@@ -1270,12 +1334,15 @@ export async function routeChatCompletion({
         }
 
         if (res.ok) {
-          markKeyResult(activeCand.provider, activeSlot.index, { ok: true, status: 200, latencyMs });
+          markKeyResult(activeCand.provider, activeSlot.index, { ok: true, status: 200, latencyMs, env });
           noteProviderDispatched(activeCand.provider);
+          clearModelSlotRest(activeCand.provider, activeCand.model, activeSlot.index);
           // A working answer proves the bucket is not spent — undo any parking
           // decision for this provider+model, including one made earlier in
           // this same request by a different key.
-          if (getQuotaCooldown(activeCand.provider, activeCand.model)) clearQuotaCooldown(env, activeCand.provider, activeCand.model);
+          if (getQuotaCooldown(activeCand.provider, activeCand.model)) {
+            await clearQuotaCooldown(env, activeCand.provider, activeCand.model, { soft: true });
+          }
           recordModelPerf(activeCand.provider, activeCand.model, { ok: true, latencyMs, completionTokens: res.json?.usage?.completion_tokens || res.json?.usage?.output_tokens || 0 });
           if (intent?.hasTools) recordToolOutcome(activeCand.provider, activeCand.model, { ok: true, hallucinated: false });
           recordQuotaUsage(env, ctx, {
@@ -1300,7 +1367,11 @@ export async function routeChatCompletion({
               });
             }
           }
-          setSessionPin(scopedSessionKey, activeCand.provider, activeCand.model, activeSlot.index);
+          if (latencyMs < 9000) {
+            setSessionPin(scopedSessionKey, activeCand.provider, activeCand.model, activeSlot.index);
+          } else {
+            clearSessionPin(scopedSessionKey);
+          }
 
           // Streaming refusal failover: when the persona/edgy prompt is in
           // play, peek at the first content deltas before releasing the stream.
@@ -1374,12 +1445,25 @@ export async function routeChatCompletion({
 
         recordModelPerf(cand.provider, cand.model, { ok: false, latencyMs });
         const retryAfterSec = parseRetryAfter(res.headers);
+        const quotaExhaust = (res.status === 429 || res.status === 402 || res.status === 403)
+          ? classifyQuotaExhaustion({
+              status: res.status,
+              headers: res.headers,
+              error: res.error,
+              retryAfterSec
+            })
+          : null;
         markKeyResult(cand.provider, slot.index, {
           ok: false,
           status: res.status,
           error: res.error,
           latencyMs,
-          retryAfterSec
+          retryAfterSec,
+          // A model-scoped daily/quota 429 belongs only to (provider, model, slot);
+          // don't cool down the key slot globally so unrelated models keep working.
+          skipCooldown: quotaExhaust?.granularity === 'model',
+          totalKeys: keySlots.length,
+          env
         });
         recordAnalytics(cand.provider, slot.index, {
           ok: false,
@@ -1399,49 +1483,53 @@ export async function routeChatCompletion({
           clearSessionPin(scopedSessionKey);
         }
 
-        // Quota exhaustion: a 429/402 that names a spent bucket (or advertises
-        // a reset far beyond a burst window) means this model cannot succeed
-        // until the bucket refills. Park the model so /v1/models stops listing
-        // it and the router stops offering it, and rest this key slot so
-        // pickAvailableKeys() stops handing out the same dead account.
-        if (res.status === 429 || res.status === 402) {
-          const q = classifyQuotaExhaustion({
-            status: res.status,
-            headers: res.headers,
-            error: res.error,
-            retryAfterSec
-          });
-          if (q) {
-            // Kilo (and similar hybrid pools) are IP-rate-limited on shared
-            // Cloudflare Workers egress even when a real key is used. Cap
-            // parks for keyless/hybrid providers to 1h so they self-heal
-            // instead of being hidden for a full monthly estimate.
-            const providerMetaForCd = getProviderMeta(cand.provider);
-            const sharedPoolPark = slot.key === 'keyless' || Boolean(providerMetaForCd?.keyless);
+        // Quota exhaustion isolation:
+        // - 'account' (402 credits / billing / monthly / key-wide): rest this key slot
+        //   across the provider so sibling healthy keys can still run.
+        // - 'model' (model daily/RPD/TPM quota): rest only (provider, model, slot) so
+        //   other models on this key slot keep working immediately.
+        // Only park (provider, model) globally once no healthy sibling keys remain
+        // (or on shared/keyless pools).
+        if (quotaExhaust && (res.status === 429 || res.status === 402)) {
+          const providerMetaForCd = getProviderMeta(cand.provider);
+          const sharedPoolPark = slot.key === 'keyless' || Boolean(providerMetaForCd?.keyless);
+          if (quotaExhaust.granularity === 'account') {
+            restKeyUntil(env, cand.provider, slot.index, quotaExhaust.resetAt, quotaExhaust.reason);
+          } else {
+            restModelSlotUntil(cand.provider, cand.model, slot.index, quotaExhaust.resetAt, {
+              scope: quotaExhaust.scope,
+              reason: quotaExhaust.reason
+            });
+          }
+          const remainingKeysForModel = pickAvailableKeys(env, cand.provider, { model: cand.model });
+          const last = attempts[attempts.length - 1];
+          if (remainingKeysForModel.length === 0 || sharedPoolPark) {
             const cd = recordQuotaExhaustion(env, {
               provider: cand.provider,
               model: cand.model,
-              scope: q.scope,
-              quotaKey: q.quotaKey,
-              resetAt: q.resetAt,
-              reason: q.reason,
+              scope: quotaExhaust.scope,
+              granularity: quotaExhaust.granularity,
+              quotaKey: quotaExhaust.quotaKey,
+              resetAt: quotaExhaust.resetAt,
+              reason: quotaExhaust.reason,
               status: res.status,
               maxParkMs: sharedPoolPark ? 3600000 : undefined
             });
-            restKeyUntil(env, cand.provider, slot.index, q.resetAt);
-            const last = attempts[attempts.length - 1];
             if (last && last.provider === cand.provider && last.model === cand.model) {
               last.recovery = 'quota_exhausted';
-              last.quota = { scope: q.scope, until: cd ? cd.until : q.resetAt };
+              last.quota = { scope: quotaExhaust.scope, granularity: quotaExhaust.granularity, until: cd ? cd.until : quotaExhaust.resetAt };
             }
             if (cd && cd.hits === 1) {
               emitAlert(
                 ctx,
                 `quota_cd:${cand.provider}:${cand.model}`,
-                `Quota exhausted for ${cand.provider}:${cand.model} — hidden until ${new Date(q.resetAt).toISOString()}`,
-                { provider: cand.provider, model: cand.model, scope: q.scope, until: q.resetAt }
+                `Quota exhausted for ${cand.provider}:${cand.model} — hidden until ${new Date(quotaExhaust.resetAt).toISOString()}`,
+                { provider: cand.provider, model: cand.model, scope: quotaExhaust.scope, granularity: quotaExhaust.granularity, until: quotaExhaust.resetAt }
               );
             }
+          } else if (last && last.provider === cand.provider && last.model === cand.model) {
+            last.recovery = quotaExhaust.granularity === 'account' ? 'key_rested_failover' : 'model_slot_failover';
+            last.quota = { scope: quotaExhaust.scope, granularity: quotaExhaust.granularity, until: quotaExhaust.resetAt, remainingKeys: remainingKeysForModel.length };
           }
         }
 
@@ -1559,7 +1647,7 @@ export async function routeImageGeneration({ env, ctx, prompt, model = 'pics', s
       if (matchesExplicit && cand.model !== model) continue;
     }
 
-    const keySlots = pickAvailableKeys(env, cand.provider);
+    const keySlots = pickAvailableKeys(env, cand.provider, { model: cand.model });
     if (!keySlots.length) {
       attempts.push({ provider: cand.provider, model: cand.model, skipped: 'no_available_keys' });
       continue;
@@ -1646,7 +1734,7 @@ export async function routeVideoGeneration({ env, prompt, timeoutMs = 30000 }) {
 
   for (const cand of candidates) {
     if (routeDeadlineAt - Date.now() < 4000) { deadlineExceeded = true; break; }
-    const keySlots = pickAvailableKeys(env, cand.provider);
+    const keySlots = pickAvailableKeys(env, cand.provider, { model: cand.model });
     if (!keySlots.length) continue;
 
     for (const slot of keySlots.slice(0, 2)) {
@@ -1707,7 +1795,7 @@ export async function routeEmbeddings({ env, input, model = null, timeoutMs = 20
 
   for (const cand of candidates) {
     if (routeDeadlineAt - Date.now() < 4000) { deadlineExceeded = true; break; }
-    const keySlots = pickAvailableKeys(env, cand.provider);
+    const keySlots = pickAvailableKeys(env, cand.provider, { model: cand.model });
     if (!keySlots.length) continue;
 
     for (const slot of keySlots.slice(0, 2)) {
@@ -1755,7 +1843,7 @@ export async function routeAudioTranscription({ env, formData, audioBytes, timeo
   const attempts = [];
   for (const cand of AUDIO_CANDIDATES) {
     if (routeDeadlineAt - Date.now() < 4000) { deadlineExceeded = true; break; }
-    const keySlots = pickAvailableKeys(env, cand.provider);
+    const keySlots = pickAvailableKeys(env, cand.provider, { model: cand.model });
     if (!keySlots.length) continue;
 
     for (const slot of keySlots.slice(0, 2)) {
@@ -1889,7 +1977,7 @@ export async function routeTTS({ env, input, voice = 'autumn', timeoutMs = 20000
   const attempts = [];
   for (const cand of TTS_CANDIDATES) {
     if (routeDeadlineAt - Date.now() < 4000) { deadlineExceeded = true; break; }
-    const keySlots = pickAvailableKeys(env, cand.provider);
+    const keySlots = pickAvailableKeys(env, cand.provider, { model: cand.model });
     if (!keySlots.length) continue;
 
     for (const slot of keySlots.slice(0, 2)) {
@@ -2209,7 +2297,7 @@ export function recommendBestModel(env, { group = 'coding', hasTools = false, ha
     const pMeta = getProviderMeta(c.provider);
     const configuredKeys = parseKeysForProvider(env, c.provider);
     if (!pMeta?.keyless && !pMeta?.bindingKey && configuredKeys.length === 0) continue;
-    const keys = pickAvailableKeys(env, c.provider);
+    const keys = pickAvailableKeys(env, c.provider, { model: c.model });
     const view = getModelQuotaView(c.provider, c.model);
     const cd = getQuotaCooldown(c.provider, c.model);
     const entry = {
@@ -2242,36 +2330,61 @@ export function recommendBestModel(env, { group = 'coding', hasTools = false, ha
   };
 }
 
+function pickProbeModelForProvider(provider) {
+  const direct = getProviderMeta(provider)?.defaultModel;
+  if (direct && !isFreeOnlyBlockedCandidate(provider, direct) && !isModelDead(provider, direct)) return direct;
+  for (const grp of ['text', 'assistant', 'coding', 'agent']) {
+    const match = (GROUPS[grp]?.candidates || []).find(
+      c => c.provider === provider && !isFreeOnlyBlockedCandidate(provider, c.model) && !isModelDead(provider, c.model)
+    );
+    if (match) return match.model;
+  }
+  return null;
+}
+
 // ── Track 4: Canary Healer (Cron & Admin On-Demand Recovery) ───────────────
-// Tests up to `maxProbes` parked/cooling models with tiny 1-token pings.
-// Un-parks any refilled bucket immediately and resets stale key rests.
-export async function runQuotaCanaryHealer(env, { maxProbes = 3 } = {}) {
+// Tests due parked/cooling models AND rested key slots with tiny 1-token pings.
+// Uses exponential backoff (`15m -> 30m -> 60m -> 180m`) and rotates keys so
+// dead 402/monthly buckets stop starving refilled models behind them.
+export async function runQuotaCanaryHealer(env, { maxProbes = 3, maxRestProbes = 2 } = {}) {
   const cooldowns = getQuotaCooldowns();
   const now = Date.now();
+  const cappedProbes = Math.max(1, Math.min(6, Number(maxProbes) || 3));
   const candidates = cooldowns
     .filter(cd => !isFreeOnlyBlockedCandidate(cd.provider, cd.model) && !isModelDead(cd.provider, cd.model))
-    .filter(cd => {
-      const remainingMs = (cd.until || 0) - now;
-      const ageMs = now - (cd.at || cd.firstAt || now);
-      return remainingMs <= 15 * 60_000 || ageMs >= 15 * 60_000;
-    })
-    .slice(0, Math.max(1, Math.min(6, maxProbes)));
+    .filter(cd => isCooldownDueForCanaryProbe(cd, now))
+    .sort((a, b) => (a.probeCount - b.probeCount) || (a.lastProbedAt - b.lastProbedAt))
+    .slice(0, cappedProbes);
 
   const results = [];
+  const probedRestSlots = new Set();
+
   for (const cd of candidates) {
     const keys = parseKeysForProvider(env, cd.provider);
     if (!keys.length) {
       results.push({ provider: cd.provider, model: cd.model, action: 'skipped_no_keys' });
       continue;
     }
+    // Rotate through configured keys across probes; prefer non-cooled keys first.
+    const startIdx = (cd.probeCount || 0) % keys.length;
+    let probeSlotIdx = startIdx;
+    for (let off = 0; off < keys.length; off++) {
+      const idx = (startIdx + off) % keys.length;
+      if (!isKeyOnCooldown(cd.provider, idx)) {
+        probeSlotIdx = idx;
+        break;
+      }
+    }
+    const probeKey = keys[probeSlotIdx];
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 4000);
+    const startedAt = Date.now();
     try {
       const res = await callChatProvider({
         env,
         provider: cd.provider,
         model: cd.model,
-        key: keys[0],
+        key: probeKey,
         payload: {
           model: cd.model,
           messages: [{ role: 'user', content: 'ping' }],
@@ -2282,31 +2395,115 @@ export async function runQuotaCanaryHealer(env, { maxProbes = 3 } = {}) {
         signal: ctrl.signal
       });
       clearTimeout(timer);
+      const latencyMs = Math.max(1, Date.now() - startedAt);
       if (res.ok) {
-        await clearQuotaCooldown(env, cd.provider, cd.model);
-        await clearProviderKeyRests(env, cd.provider);
-        markKeyResult(cd.provider, 0, { ok: true, status: 200, latencyMs: 50 });
-        results.push({ provider: cd.provider, model: cd.model, action: 'healed_unparked', status: 200 });
+        await recordQuotaProbeOutcome(env, cd.provider, cd.model, { ok: true, status: 200 });
+        clearModelSlotRest(cd.provider, cd.model);
+        await clearKeySlotRest(env, cd.provider, probeSlotIdx, { soft: true });
+        if (cd.granularity !== 'account') {
+          await clearProviderKeyRests(env, cd.provider, { soft: true });
+        }
+        markKeyResult(cd.provider, probeSlotIdx, { ok: true, status: 200, latencyMs, env });
+        probedRestSlots.add(`${cd.provider}#${probeSlotIdx}`);
+        results.push({ provider: cd.provider, model: cd.model, slot: probeSlotIdx, action: 'healed_unparked', status: 200 });
       } else {
+        const outcome = await recordQuotaProbeOutcome(env, cd.provider, cd.model, {
+          ok: false,
+          status: res.status || 0,
+          error: res.error,
+          headers: res.headers
+        });
         results.push({
           provider: cd.provider,
           model: cd.model,
+          slot: probeSlotIdx,
           action: 'still_cooling',
           status: res.status || 0,
+          probeCount: outcome?.probeCount ?? (cd.probeCount + 1),
+          nextProbeAt: outcome?.nextProbeAt || null,
           error: String(res.error || '').slice(0, 120)
         });
       }
     } catch (err) {
       clearTimeout(timer);
-      results.push({ provider: cd.provider, model: cd.model, action: 'probe_error', error: err?.message || 'timeout' });
+      const outcome = await recordQuotaProbeOutcome(env, cd.provider, cd.model, {
+        ok: false,
+        status: 0,
+        error: err?.message || 'timeout'
+      });
+      results.push({
+        provider: cd.provider,
+        model: cd.model,
+        slot: probeSlotIdx,
+        action: 'probe_error',
+        probeCount: outcome?.probeCount ?? (cd.probeCount + 1),
+        nextProbeAt: outcome?.nextProbeAt || null,
+        error: err?.message || 'timeout'
+      });
+    }
+  }
+
+  // Also probe rested key slots that weren't just healed above (with 15m+ backoff).
+  const cappedRestProbes = Math.max(0, Math.min(4, Number(maxRestProbes) || 0));
+  if (cappedRestProbes > 0) {
+    const dueRests = getRestingProviderSlots()
+      .filter(r => !probedRestSlots.has(r.id))
+      .filter(r => {
+        if (r.remainingMs <= 15 * 60_000) return !r.lastProbedAt || (now - r.lastProbedAt) >= 5 * 60_000;
+        if (!r.lastProbedAt) return true;
+        const backoff = [15 * 60_000, 30 * 60_000, 60 * 60_000, 180 * 60_000][Math.min(3, Math.max(0, (r.probeCount || 1) - 1))];
+        return (now - r.lastProbedAt) >= backoff;
+      })
+      .sort((a, b) => (a.probeCount - b.probeCount) || (a.lastProbedAt - b.lastProbedAt))
+      .slice(0, cappedRestProbes);
+
+    for (const slotRec of dueRests) {
+      const keys = parseKeysForProvider(env, slotRec.provider);
+      const probeKey = keys[slotRec.slotIndex];
+      const probeModel = pickProbeModelForProvider(slotRec.provider);
+      if (!probeKey || !probeModel) continue;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 4000);
+      const startedAt = Date.now();
+      try {
+        const res = await callChatProvider({
+          env,
+          provider: slotRec.provider,
+          model: probeModel,
+          key: probeKey,
+          payload: {
+            model: probeModel,
+            messages: [{ role: 'user', content: 'ping' }],
+            max_tokens: 1,
+            temperature: 0,
+            stream: false
+          },
+          signal: ctrl.signal
+        });
+        clearTimeout(timer);
+        const latencyMs = Math.max(1, Date.now() - startedAt);
+        if (res.ok) {
+          await clearKeySlotRest(env, slotRec.provider, slotRec.slotIndex, { soft: true });
+          markKeyResult(slotRec.provider, slotRec.slotIndex, { ok: true, status: 200, latencyMs, env });
+          results.push({ provider: slotRec.provider, model: probeModel, slot: slotRec.slotIndex, action: 'healed_key_rest', status: 200 });
+        } else {
+          noteRestSlotProbed(env, slotRec.provider, slotRec.slotIndex, { status: res.status || 0 });
+          results.push({ provider: slotRec.provider, model: probeModel, slot: slotRec.slotIndex, action: 'rest_still_cooling', status: res.status || 0 });
+        }
+      } catch (err) {
+        clearTimeout(timer);
+        noteRestSlotProbed(env, slotRec.provider, slotRec.slotIndex, { status: 0 });
+        results.push({ provider: slotRec.provider, model: probeModel, slot: slotRec.slotIndex, action: 'rest_probe_error', error: err?.message || 'timeout' });
+      }
     }
   }
 
   return {
     ok: true,
     activeCooldowns: cooldowns.length,
+    restingSlots: getRestingProviderSlots().length,
     probed: results.length,
-    healed: results.filter(r => r.action === 'healed_unparked').length,
+    healed: results.filter(r => r.action === 'healed_unparked' || r.action === 'healed_key_rest').length,
     results
   };
 }

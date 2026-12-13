@@ -463,22 +463,25 @@ function testPattern(pat, txt) {
 }
 
 export function detectSkill(messages = []) {
-  const userTurns = (Array.isArray(messages) ? messages : [])
-    .filter(m => m?.role === 'user')
-    .map(extractMsgText)
-    .map(t => t.trim())
-    .filter(Boolean);
-  if (!userTurns.length) return null;
-
-  const lastTxt = userTurns[userTurns.length - 1];
-  if (lastTxt.length < 4) return null;
+  const list = Array.isArray(messages) ? messages : [];
+  let lastTxt = '';
+  let prevTxt = '';
+  for (let i = list.length - 1; i >= 0; i--) {
+    const m = list[i];
+    if (m?.role !== 'user') continue;
+    const t = extractMsgText(m).trim();
+    if (!t) continue;
+    if (!lastTxt) lastTxt = t;
+    else { prevTxt = t; break; }
+  }
+  if (!lastTxt || lastTxt.length < 4) return null;
 
   // Multi-turn intent inheritance: short clarifications or follow-ups inherit prior user context
-  const needsPrevContext = userTurns.length > 1 && (
+  const needsPrevContext = Boolean(prevTxt) && (
     lastTxt.length < 120 ||
     /^(?:i mean|actually|instead|yes|ok|try|and|also|check|what about|that|this|it)\b/i.test(lastTxt)
   );
-  const prevTxt = needsPrevContext ? userTurns[userTurns.length - 2] : '';
+  if (!needsPrevContext) prevTxt = '';
 
   const merged = { ...DEFAULT_SKILLS, ...customSkills };
   let bestSkill = null;

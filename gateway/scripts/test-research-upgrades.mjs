@@ -1349,5 +1349,212 @@ await at('withStreamContinuationShield guarantees finish_reason before [DONE] on
   assert.ok(lenTxt.includes('data: [DONE]'));
 });
 
+await at('openAIStreamToResponsesStream emits sequence_number and falls back to reasoning when content is empty', async () => {
+  const { openAIStreamToResponsesStream } = await import('../src/anthropic.js');
+  const enc = new TextEncoder();
+  const oaiStream = new ReadableStream({
+    start(c) {
+      c.enqueue(enc.encode('data: {"choices":[{"index":0,"delta":{"reasoning":"Hello from reasoning"}}]}\n\n'));
+      c.enqueue(enc.encode('data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'));
+      c.enqueue(enc.encode('data: [DONE]\n\n'));
+      c.close();
+    }
+  });
+  const respText = await new Response(openAIStreamToResponsesStream(oaiStream, 'auto')).text();
+  assert.ok(respText.includes('"sequence_number":0'));
+  assert.ok(respText.includes('event: response.output_text.delta'));
+  assert.ok(respText.includes('Hello from reasoning'));
+  assert.ok(respText.includes('event: response.completed'));
+});
+
+console.log('--- parking system upgrades: model vs account isolation & canary backoff ---');
+
+await at('Parking: classifyQuotaExhaustion separates account-level (402/billing) from model-level (429 daily)', async () => {
+  const qMod = await import('../src/quota.js');
+  const acct = qMod.classifyQuotaExhaustion({ status: 402, error: 'Insufficient balance / credits depleted' });
+  assert.equal(acct.granularity, 'account');
+  assert.equal(acct.scope, 'monthly');
+
+  const modDaily = qMod.classifyQuotaExhaustion({ status: 429, error: 'Resource exhausted: daily quota exceeded for model gemini-2.5-flash' });
+  assert.equal(modDaily.granularity, 'model');
+  assert.equal(modDaily.scope, 'daily');
+});
+
+await at('Parking: multi-key provider keeps healthy siblings active when 1 key returns 401/402', async () => {
+  const stMod = await import('../src/state.js');
+  const multiEnv = { GATEWAY_KV: null, GROQ_KEYS: '["k0-bad","k1-good"]' };
+  const initialKeys = stMod.pickAvailableKeys(multiEnv, 'groq');
+  assert.equal(initialKeys.length, 2);
+
+  stMod.markKeyResult('groq', 0, { ok: false, status: 402, error: 'no credits', latencyMs: 40, env: multiEnv });
+  assert.notEqual(stMod.getProviderSubscriptionStatus('groq')?.status, 'unsubscribed', '1 dead key must not unsub whole multi-key provider');
+  const afterOneBad = stMod.pickAvailableKeys(multiEnv, 'groq');
+  assert.equal(afterOneBad.length, 1);
+  assert.equal(afterOneBad[0].index, 1);
+
+  stMod.markKeyResult('groq', 1, { ok: false, status: 401, error: 'bad key', latencyMs: 40, env: multiEnv });
+  assert.equal(stMod.getProviderSubscriptionStatus('groq')?.status, 'unsubscribed', 'all keys dead -> unsubscribed');
+
+  // Recover via key 1 ok
+  stMod.markKeyResult('groq', 1, { ok: true, status: 200, latencyMs: 25, env: multiEnv });
+  assert.equal(stMod.getProviderSubscriptionStatus('groq')?.status, 'active');
+  // Also clear key 0 cooldown so later tests start clean
+  stMod.markKeyResult('groq', 0, { ok: true, status: 200, latencyMs: 25, env: multiEnv });
+});
+
+await at('Parking: model-scoped 429 fails over across sibling keys and does not lock out other models', async () => {
+  const qMod = await import('../src/quota.js');
+  const stMod = await import('../src/state.js');
+  await qMod.clearAllQuotaCooldowns({});
+  await qMod.clearProviderKeyRests({}, 'gemini');
+  const envMulti = { GATEWAY_KV: null, GEMINI_KEYS: '["gem-k0","gem-k1"]' };
+
+  const origFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (url, init) => {
+    calls++;
+    const apiKey = new URL(url).searchParams.get('key') || init?.headers?.['x-goog-api-key'] || '';
+    if (calls === 1) {
+      return new Response(JSON.stringify({
+        error: { message: 'Quota exceeded for quota metric requests per day on gemini-2.5-flash', status: 'RESOURCE_EXHAUSTED' }
+      }), { status: 429, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: `OK_FROM_${apiKey}` }] }, finishReason: 'STOP' }],
+      usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 2, totalTokenCount: 7 }
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const res = await routeChatCompletion({
+      env: envMulti,
+      payload: {
+        model: 'gemini:gemini-2.5-flash',
+        messages: [{ role: 'user', content: 'hi' }],
+        _strictModel: true
+      }
+    });
+    assert.equal(res.ok, true, `Expected sibling key failover success, got ${res.status} ${res.error}`);
+    assert.equal(qMod.getQuotaCooldown('gemini', 'gemini-2.5-flash'), null, 'Healthy sibling key succeeded -> model must NOT be parked globally');
+    assert.equal(qMod.getRestingProviderSlots().filter(r => r.provider === 'gemini').length, 0, 'Model-level 429 must NOT rest whole key slot');
+    // Verify unrelated model still has both keys unblocked
+    assert.equal(stMod.pickAvailableKeys(envMulti, 'gemini', { model: 'gemini-2.5-flash-lite' }).length, 2);
+  } finally {
+    globalThis.fetch = origFetch;
+    await qMod.clearAllQuotaCooldowns({});
+    await qMod.clearProviderKeyRests({}, 'gemini');
+    qMod.clearModelSlotRest('gemini', 'gemini-2.5-flash');
+  }
+});
+
+await at('Parking: Track 1 detects rested provider keys and auto-swaps unless _strictModel=true', async () => {
+  const qMod = await import('../src/quota.js');
+  await qMod.clearAllQuotaCooldowns({});
+  await qMod.clearProviderKeyRests({}, null);
+  const env = { GATEWAY_KV: null, GROQ_KEYS: '["g1"]', NVIDIA_KEYS: '["n1"]', GEMINI_KEYS: '["m1"]' };
+  qMod.restKeyUntil(env, 'groq', 0, Date.now() + 600_000, '402 account_credits_spent');
+
+  const strict = await routeChatCompletion({
+    env,
+    payload: {
+      model: 'groq:qwen/qwen3.8-27b',
+      messages: [{ role: 'user', content: 'hi' }],
+      _strictModel: true
+    }
+  });
+  assert.equal(strict.ok, false);
+  assert.equal(strict.code, 'MODEL_QUOTA_EXHAUSTED');
+  assert.ok(strict.reset_at);
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    id: 'chatcmpl-restswap',
+    choices: [{ index: 0, message: { role: 'assistant', content: 'ALT_OK' }, finish_reason: 'stop' }],
+    usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 }
+  }), { status: 200, headers: { 'content-type': 'application/json' } });
+  try {
+    const swapped = await routeChatCompletion({
+      env,
+      payload: {
+        model: 'groq:qwen/qwen3.8-27b',
+        messages: [{ role: 'user', content: 'hi' }]
+      }
+    });
+    assert.equal(swapped.ok, true);
+    assert.equal(swapped.swappedFrom?.reason, 'provider_keys_exhausted');
+    assert.notEqual(swapped.provider, 'groq');
+  } finally {
+    globalThis.fetch = origFetch;
+    await qMod.clearProviderKeyRests(env, 'groq');
+  }
+});
+
+await at('Parking: Canary Healer backs off failed 402 probes, rotates keys, and heals rested key slots', async () => {
+  const qMod = await import('../src/quota.js');
+  const rMod = await import('../src/router.js');
+  await qMod.clearAllQuotaCooldowns({});
+  await qMod.clearProviderKeyRests({}, null);
+
+  const env = { GATEWAY_KV: null, GROQ_KEYS: '["gk0","gk1"]', NVIDIA_KEYS: '["nk0"]' };
+  const cd1 = qMod.recordQuotaExhaustion(env, {
+    provider: 'groq',
+    model: 'qwen/qwen3.8-27b',
+    scope: 'daily',
+    granularity: 'model',
+    resetAt: Date.now() + 3600_000,
+    reason: 'daily_exhausted'
+  });
+  // Make cd1 already older than 15m so it is immediately due for probe
+  cd1.firstAt = Date.now() - 20 * 60_000;
+  cd1.at = cd1.firstAt;
+
+  // Also rest nvidia#0 independently without any model cooldown on nvidia
+  qMod.restKeyUntil(env, 'nvidia', 0, Date.now() + 600_000, 'test_rest');
+
+  const probedAuths = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const auth = init?.headers?.Authorization || init?.headers?.authorization || '';
+    probedAuths.push({ url: String(url), auth });
+    // Pass 1: gk0 fails with 429, nvidia heals on nk0. Pass 2 (forced expiry-window): gk1 succeeds!
+    if (String(url).includes('nvidia')) {
+      return new Response(JSON.stringify({
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (auth.includes('gk0')) {
+      return new Response(JSON.stringify({ error: { message: 'still exhausted' } }), {
+        status: 429,
+        headers: { 'content-type': 'application/json' }
+      });
+    }
+    return new Response(JSON.stringify({
+      choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+
+  try {
+    const report1 = await rMod.runQuotaCanaryHealer(env, { maxProbes: 1, maxRestProbes: 2 });
+    assert.equal(report1.probed >= 2, true, `Expected parked + rested probes, got ${JSON.stringify(report1)}`);
+    assert.ok(report1.results.some(r => r.provider === 'groq' && r.action === 'still_cooling' && r.probeCount === 1));
+    assert.ok(report1.results.some(r => r.provider === 'nvidia' && r.action === 'healed_key_rest'));
+    assert.equal(qMod.getRestingProviderSlots().filter(r => r.provider === 'nvidia').length, 0, 'Rested slot should be cleared');
+
+    // Immediately running canary again must respect 15m backoff and skip groq!
+    const report2 = await rMod.runQuotaCanaryHealer(env, { maxProbes: 1, maxRestProbes: 0 });
+    assert.equal(report2.probed, 0, 'Should skip groq while inside 15m probe backoff');
+
+    // Now move lastProbedAt past backoff so pass 3 runs -> key rotation picks gk1 and heals!
+    cd1.lastProbedAt = Date.now() - 20 * 60_000;
+    const report3 = await rMod.runQuotaCanaryHealer(env, { maxProbes: 1, maxRestProbes: 0 });
+    assert.equal(report3.healed, 1, `Expected rotated key gk1 to heal, got ${JSON.stringify(report3)}`);
+    assert.equal(report3.results[0].slot, 1, 'Expected key rotation to slot 1');
+    assert.equal(qMod.getQuotaCooldown('groq', 'qwen/qwen3.8-27b'), null);
+  } finally {
+    globalThis.fetch = origFetch;
+    await qMod.clearAllQuotaCooldowns({});
+    await qMod.clearProviderKeyRests({}, null);
+  }
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

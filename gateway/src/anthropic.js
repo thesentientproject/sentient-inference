@@ -414,6 +414,10 @@ export function responsesToOpenAI(body, resolvedModel) {
       if (item.type === 'reasoning' || item.type === 'item_reference') {
         continue;
       }
+      if (item.type === 'input_text' || item.type === 'text') {
+        if (item.text) messages.push({ role: item.role || 'user', content: String(item.text) });
+        continue;
+      }
       if (item.type === 'function_call_output') {
         const outStr = Array.isArray(item.output)
           ? item.output.map(p => (typeof p === 'string' ? p : (p?.text ?? JSON.stringify(p)))).join('\n')
@@ -501,13 +505,18 @@ export function openAIToResponsesResponse(oai, requestedModel) {
   const output = [];
   const respId = oai?.id ? `resp_${String(oai.id).replace(/[^a-zA-Z0-9_-]/g, '')}` : `resp_${Date.now()}`;
 
-  if (typeof msg.content === 'string' && msg.content.length > 0) {
+  const fallbackReasoning = !msg.content && !msg.tool_calls?.length
+    ? (typeof msg.reasoning === 'string' && msg.reasoning.trim() ? msg.reasoning : (typeof msg.reasoning_content === 'string' ? msg.reasoning_content : ''))
+    : '';
+  const visibleContent = (typeof msg.content === 'string' && msg.content.length > 0) ? msg.content : fallbackReasoning;
+
+  if (typeof visibleContent === 'string' && visibleContent.length > 0) {
     output.push({
       id: `msg_${Date.now()}`,
       type: 'message',
       role: 'assistant',
       status: 'completed',
-      content: [{ type: 'output_text', text: msg.content, annotations: [] }]
+      content: [{ type: 'output_text', text: visibleContent, annotations: [] }]
     });
   }
   if (Array.isArray(msg.tool_calls)) {
@@ -544,7 +553,7 @@ export function openAIToResponsesResponse(oai, requestedModel) {
     incomplete_details: isIncomplete ? { reason: 'max_output_tokens' } : null,
     model: requestedModel || oai?.model || 'auto',
     output,
-    output_text: typeof msg.content === 'string' ? msg.content : '',
+    output_text: visibleContent,
     usage: {
       input_tokens: oai?.usage?.prompt_tokens || 0,
       output_tokens: oai?.usage?.completion_tokens || 0,
@@ -562,13 +571,33 @@ export function openAIStreamToResponsesStream(openaiReadable, requestedModel) {
   let textOpened = false;
   let msgOutputIdx = null;
   let fullText = '';
+  let reasoningText = '';
   const toolItems = new Map();
   let outputIndex = 0;
   let finishReason = null;
   let usage = { input_tokens: 0, output_tokens: 0, total_tokens: 0 };
   let reader = null;
+  let seq = 0;
 
-  const sse = (event, data) => encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  const sse = (event, data) => encoder.encode(`event: ${event}\ndata: ${JSON.stringify({ ...data, sequence_number: seq++ })}\n\n`);
+
+  const ensureTextItemOpened = (controller) => {
+    if (textOpened) return;
+    textOpened = true;
+    msgOutputIdx = outputIndex++;
+    controller.enqueue(sse('response.output_item.added', {
+      type: 'response.output_item.added',
+      output_index: msgOutputIdx,
+      item: { id: msgItemId, type: 'message', role: 'assistant', status: 'in_progress', content: [] }
+    }));
+    controller.enqueue(sse('response.content_part.added', {
+      type: 'response.content_part.added',
+      item_id: msgItemId,
+      output_index: msgOutputIdx,
+      content_index: 0,
+      part: { type: 'output_text', text: '', annotations: [] }
+    }));
+  };
 
   return new ReadableStream({
     async start(controller) {
@@ -577,6 +606,19 @@ export function openAIStreamToResponsesStream(openaiReadable, requestedModel) {
       const emitCompleted = () => {
         if (closed) return;
         closed = true;
+        // If a reasoning model emitted only reasoning and zero visible content/tools,
+        // emit reasoningText as output_text so strict Responses clients never show a blank bubble.
+        if (!textOpened && toolItems.size === 0 && reasoningText.trim()) {
+          ensureTextItemOpened(controller);
+          fullText = reasoningText;
+          controller.enqueue(sse('response.output_text.delta', {
+            type: 'response.output_text.delta',
+            item_id: msgItemId,
+            output_index: msgOutputIdx,
+            content_index: 0,
+            delta: reasoningText
+          }));
+        }
         const indexedOutput = [];
         if (textOpened) {
           controller.enqueue(sse('response.output_text.done', {
@@ -675,23 +717,14 @@ export function openAIStreamToResponsesStream(openaiReadable, requestedModel) {
             if (choice?.finish_reason) finishReason = choice.finish_reason;
             const delta = choice?.delta;
             if (!delta) continue;
+            const rDelta = typeof delta.reasoning === 'string' && delta.reasoning.length > 0
+              ? delta.reasoning
+              : (typeof delta.reasoning_content === 'string' && delta.reasoning_content.length > 0 ? delta.reasoning_content : '');
+            if (rDelta) {
+              reasoningText += rDelta;
+            }
             if (typeof delta.content === 'string' && delta.content.length > 0) {
-              if (!textOpened) {
-                textOpened = true;
-                msgOutputIdx = outputIndex++;
-                controller.enqueue(sse('response.output_item.added', {
-                  type: 'response.output_item.added',
-                  output_index: msgOutputIdx,
-                  item: { id: msgItemId, type: 'message', role: 'assistant', status: 'in_progress', content: [] }
-                }));
-                controller.enqueue(sse('response.content_part.added', {
-                  type: 'response.content_part.added',
-                  item_id: msgItemId,
-                  output_index: msgOutputIdx,
-                  content_index: 0,
-                  part: { type: 'output_text', text: '', annotations: [] }
-                }));
-              }
+              ensureTextItemOpened(controller);
               fullText += delta.content;
               controller.enqueue(sse('response.output_text.delta', {
                 type: 'response.output_text.delta',

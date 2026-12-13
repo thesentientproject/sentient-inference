@@ -846,7 +846,7 @@ function geminiToOpenAIResponse(gem, model, reverseMap = null) {
   };
 }
 
-async function readWithKeepalive(reader, readState, encoder, controller, idleLimitMs = 30000) {
+async function readWithKeepalive(reader, readState, encoder, controller, idleLimitMs = 22000) {
   let silentMs = 0;
   while (true) {
     if (!readState.pending) readState.pending = reader.read();
@@ -1255,7 +1255,7 @@ function jsonCompletionToSSEStream(parsedJson, model, reverseMap = null, hasTool
 // Max reasoning text held back during SSE preflight for tool-bearing requests
 // before we give up waiting for content/tool_calls and commit to the client.
 // Bounds the added time-to-first-byte when a model reasons at length.
-const MAX_REASONING_HOLD_CHARS = 4000;
+const MAX_REASONING_HOLD_CHARS = 1800;
 
 async function verifyAndNormalizeSSEStream(upstreamReadable, model, providerName = 'upstream', opts = {}) {
   if (!upstreamReadable) {

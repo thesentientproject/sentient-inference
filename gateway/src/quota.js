@@ -34,6 +34,12 @@ let quotaConfig = {
 // Keyed by "provider::model". Entries expire lazily on read and are mirrored to
 // KV so a fresh isolate inherits the parking decisions of the previous one.
 const quotaCooldowns = new Map();
+// Per-(provider, model, slotIndex) exhaustion map so a model-specific daily limit
+// on key #0 neither rests key #0 across unrelated models nor parks the model globally
+// while key #1 still has quota.
+const modelSlotCooldowns = new Map();
+const CANARY_BACKOFF_MS = [15 * 60_000, 30 * 60_000, 60 * 60_000, 180 * 60_000];
+const ACCOUNT_EXHAUSTION_RE = /monthly|per\s+month|billing|insufficient\s+balance|out\s+of\s+(?:credit|credits|funds)|no\s+(?:more\s+)?credits?|payment\s+required|free\s*model\s*(?:limit|quota)|account\s*(?:quota|limit|balance)|organization\s*(?:quota|limit)|spend\s+limit|plan\s+limit|monthly_limit|api\s*key\s*(?:quota|limit|expired|revoked|exhausted)/i;
 const QUOTA_CD_KV_KEY = 'quotacd:v1';
 const QUOTA_CD_MAX_ENTRIES = 400;
 const QUOTA_CD_MIN_MS = 60_000;           // never park for under a minute
@@ -85,6 +91,11 @@ let quotaState = {
 let quotaLoadedAt = 0;
 let lastQuotaFlushAt = 0;
 let lastQuotaWriteHash = '';
+let activeQuotaCtx = null;
+
+export function setQuotaWaitUntilCtx(ctx) {
+  activeQuotaCtx = ctx && typeof ctx.waitUntil === 'function' ? ctx : null;
+}
 
 // PHASE 9: Cloudflare KV free tier = 100k reads / 1k writes per DAY. Track every
 // operation, coalesce redundant writes, and hard-cap writes so the account never
@@ -139,6 +150,9 @@ export function kvWriteMaybe(env, key, value) {
   kvOps.writes += 1;
   kvOps.lastWriteAt = Date.now();
   const p = env.GATEWAY_KV.put(key, serialized).catch(() => {});
+  if (activeQuotaCtx?.waitUntil) {
+    try { activeQuotaCtx.waitUntil(p); } catch {}
+  }
   return true;
 }
 
@@ -197,10 +211,10 @@ function ensureCurrentDay() {
   }
 }
 
-export async function hydrateQuotaFromKV(env) {
+export async function hydrateQuotaFromKV(env, { force = false } = {}) {
   ensureCurrentDay();
   if (!env?.GATEWAY_KV) return;
-  if (Date.now() - quotaLoadedAt < KV_HYDRATE_MS) return;
+  if (!force && Date.now() - quotaLoadedAt < KV_HYDRATE_MS) return;
   try {
     noteKvRead(2);
     const [cfg, st, cds] = await Promise.all([
@@ -244,9 +258,15 @@ export async function hydrateQuotaFromKV(env) {
     }
     if (cds && typeof cds === 'object') {
       const now = Date.now();
+      if (force) {
+        quotaCooldowns.clear();
+      }
       for (const [k, v] of Object.entries(cds)) {
-        if (v && typeof v === 'object' && Number(v.until) > now && !quotaCooldowns.has(k)) {
-          quotaCooldowns.set(k, v);
+        if (v && typeof v === 'object' && Number(v.until) > now) {
+          const cur = quotaCooldowns.get(k);
+          if (!cur || Number(v.until) > Number(cur.until)) {
+            quotaCooldowns.set(k, v);
+          }
         }
       }
     }
@@ -1073,7 +1093,9 @@ const QUOTA_SCOPE_PATTERNS = [
 // Decides whether a failed response means "this bucket is spent until it
 // refills" (park the model) or a plain per-minute burst (leave it alone — the
 // existing per-key 429 cooldown already covers those).
-// Returns { scope, quotaKey, resetAt, reason } or null.
+// Also classifies `granularity`: 'account' (credits/billing/monthly key-wide) vs
+// 'model' (model-specific daily/quota bucket so other models keep using the key).
+// Returns { scope, quotaKey, resetAt, reason, granularity } or null.
 export function classifyQuotaExhaustion({ status, headers, error, retryAfterSec } = {}) {
   const code = Number(status);
   if (code !== 429 && code !== 403 && code !== 402) return null;
@@ -1101,12 +1123,15 @@ export function classifyQuotaExhaustion({ status, headers, error, retryAfterSec 
   if (waitMs !== null && waitMs < QUOTA_CD_MIN_MS) return null;    // sub-minute = burst
   if (waitMs !== null && waitMs <= QUOTA_CD_BUCKET_MS && !saysBucket && code !== 402) return null;
 
-  // 4. Scope, then a reset estimate when the provider gave us none.
+  // 4. Scope, granularity, then a reset estimate when the provider gave us none.
   let scope = null;
   for (const [s, re] of QUOTA_SCOPE_PATTERNS) {
     if (re.test(text)) { scope = s; break; }
   }
   if (!scope) scope = code === 402 ? 'monthly' : 'daily';
+  const granularity = (code === 402 || scope === 'monthly' || ACCOUNT_EXHAUSTION_RE.test(text))
+    ? 'account'
+    : 'model';
   if (resetAt === null) {
     resetAt = scope === 'monthly' ? nextUtcMonthStart(now)
       : scope === 'weekly' ? nextUtcWeekStart(now)
@@ -1121,7 +1146,78 @@ export function classifyQuotaExhaustion({ status, headers, error, retryAfterSec 
   const reason = waitMs !== null
     ? `${code} ${scope}_quota_exhausted (resets in ${Math.max(1, Math.round(waitMs / 60000))}m)`
     : `${code} ${scope}_quota_exhausted`;
-  return { scope, quotaKey, resetAt: until, reason };
+  return { scope, quotaKey, resetAt: until, reason, granularity };
+}
+
+function getNextCanaryProbeAt(entry) {
+  if (!entry) return 0;
+  const base = Number(entry.firstAt || entry.at || Date.now());
+  if (!entry.lastProbedAt) {
+    const initialAt = base + CANARY_BACKOFF_MS[0];
+    const nearExpiry = Number(entry.until || 0) - CANARY_BACKOFF_MS[0];
+    return nearExpiry > 0 ? Math.min(initialAt, nearExpiry) : initialAt;
+  }
+  const idx = Math.min(Math.max(0, (Number(entry.probeCount) || 1) - 1), CANARY_BACKOFF_MS.length - 1);
+  return Number(entry.lastProbedAt) + CANARY_BACKOFF_MS[idx];
+}
+
+export function isCooldownDueForCanaryProbe(entry, now = Date.now()) {
+  if (!entry) return false;
+  const remainingMs = Number(entry.until || 0) - now;
+  const lastProbedAt = Number(entry.lastProbedAt || 0);
+  // Close to natural expiry: probe at most once every 5m so it can recover cleanly.
+  if (remainingMs <= 15 * 60_000) {
+    return !lastProbedAt || (now - lastProbedAt) >= 5 * 60_000;
+  }
+  return now >= getNextCanaryProbeAt(entry);
+}
+
+export function restModelSlotUntil(provider, model, slotIndex, until, { scope = 'daily', reason = '' } = {}) {
+  const p = String(provider || '').trim();
+  const m = String(model || '').trim();
+  if (!p || !m || slotIndex === null || slotIndex === undefined) return 0;
+  const now = Date.now();
+  const target = Math.min(Math.max(Number(until) || (now + QUOTA_CD_DEFAULT_MS), now + QUOTA_CD_MIN_MS), now + QUOTA_CD_HARD_CAP_MS);
+  const k = `${p}::${m}#${slotIndex}`;
+  const prev = modelSlotCooldowns.get(k);
+  const nextUntil = prev && prev.until > target ? prev.until : target;
+  modelSlotCooldowns.set(k, { until: nextUntil, scope, reason: String(reason || '').slice(0, 120), at: now });
+  if (modelSlotCooldowns.size > QUOTA_CD_MAX_ENTRIES * 2) {
+    for (const [ek, ev] of modelSlotCooldowns) {
+      if (!ev || ev.until <= now) modelSlotCooldowns.delete(ek);
+    }
+  }
+  return nextUntil;
+}
+
+export function isModelSlotExhausted(provider, model, slotIndex) {
+  if (!provider || !model || slotIndex === null || slotIndex === undefined) return false;
+  const k = `${provider}::${model}#${slotIndex}`;
+  const e = modelSlotCooldowns.get(k);
+  if (!e) return false;
+  if (Date.now() >= e.until) {
+    modelSlotCooldowns.delete(k);
+    return false;
+  }
+  return true;
+}
+
+export function clearModelSlotRest(provider, model, slotIndex = null) {
+  const p = String(provider || '').trim();
+  const m = String(model || '').trim();
+  if (!p || !m) return 0;
+  if (slotIndex !== null && slotIndex !== undefined) {
+    return modelSlotCooldowns.delete(`${p}::${m}#${slotIndex}`) ? 1 : 0;
+  }
+  const prefix = `${p}::${m}#`;
+  let cleared = 0;
+  for (const k of [...modelSlotCooldowns.keys()]) {
+    if (k.startsWith(prefix)) {
+      modelSlotCooldowns.delete(k);
+      cleared += 1;
+    }
+  }
+  return cleared;
 }
 
 function trimQuotaCooldowns() {
@@ -1147,7 +1243,7 @@ function persistQuotaCooldowns(env) {
 
 // Park provider+model until `until` (epoch ms). Called when a response proves
 // the bucket is empty; cleared automatically at `until` or on the next success.
-export function recordQuotaExhaustion(env, { provider, model, scope = 'daily', quotaKey = null, resetAt, reason = '', status = 429, maxParkMs = null } = {}) {
+export function recordQuotaExhaustion(env, { provider, model, scope = 'daily', quotaKey = null, resetAt, reason = '', status = 429, maxParkMs = null, granularity = null } = {}) {
   const p = String(provider || '').trim();
   const m = String(model || '').trim();
   if (!p || !m || quotaConfig.quotaCooldownEnabled === false) return null;
@@ -1158,15 +1254,22 @@ export function recordQuotaExhaustion(env, { provider, model, scope = 'daily', q
   const k = `${p}::${m}`;
   const prev = quotaCooldowns.get(k);
   const live = prev && Number(prev.until) > now ? prev : null;
+  const resolvedGranularity = (granularity === 'account' || Number(status) === 402 || scope === 'monthly')
+    ? 'account'
+    : (granularity || live?.granularity || 'model');
   const entry = {
     until,
     scope: String(scope || 'daily'),
+    granularity: resolvedGranularity,
     quotaKey: quotaKey ? String(quotaKey).slice(0, 64) : null,
     reason: String(reason || '').slice(0, 160),
     status: Number(status) || 429,
     hits: (live && live.hits ? live.hits : 0) + 1,
     firstAt: (live && live.firstAt) || now,
-    at: now
+    at: now,
+    lastProbedAt: live?.lastProbedAt || 0,
+    probeCount: live?.probeCount || 0,
+    lastProbeStatus: live?.lastProbeStatus ?? null
   };
   quotaCooldowns.set(k, entry);
   trimQuotaCooldowns();
@@ -1174,6 +1277,38 @@ export function recordQuotaExhaustion(env, { provider, model, scope = 'daily', q
   // Only spend a KV write when the parking decision is new or got longer.
   if (!live || entry.until > Number(live.until)) persistQuotaCooldowns(env);
   return entry;
+}
+
+export async function recordQuotaProbeOutcome(env, provider, model, { ok = false, status = 0, error = '', headers = null } = {}) {
+  const p = String(provider || '').trim();
+  const m = String(model || '').trim();
+  if (!p || !m) return null;
+  if (ok) {
+    await clearQuotaCooldown(env, p, m, { soft: true });
+    return { healed: true, probeCount: 0, nextProbeAt: null };
+  }
+  const k = `${p}::${m}`;
+  const entry = quotaCooldowns.get(k);
+  if (!entry) return null;
+  const now = Date.now();
+  entry.lastProbedAt = now;
+  entry.probeCount = (Number(entry.probeCount) || 0) + 1;
+  entry.lastProbeStatus = Number(status) || 0;
+  const q = classifyQuotaExhaustion({ status, headers, error });
+  if (q && Number(q.resetAt) > Number(entry.until || 0)) {
+    entry.until = q.resetAt;
+    entry.reason = q.reason;
+    entry.scope = q.scope;
+    entry.granularity = q.granularity || entry.granularity;
+  } else if (Number(status) === 402 || entry.status === 402) {
+    entry.until = Math.max(Number(entry.until || 0), now + CANARY_BACKOFF_MS[CANARY_BACKOFF_MS.length - 1]);
+  }
+  persistQuotaCooldowns(env);
+  return {
+    healed: false,
+    probeCount: entry.probeCount,
+    nextProbeAt: getNextCanaryProbeAt(entry)
+  };
 }
 
 // Live entry for a parked model, or null. Expired entries are dropped here.
@@ -1201,18 +1336,24 @@ export function getQuotaCooldowns() {
       provider: idx > 0 ? key.slice(0, idx) : key,
       model: idx > 0 ? key.slice(idx + 2) : '',
       scope: e.scope,
+      granularity: e.granularity || (e.status === 402 || e.scope === 'monthly' ? 'account' : 'model'),
       reason: e.reason,
       status: e.status,
       hits: e.hits,
       until: e.until,
       remainingMs: Math.max(0, Number(e.until) - now),
       remainingMin: Math.max(0, Math.ceil((Number(e.until) - now) / 60000)),
-      at: e.at
+      at: e.at,
+      firstAt: e.firstAt || e.at,
+      lastProbedAt: e.lastProbedAt || 0,
+      probeCount: e.probeCount || 0,
+      lastProbeStatus: e.lastProbeStatus ?? null,
+      nextProbeAt: getNextCanaryProbeAt(e)
     };
   }).sort((a, b) => b.until - a.until);
 }
 
-async function persistQuotaCooldownsForce(env) {
+export async function persistQuotaCooldownsForce(env) {
   if (!env?.GATEWAY_KV) return;
   try {
     trimQuotaCooldowns();
@@ -1222,11 +1363,15 @@ async function persistQuotaCooldownsForce(env) {
   } catch {}
 }
 
-export async function clearQuotaCooldown(env, provider, model) {
-  const had = quotaCooldowns.delete(`${provider}::${model}`);
+export async function clearQuotaCooldown(env, provider, model, { soft = false } = {}) {
+  const p = String(provider || '').trim();
+  const m = String(model || '').trim();
+  const had = quotaCooldowns.delete(`${p}::${m}`);
+  clearModelSlotRest(p, m);
   if (had) {
-    noteQuotaTransition(String(provider || '').trim(), String(model || '').trim(), 'UNKNOWN', 'quota_cooldown_cleared', null);
-    await persistQuotaCooldownsForce(env);
+    noteQuotaTransition(p, m, 'UNKNOWN', 'quota_cooldown_cleared', null);
+    if (soft) persistQuotaCooldowns(env);
+    else await persistQuotaCooldownsForce(env);
   }
   return had;
 }
@@ -1235,6 +1380,7 @@ export async function clearAllQuotaCooldowns(env) {
   const n = quotaCooldowns.size;
   const clearedKeys = [...quotaCooldowns.keys()];
   quotaCooldowns.clear();
+  modelSlotCooldowns.clear();
   for (const k of clearedKeys) {
     const idx = k.indexOf('::');
     if (idx > 0) noteQuotaTransition(k.slice(0, idx), k.slice(idx + 2), 'UNKNOWN', 'quota_cooldown_cleared', null);
@@ -1618,29 +1764,112 @@ export function applyQuotaVisibility(entries = [], { includeHidden = false } = {
 
 // Park one key slot until `until` so pickAvailableKeys() stops offering an
 // account whose own bucket is spent. Wiped naturally when the day rolls over.
-export function restKeyUntil(env, provider, slotIndex, until) {
+export function restKeyUntil(env, provider, slotIndex, until, reason = '') {
   if (!provider || slotIndex === null || slotIndex === undefined) return 0;
   const rec = getSlotRecord(provider, slotIndex);
   const target = Math.min(Number(until) || 0, Date.now() + quotaMaxEstimateMs());
   if (!target || target <= (rec.restUntil || 0)) return rec.restUntil || 0;
   rec.restUntil = target;
+  if (reason) rec.restReason = String(reason).slice(0, 120);
   if (env?.GATEWAY_KV) kvWriteMaybe(env, 'quota:v1', JSON.stringify(quotaState));
   return rec.restUntil;
 }
 
-export async function clearProviderKeyRests(env, provider) {
+export function getRestingProviderSlots() {
+  ensureCurrentDay();
+  const now = Date.now();
+  const list = [];
+  for (const [id, rec] of Object.entries(quotaState.providers || {})) {
+    if (!rec || !rec.restUntil) continue;
+    if (rec.restUntil <= now) {
+      rec.restUntil = 0;
+      rec.restProbedAt = 0;
+      rec.restProbeCount = 0;
+      continue;
+    }
+    const hashIdx = id.lastIndexOf('#');
+    const provider = hashIdx > 0 ? id.slice(0, hashIdx) : id;
+    const slotIndex = hashIdx > 0 ? Number(id.slice(hashIdx + 1)) : 0;
+    list.push({
+      id,
+      provider,
+      slotIndex,
+      restUntil: rec.restUntil,
+      remainingMs: Math.max(0, rec.restUntil - now),
+      remainingMin: Math.max(0, Math.ceil((rec.restUntil - now) / 60000)),
+      reqToday: rec.reqToday || 0,
+      restReason: rec.restReason || null,
+      lastProbedAt: rec.restProbedAt || 0,
+      probeCount: rec.restProbeCount || 0
+    });
+  }
+  return list.sort((a, b) => a.restUntil - b.restUntil);
+}
+
+export function noteRestSlotProbed(env, provider, slotIndex, { status = 0 } = {}) {
+  const rec = getSlotRecord(provider, slotIndex);
+  rec.restProbedAt = Date.now();
+  rec.restProbeCount = (Number(rec.restProbeCount) || 0) + 1;
+  rec.lastRestProbeStatus = Number(status) || 0;
+  if (env?.GATEWAY_KV) kvWriteMaybe(env, 'quota:v1', JSON.stringify(quotaState));
+}
+
+export async function clearKeySlotRest(env, provider, slotIndex, { soft = false } = {}) {
+  if (!provider || slotIndex === null || slotIndex === undefined) return false;
+  const id = `${provider}#${slotIndex}`;
+  const rec = quotaState.providers?.[id];
+  if (!rec || !rec.restUntil) return false;
+  rec.restUntil = 0;
+  rec.restReason = null;
+  rec.restProbedAt = 0;
+  rec.restProbeCount = 0;
+  if (env?.GATEWAY_KV) {
+    if (soft) kvWriteMaybe(env, 'quota:v1', JSON.stringify(quotaState));
+    else { try { await env.GATEWAY_KV.put('quota:v1', JSON.stringify(quotaState)); } catch {} }
+  }
+  return true;
+}
+
+export async function clearProviderKeyRests(env, provider, { soft = false } = {}) {
   const prefix = provider ? `${provider}#` : '';
   let cleared = 0;
   for (const [id, rec] of Object.entries(quotaState.providers || {})) {
     if (id.startsWith(prefix) && rec && rec.restUntil) {
       rec.restUntil = 0;
+      rec.restReason = null;
+      rec.restProbedAt = 0;
+      rec.restProbeCount = 0;
       cleared += 1;
     }
   }
   if (cleared && env?.GATEWAY_KV) {
-    try { await env.GATEWAY_KV.put('quota:v1', JSON.stringify(quotaState)); } catch {}
+    if (soft) kvWriteMaybe(env, 'quota:v1', JSON.stringify(quotaState));
+    else { try { await env.GATEWAY_KV.put('quota:v1', JSON.stringify(quotaState)); } catch {} }
   }
   return cleared;
+}
+
+export function getParkingDiagnostics() {
+  const cooldowns = getQuotaCooldowns();
+  const restingSlots = getRestingProviderSlots();
+  const now = Date.now();
+  const modelSlots = [];
+  for (const [k, v] of modelSlotCooldowns) {
+    if (!v || v.until <= now) {
+      modelSlotCooldowns.delete(k);
+      continue;
+    }
+    modelSlots.push({ key: k, ...v, remainingMin: Math.max(0, Math.ceil((v.until - now) / 60000)) });
+  }
+  return {
+    parkedModels: cooldowns.length,
+    accountParked: cooldowns.filter(c => c.granularity === 'account').length,
+    modelParked: cooldowns.filter(c => c.granularity !== 'account').length,
+    restingSlotsCount: restingSlots.length,
+    restingSlots,
+    modelSlotExhaustionsCount: modelSlots.length,
+    modelSlotExhaustions: modelSlots.slice(0, 50)
+  };
 }
 
 export function recordQuotaUsage(env, ctx, { provider, slotIndex, headers, usage, model }) {
@@ -2300,6 +2529,7 @@ export function getQuotaSnapshot() {
     byProvider,
     // Quota exhaustion cooldown: models parked until their bucket refills
     quotaCooldowns: getQuotaCooldowns(),
+    parking: getParkingDiagnostics(),
     quotaVisibility: {
       signals: getQuotaSignalSnapshot(),
       events: getQuotaVisibilityEvents(20)
