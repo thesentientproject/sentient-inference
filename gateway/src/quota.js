@@ -1939,16 +1939,41 @@ const COMPACT_STOP_WORDS = new Set([
   'please', 'thanks', 'thank', 'just', 'like', 'make', 'need', 'want'
 ]);
 
+const BARE_CONTINUATION_RE = /^(?:continue|go\s+ahead|proceed|keep\s+going|do\s+it|next|ok|okay|yes|yep|sure|retry|try\s+again|pls\s+continue)[.!?\s]*$/i;
+
+function readQuotaMsgText(m) {
+  if (!m) return '';
+  if (typeof m.content === 'string') return m.content;
+  if (Array.isArray(m.content)) {
+    return m.content.map(p => (typeof p === 'string' ? p : p?.text || '')).join(' ');
+  }
+  return '';
+}
+
+function findLatestSubstantiveUserIndex(messages, maxIndex = null) {
+  if (!Array.isArray(messages) || !messages.length) return -1;
+  const end = maxIndex === null ? messages.length - 1 : Math.min(messages.length - 1, maxIndex);
+  for (let i = end; i >= 0; i--) {
+    const m = messages[i];
+    if (m?.role !== 'user') continue;
+    const text = readQuotaMsgText(m).trim();
+    if (text.length >= 12 && !BARE_CONTINUATION_RE.test(text)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
 export function queryTermsFromMessages(messages) {
   if (!Array.isArray(messages)) return [];
   const userTexts = [];
   for (let i = messages.length - 1; i >= 0 && userTexts.length < 3; i--) {
     const m = messages[i];
     if (m?.role !== 'user') continue;
-    const text = typeof m.content === 'string'
-      ? m.content
-      : (Array.isArray(m.content) ? m.content.map(p => (typeof p === 'string' ? p : p?.text || '')).join(' ') : '');
-    if (text.trim()) userTexts.push(text);
+    const text = readQuotaMsgText(m).trim();
+    if (!text) continue;
+    if (BARE_CONTINUATION_RE.test(text) && i > 0) continue;
+    userTexts.push(text);
   }
   const terms = new Set();
   for (const text of userTexts) {
@@ -2215,14 +2240,19 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096, 
 
   // 2. Single-pass compaction of stale middle turns (merges normal + deep thresholds
   // so long sessions never run relevantExcerpt twice on the same message).
+  // Subtract MCP tool schema tokens so large toolsets never force premature compaction
+  // on normal 12k-25k chat histories, and never shred tool results in the active task.
+  const toolsTokensEst = Array.isArray(working.tools) && working.tools.length
+    ? Math.ceil(estimateToolsChars(working.tools, 128) / 3.8)
+    : 0;
+  const estTok = Math.max(0, (intent?.estimatedTokens || 0) - toolsTokensEst);
   const effectiveCompactTrigger = runwayMode === 'critical'
     ? Math.min(quotaConfig.compactTriggerTokens, 9000)
     : runwayMode === 'conserving'
       ? Math.min(quotaConfig.compactTriggerTokens, 14000)
       : quotaConfig.compactTriggerTokens;
-  const DEEP_COMPACT_TOKENS = runwayMode === 'critical' ? 12000 : (runwayMode === 'conserving' ? 18000 : 30000);
-  const isDeepCompact = (intent?.estimatedTokens || 0) > DEEP_COMPACT_TOKENS;
-  const estTok = intent?.estimatedTokens || 0;
+  const DEEP_COMPACT_TOKENS = runwayMode === 'critical' ? 22000 : (runwayMode === 'conserving' ? 28000 : 34000);
+  const isDeepCompact = estTok > DEEP_COMPACT_TOKENS;
   let cachedQueryTerms = null;
   const getQueryTerms = () => cachedQueryTerms || (cachedQueryTerms = queryTermsFromMessages(working.messages));
 
@@ -2230,25 +2260,26 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096, 
     const msgs = working.messages;
     const keepTail = isDeepCompact ? 8 : 6;
     const cutoff = Math.max(1, msgs.length - keepTail);
+    const goalIdx = findLatestSubstantiveUserIndex(msgs);
     const toolBudget = isDeepCompact
-      ? (runwayMode === 'critical' ? 320 : 500)
-      : (runwayMode === 'critical' ? 380 : (runwayMode === 'conserving' ? 600 : 900));
-    const toolMinLen = isDeepCompact ? 1200 : 1800;
-    const deepMsgBudget = runwayMode === 'critical' ? 1100 : 1900;
+      ? (runwayMode === 'critical' ? 500 : 800)
+      : (runwayMode === 'critical' ? 500 : (runwayMode === 'conserving' ? 700 : 900));
+    const toolMinLen = isDeepCompact ? 1600 : 1800;
+    const deepMsgBudget = runwayMode === 'critical' ? 1800 : 2400;
     let charsSaved = 0;
     const nextMsgs = msgs.map((m, idx) => {
       if (idx === 0 && m.role === 'system') return m;
-      if (idx >= cutoff) return m;
+      // Never compact recent tail OR anything inside the current active task (`idx >= goalIdx`),
+      // so file reads / grep outputs fetched a few steps ago stay intact for edit() patches.
+      if (idx >= cutoff || (goalIdx >= 0 && idx >= goalIdx)) return m;
       if (m.role === 'tool' && typeof m.content === 'string' && m.content.length > toolMinLen) {
         const compactedStr = relevantExcerpt(m.content, getQueryTerms(), { budgetChars: toolBudget });
         charsSaved += m.content.length - compactedStr.length;
         return { ...m, content: compactedStr };
       }
-      if (isDeepCompact && (m.role === 'user' || m.role === 'assistant') && !Array.isArray(m.tool_calls)) {
-        const text = typeof m.content === 'string'
-          ? m.content
-          : (Array.isArray(m.content) ? m.content.map(p => (typeof p === 'string' ? p : p?.text || '')).join('') : '');
-        if (text.length > 4000) {
+      if (isDeepCompact && m.role === 'assistant' && !Array.isArray(m.tool_calls)) {
+        const text = readQuotaMsgText(m);
+        if (text.length > 5000) {
           const c = relevantExcerpt(text, getQueryTerms(), { budgetChars: deepMsgBudget });
           charsSaved += text.length - c.length;
           return { ...m, content: c };
@@ -2278,13 +2309,13 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096, 
     && Array.isArray(working.messages)
     && working.messages.length <= 10
   ) {
+    const hugeGoalIdx = findLatestSubstantiveUserIndex(working.messages);
     let hugeSaved = 0;
     const hugeNext = working.messages.map((m, idx) => {
       if (idx === 0 && m.role === 'system') return m;
+      if (idx === hugeGoalIdx) return m;
       if (Array.isArray(m.tool_calls)) return m;
-      const text = typeof m.content === 'string'
-        ? m.content
-        : (Array.isArray(m.content) ? m.content.map(p => (typeof p === 'string' ? p : p?.text || '')).join('') : '');
+      const text = readQuotaMsgText(m);
       if (text.length > 6000) {
         const c = relevantExcerpt(text, getQueryTerms(), { budgetChars: 3600 });
         hugeSaved += text.length - c.length;
@@ -2302,7 +2333,7 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096, 
     }
   }
 
-  // 2d. Emergency sliding-window trim for 95k+ token sessions so huge chats still fit free-tier windows
+  // 2d. Emergency sliding-window trim for 95k+ token message sessions so huge chats still fit free-tier windows
   const EMERGENCY_SLIDING_TOKENS = 95000;
   if (quotaConfig.compactHistory && estTok > EMERGENCY_SLIDING_TOKENS && Array.isArray(working.messages) && working.messages.length > 14) {
     const msgs = working.messages;
@@ -2312,11 +2343,15 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096, 
     while (tailStart > 2 && msgs[tailStart]?.role === 'tool') tailStart--;
     const dropped = tailStart - 2;
     if (dropped > 0) {
+      const emergGoalIdx = findLatestSubstantiveUserIndex(msgs);
+      const pinnedGoal = (emergGoalIdx >= 2 && emergGoalIdx < tailStart)
+        ? `\n[Active user request preserved verbatim: ${readQuotaMsgText(msgs[emergGoalIdx]).trim().slice(0, 2400)}]`
+        : '';
       let droppedChars = 0;
       for (let i = 2; i < tailStart; i++) droppedChars += estimateMessageChars(msgs[i]);
       const marker = {
         role: 'system',
-        content: `[Gateway emergency context trim: omitted ${dropped} stale middle turns (~${Math.ceil(droppedChars / 3.8)} tokens) to stay within model context limits]`
+        content: `[Gateway emergency context trim: omitted ${dropped} stale middle turns (~${Math.ceil(droppedChars / 3.8)} tokens) to stay within model context limits.${pinnedGoal}]`
       };
       compacted = true;
       const winTokens = Math.ceil(droppedChars / 3.8);
@@ -2418,6 +2453,12 @@ export function fitPayloadToContext(payload, maxContextTokens, opts = {}) {
 
   const keepTailStart = Number(opts.keepTail) > 0 ? Math.floor(Number(opts.keepTail)) : 8;
   const headLen = payload.messages[0]?.role === 'system' ? 1 : 0;
+  // Capture the user's latest substantive goal BEFORE dropping middle turns so
+  // multi-step tool sessions followed by "continue" never revert to an old checkpoint.
+  const latestGoalIdx = findLatestSubstantiveUserIndex(payload.messages);
+  const pinnedGoalText = latestGoalIdx >= headLen
+    ? readQuotaMsgText(payload.messages[latestGoalIdx]).trim().slice(0, 2400)
+    : '';
   let tailLen = Math.min(keepTailStart, Math.max(1, payload.messages.length - headLen - 1));
   let working = payload.messages.slice();
   let workingChars = msgChars.slice();
@@ -2443,9 +2484,15 @@ export function fitPayloadToContext(payload, maxContextTokens, opts = {}) {
     dropped += cut;
     for (let i = headLen; i < headLen + cut; i++) droppedChars += workingChars[i];
 
+    const goalStillInTail = pinnedGoalText
+      ? working.slice(tailStart).some(m => m?.role === 'user' && readQuotaMsgText(m).includes(pinnedGoalText.slice(0, 80)))
+      : true;
+    const goalNotice = (!goalStillInTail && pinnedGoalText)
+      ? `\n[Active user request preserved verbatim: ${pinnedGoalText}]`
+      : '';
     const marker = {
       role: 'system',
-      content: `[Gateway context fit: omitted ${dropped} earlier turns (~${Math.ceil(droppedChars / 3.8)} tokens) so this request fits the model context window]`
+      content: `[Gateway context fit: omitted ${dropped} earlier turns (~${Math.ceil(droppedChars / 3.8)} tokens) so this request fits the model context window.${goalNotice}]`
     };
     const markerChars = estimateMessageChars(marker);
     working = [...working.slice(0, headLen), marker, ...working.slice(tailStart)];

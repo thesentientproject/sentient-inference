@@ -13,7 +13,7 @@ export const FREE_ONLY_PRINCIPLE = Object.freeze({
   hideUnsubscribedProviders: true
 });
 
-export const NON_CHAT_MODEL_RE = /whisper|embed|rerank|guard|pii|tts|transcribe|orpheus|detector|robotics|computer-use|deep-research|lyria|audio|antigravity|decision|genie|(?:-|_)live\b|live-translate|bidi|^aqa$/i;
+export const NON_CHAT_MODEL_RE = /whisper|embed|rerank|guard|safety|moderation|shield|reward|pii|tts|transcribe|orpheus|detector|robotics|computer-use|deep-research|lyria|audio|antigravity|decision|genie|(?:-|_)live\b|live-translate|bidi|^aqa$/i;
 
 export const CUSTOM_PROVIDER_REGISTRY = {};
 
@@ -409,10 +409,10 @@ export function getModelMaxContext(provider, model = '') {
   if (m.includes('codestral') || m.includes('mistral')) return 256_000;
   if (m.includes('allam-2-7b') || m.includes('command-r7b')) return 8_192;
   if (provider === 'workers_ai') {
-    if (m.includes('qwen2.5-coder') || m.includes('llama-4')) return 128_000;
+    if (m.includes('qwen2.5-coder') || m.includes('qwen3') || m.includes('llama-4') || m.includes('gpt-oss-120b') || m.includes('glm-5') || m.includes('deepseek-v4')) return 128_000;
     return 32_768;
   }
-  if (provider === 'groq' || provider === 'openrouter' || provider === 'xkiro' || provider === 'nvidia' || provider === 'cohere' || provider === 'freemodel' || provider === 'ovh' || provider === 'ollama' || provider === 'siliconflow' || provider === 'modelscope' || provider === 'zhipu' || provider === 'reka' || provider === 'typhoon' || provider === 'iteracompute' || provider === 'routeway' || provider === 'orcarouter' || provider === 'bazaarlink' || provider === 'llm7') {
+  if (provider === 'groq' || provider === 'openrouter' || provider === 'xkiro' || provider === 'kilo' || provider === 'opencode' || provider === 'nvidia' || provider === 'cohere' || provider === 'freemodel' || provider === 'ovh' || provider === 'ollama' || provider === 'siliconflow' || provider === 'modelscope' || provider === 'zhipu' || provider === 'reka' || provider === 'typhoon' || provider === 'iteracompute' || provider === 'routeway' || provider === 'orcarouter' || provider === 'bazaarlink' || provider === 'llm7') {
     return 128_000;
   }
   if (provider === 'github') return 128_000;

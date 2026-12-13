@@ -50,10 +50,10 @@ import { Composer } from "./components/Composer";
 import { MarkdownBody } from "./components/MarkdownBody";
 import { StudioModal, StudioTabId } from "./components/StudioModal";
 
-const STORAGE_CHATS = "sentient_chats_v2";
-const STORAGE_URL = "sentient_gateway_url";
+const STORAGE_CHATS = "sentinel_chats_v2";
+const STORAGE_URL = "sentinel_gateway_url";
 const STORAGE_TOKEN = "gw_token";
-const STORAGE_THEME = "sentient_theme_v2";
+const STORAGE_THEME = "sentinel_theme_v2";
 
 function makeChat(): ChatSession {
   return {
@@ -540,7 +540,7 @@ export function App() {
             >
               {models.map((m) => (
                 <option key={m} value={m}>
-                  {m === "auto" ? "Sentinel AI Auto" : m}
+                  {m === "auto" ? "Sentient AI Auto" : m}
                 </option>
               ))}
             </select>
@@ -634,64 +634,70 @@ export function App() {
           </div>
         )}
 
-        {/* Messages Scroll Viewport OR Claude-Style Hero */}
+        {/* Messages Scroll Viewport OR Professional Hero */}
         <div ref={scrollRef} className="flex-1 overflow-y-auto px-3 sm:px-6">
           {activeChat.messages.length === 0 ? (
-            <div className="min-h-full flex flex-col items-center justify-center py-8 max-w-[740px] mx-auto text-center">
+            <div className="min-h-full flex flex-col items-center justify-center py-10 max-w-[800px] mx-auto text-center">
+              {/* Hero Brand Card */}
               <div
-                className="w-full max-w-[640px] rounded-2xl overflow-hidden border mb-5 relative"
-                style={{ borderColor: "var(--border)" }}
+                className="w-full max-w-[520px] rounded-3xl overflow-hidden relative mb-8 group"
+                style={{
+                  border: "1px solid var(--border)",
+                  background: "linear-gradient(135deg, var(--surface), var(--surface-2))",
+                  boxShadow: "var(--shadow-glow)",
+                }}
               >
-                <img
-                  src="./opening.jpg"
-                  alt="Sentinel AI"
-                  className="w-full h-44 sm:h-52 object-cover"
-                />
-                <div
-                  className="absolute inset-0 flex items-end p-4 text-left"
-                  style={{ background: "linear-gradient(180deg, rgba(4,8,22,0.08) 0%, rgba(4,8,22,0.82) 100%)" }}
-                >
-                  <div className="flex items-center gap-3">
-                    <img src="./logo.png" alt="Sentinel AI Logo" className="w-11 h-11 rounded-xl object-cover shadow" />
-                    <div>
-                      <div className="text-white font-semibold text-sm">Sentinel AI</div>
-                      <div className="text-blue-100/80 text-xs">Your Companion. Always.</div>
-                    </div>
+                <div className="absolute inset-0 bg-[url('./opening.jpg')] bg-cover bg-center opacity-60 group-hover:opacity-80 transition-opacity duration-500" />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
+                <div className="relative z-10 p-8 flex items-center gap-4">
+                  <img
+                    src="./assets/logo-mark.png"
+                    alt="Sentient Logo"
+                    className="w-14 h-14 shrink-0 drop-shadow-[0_0_30px_rgba(139,92,246,0.6)]"
+                  />
+                  <div>
+                    <div className="text-white font-black text-[28px] tracking-tight leading-none">Sentient</div>
+                    <div className="text-blue-200/90 text-[11px] uppercase tracking-[0.2em] font-bold">THE SENTIENT PROJECT</div>
                   </div>
                 </div>
               </div>
-              <h1 className="font-serif text-2xl sm:text-4xl font-normal tracking-tight mb-2">
+
+              <h1 className="text-white font-light text-[3rem] sm:text-[4rem] tracking-tight mb-3 leading-tight fade-in">
                 {getGreeting()}
               </h1>
-              <p className="text-sm mb-7 max-w-md" style={{ color: "var(--muted)" }}>
-                Powered by your Cloudflare Edge + Render Hybrid Gateway. Drop files, paste screenshots,
-                browse live sites, or prep daily novel chapters.
+              <p className="text-text-soft text-lg mb-8 max-w-[600px] leading-relaxed fade-in" style={{ animationDelay: "0.1s" }}>
+                Your personal agentic AI companion. Chat, browse, generate, and build — all from one workspace.
               </p>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full max-w-[640px] text-left">
+              {/* Quick Actions Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-[600px] fade-in" style={{ animationDelay: "0.2s" }}>
                 {[
                   {
                     title: "Browse & summarize live web",
-                    desc: "Fetch any URL via your agentic browser tool",
-                    prompt: "Fetch and summarize the top stories on https://news.ycombinator.com",
+                    desc: "Agentic browser tool for any URL",
+                    prompt: "Fetch and summarize https://news.ycombinator.com",
                     agent: true,
+                    icon: "🌐",
                   },
                   {
-                    title: "Check cron jobs & server health",
-                    desc: "Inspect schedules, Render bridge & providers",
-                    prompt: "Check all active gateway cron schedules and system status",
+                    title: "Check cron & system health",
+                    desc: "Inspect schedules and providers",
+                    prompt: "Check all active gateway cron schedules",
                     agent: true,
+                    icon: "⚙️",
                   },
                   {
                     title: "Generate FLUX illustration",
-                    desc: "Create custom cover or scene artwork",
-                    prompt: "/img sunlit futuristic library above misty mountains, detailed anime style",
+                    desc: "Create custom artwork and scenes",
+                    prompt: "/img sunlit futuristic library, detailed anime style",
                     agent: false,
+                    icon: "🎨",
                   },
                   {
                     title: "Open Novel Publish Studio",
-                    desc: "Format Royal Road, ScribbleHub & Inkstone packs",
+                    desc: "Format chapters for Royal Road & more",
                     action: () => setStudioTab("publish"),
+                    icon: "📚",
                   },
                 ].map((card) => (
                   <button
@@ -701,15 +707,16 @@ export function App() {
                       if (card.action) card.action();
                       else if (card.prompt) submitPrompt(card.prompt, card.agent);
                     }}
-                    className="p-3.5 rounded-2xl border text-left transition hover:scale-[1.01]"
+                    className="flex items-center gap-3 px-5 py-4 rounded-2xl border text-left transition-all hover:border-accent/50 hover:bg-surface-hover hover:scale-[1.01]"
                     style={{
                       background: "var(--surface)",
                       borderColor: "var(--border)",
                     }}
                   >
-                    <div className="text-[13.5px] font-medium mb-0.5">{card.title}</div>
-                    <div className="text-xs" style={{ color: "var(--muted)" }}>
-                      {card.desc}
+                    <span className="text-2xl shrink-0">{card.icon}</span>
+                    <div>
+                      <div className="text-text font-medium text-sm leading-tight">{card.title}</div>
+                      <div className="text-text-soft text-xs leading-snug">{card.desc}</div>
                     </div>
                   </button>
                 ))}
@@ -760,9 +767,9 @@ export function App() {
                 ) : (
                   <div key={msg.id} className="flex gap-3 sm:gap-4 items-start">
                     <img
-                      src="./logo.png"
-                      alt="Sentinel AI"
-                      className="w-7 h-7 rounded-lg object-cover shrink-0 mt-0.5"
+                      src="./assets/logo-mark.png"
+                      alt="Sentient"
+                      className="w-6 h-6 shrink-0 mt-0.5 drop-shadow-[0_0_10px_rgba(0,180,255,0.3)]"
                     />
                     <div className="flex-1 min-w-0">
                       {/* Tool Trace Chips */}
@@ -799,7 +806,7 @@ export function App() {
                               />
                               <a
                                 href={src}
-                                download={`sentient_${Date.now()}.png`}
+                                download={`sentinel_${Date.now()}.png`}
                                 className="absolute bottom-2.5 right-2.5 p-2 rounded-full bg-black/65 text-white hover:bg-black/85 transition"
                                 title="Download image"
                               >

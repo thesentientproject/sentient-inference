@@ -852,21 +852,29 @@ export async function routeChatCompletion({
   const explicitPinnedFirst = (group === 'direct' && !swappedFrom && orderedCandidates.length)
     ? orderedCandidates[0]
     : null;
-  const readyCands = [];
+  const estTokensPreOrder = intent?.estimatedTokens || 0;
+  const readyFitCands = [];
+  const readyTightCands = [];
   const parkedCands = [];
   const noKeyCands = [];
   for (let i = 0; i < orderedCandidates.length; i++) {
     const c = orderedCandidates[i];
     if (explicitPinnedFirst && i === 0) {
-      readyCands.push(c);
+      readyFitCands.push(c);
       continue;
     }
     const keys = pickAvailableKeys(env, c.provider, { model: c.model });
-    if (!keys.length) noKeyCands.push(c);
-    else if (getQuotaCooldown(c.provider, c.model)) parkedCands.push(c);
-    else readyCands.push(c);
+    if (!keys.length) {
+      noKeyCands.push(c);
+    } else if (getQuotaCooldown(c.provider, c.model)) {
+      parkedCands.push(c);
+    } else {
+      const ctxBudget = Math.floor(getModelMaxContext(c.provider, c.model) * 0.8);
+      if (estTokensPreOrder > 0 && ctxBudget < estTokensPreOrder) readyTightCands.push(c);
+      else readyFitCands.push(c);
+    }
   }
-  const prioritizedCandidates = [...readyCands, ...parkedCands, ...noKeyCands];
+  const prioritizedCandidates = [...readyFitCands, ...readyTightCands, ...parkedCands, ...noKeyCands];
 
   // Fusion capability grafting (Claude Code Router pattern): when a profile
   // opts in and the request carries images but the leading candidate cannot
@@ -1036,7 +1044,7 @@ export async function routeChatCompletion({
       // whole fallback chain, and the client gets a different model or a dead
       // socket instead of an answer.
       const perCandPayload = fitPayloadToContext(clampedPayload, candMaxCtx, {
-        keepTail: 10,
+        keepTail: 14,
         maxTools: getProviderMeta(cand.provider)?.maxTools || 64
       });
       if (perCandPayload._contextFitted) {

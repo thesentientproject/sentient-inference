@@ -91,11 +91,11 @@ export function Sidebar({
       <div className="flex items-center justify-between px-3.5 pt-3 pb-2 gap-2">
         <div className="flex items-center gap-2 font-semibold text-[15px]">
           <img
-            src="./logo.png"
-            alt="Sentinel AI"
-            className="w-7 h-7 rounded-lg object-cover shrink-0"
+            src="./assets/logo-mark.png"
+            alt="Sentient"
+            className="w-8 h-8 shrink-0"
           />
-          <span className="font-serif text-[17px] tracking-tight">Sentinel AI</span>
+          <span className="font-serif text-[18px] font-bold tracking-tight">Sentient</span>
         </div>
         <button
           type="button"

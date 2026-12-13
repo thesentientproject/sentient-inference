@@ -1556,5 +1556,74 @@ await at('Parking: Canary Healer backs off failed 402 probes, rotates keys, and 
   }
 });
 
+console.log('--- anti-hallucination context preservation & classifier filtering ---');
+
+await at('Anti-hallucination: NON_CHAT_MODEL_RE blocks content-safety/moderation/shield models and context tiers include kilo/opencode/workers_ai', async () => {
+  const cMod = await import('../src/config.js');
+  assert.equal(cMod.NON_CHAT_MODEL_RE.test('nvidia/nemotron-3.5-content-safety'), true);
+  assert.equal(cMod.NON_CHAT_MODEL_RE.test('meta/llama-guard-3-8b'), true);
+  assert.equal(cMod.getModelMaxContext('kilo', 'meta/muse-ember-1.1:free'), 128_000);
+  assert.equal(cMod.getModelMaxContext('opencode', 'deepseek-v4.1-flash-free'), 128_000);
+  assert.equal(cMod.getModelMaxContext('workers_ai', '@cf/openai/gpt-oss-120b'), 128_000);
+});
+
+await at('Anti-hallucination: fitPayloadToContext preserves latest substantive user goal across dropped turns + continue', async () => {
+  const qMod = await import('../src/quota.js');
+  const msgs = [
+    { role: 'system', content: 'You are OpenCode.' },
+    { role: 'user', content: 'Old checkpoint summary: update the branding logo assets.' },
+    { role: 'user', content: 'Redesign the github website layout and hero typography from scratch so it looks pro.' },
+    ...Array.from({ length: 16 }, (_, i) => ({
+      role: i % 2 === 0 ? 'assistant' : 'tool',
+      content: `Turn ${i} large file content ` + 'z'.repeat(8000),
+      ...(i % 2 === 0 ? {} : { tool_call_id: `tc_${i}`, name: 'read' })
+    })),
+    { role: 'user', content: 'continue' }
+  ];
+  const fitted = qMod.fitPayloadToContext({ messages: msgs }, 12000, { keepTail: 6 });
+  assert.equal(fitted._contextFitted, true);
+  const allText = fitted.messages.map(m => typeof m.content === 'string' ? m.content : '').join('\n');
+  assert.ok(allText.includes('Redesign the github website layout and hero typography'), 'Latest real user instruction must survive middle-turn drops');
+  const terms = qMod.queryTermsFromMessages(msgs);
+  assert.ok(terms.includes('redesign') && !terms.includes('continue'), `queryTerms should skip bare "continue": ${JSON.stringify(terms)}`);
+});
+
+await at('Anti-hallucination: applyQuotaSaver preserves active-task read outputs (idx >= goalIdx) and ignores MCP schema inflation', async () => {
+  const qMod = await import('../src/quota.js');
+  const heavyTools = Array.from({ length: 64 }, (_, i) => ({
+    type: 'function',
+    function: {
+      name: `mcp_tool_${i}`,
+      description: 'Tool schema description ' + 'd'.repeat(500),
+      parameters: { type: 'object', properties: { query: { type: 'string' } } }
+    }
+  }));
+  const activeFileContent = 'export function Header() {\n  return <img src="./logo.png" />;\n}\n' + 'const pad = 1;\n'.repeat(220);
+  const oldTaskFile = 'LEGACY_STALE_OUTPUT ' + 'x'.repeat(3000);
+  const msgs = [
+    { role: 'system', content: 'You are OpenCode.' },
+    { role: 'user', content: 'Old finished task from 1 hour ago.' },
+    { role: 'tool', tool_call_id: 'old_1', name: 'read', content: oldTaskFile },
+    { role: 'assistant', content: 'Done with old task.' },
+    { role: 'user', content: 'Replace logo.png in Header across App.tsx and Sidebar.tsx carefully.' },
+    ...Array.from({ length: 6 }, (_, i) => ([
+      { role: 'assistant', content: null, tool_calls: [{ id: `a_${i}`, type: 'function', function: { name: 'read', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: `a_${i}`, name: 'read', content: activeFileContent }
+    ])).flat()
+  ];
+  // With 64 heavy tools, raw intent.estimatedTokens > 30k while history alone is small -> active reads stay 100% verbatim!
+  const res = qMod.applyQuotaSaver(
+    { model: 'coding', messages: msgs, tools: heavyTools },
+    'coding',
+    { estimatedTokens: 32000, hasTools: true },
+    8192
+  );
+  const activeTools = res.payload.messages.slice(5).filter(m => m.role === 'tool');
+  assert.equal(activeTools.length, 6);
+  for (const tm of activeTools) {
+    assert.equal(tm.content, activeFileContent, 'Active-task file reads must NEVER be shredded mid-turn');
+  }
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
