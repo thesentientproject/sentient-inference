@@ -1504,8 +1504,9 @@ export async function tryOffloadToRender({ env, ctx, path, method = 'POST', body
   const secret = String(env?.RENDER_SHARED_SECRET || env?.GATEWAY_TOKEN || '').trim();
   const budgetMs = Number(timeoutMs || mgr.renderBridge?.circuitTimeoutMs || 2500);
 
+  const effTimeout = timeoutMs ? Number(timeoutMs) : Math.max(budgetMs, body?.async ? 4000 : 12000);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(budgetMs, body?.async ? 4000 : 12000));
+  const timer = setTimeout(() => controller.abort(), effTimeout);
   const t0 = Date.now();
   try {
     const res = await fetch(`${url}${path}`, {

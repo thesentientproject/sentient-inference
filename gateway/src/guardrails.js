@@ -14,8 +14,11 @@ const SECRET_PATTERNS = [
   { name: 'PRIVATE_KEY_BLOCK', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g }
 ];
 
+const SECRET_FAST_HINT_RE = /(?:gh[pousr]_|AKIA|AIza|gsk_|sk-|-----BEGIN)/;
+
 export function scrubText(text) {
   if (typeof text !== 'string' || text.length < 16) return { text, redacted: 0 };
+  if (!SECRET_FAST_HINT_RE.test(text)) return { text, redacted: 0 };
   let out = text;
   let count = 0;
   for (const { name, re } of SECRET_PATTERNS) {

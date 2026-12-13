@@ -1279,5 +1279,75 @@ await at('loadDotEnvFile and loadSecrets work standalone with .env (no .secrets.
   }
 });
 
+const { selectToolsForProvider } = await import('../src/providers.js');
+const { fitPayloadToContext } = await import('../src/quota.js');
+const { analyzeRequestIntent } = await import('../src/router.js');
+
+t('3200-tool MCP payload stays within 128k intent budget and avoids dropping turns', () => {
+  const megaTools = [
+    { type: 'function', function: { name: 'read', description: 'Read file', parameters: { type: 'object', properties: { path: { type: 'string' } } } } },
+    { type: 'function', function: { name: 'bash', description: 'Run bash', parameters: { type: 'object', properties: { command: { type: 'string' } } } } },
+    ...Array.from({ length: 3200 }, (_, i) => ({
+      type: 'function',
+      function: {
+        name: `mcp_cloudflare_tool_${i}`,
+        description: 'Cloudflare MCP endpoint for managing Workers, KV, D1, and R2 resources.',
+        parameters: { type: 'object', properties: { account_id: { type: 'string' } } }
+      }
+    }))
+  ];
+  const messages = [
+    { role: 'system', content: 'You are OpenCode.' },
+    ...Array.from({ length: 12 }, (_, i) => ({ role: i % 2 === 0 ? 'user' : 'assistant', content: `Turn ${i}` })),
+    { role: 'user', content: 'continue' }
+  ];
+  const payload = { model: 'auto', messages, tools: megaTools };
+  const intent = analyzeRequestIntent(payload, 'auto');
+  assert.ok(intent.estimatedTokens < 40000, `Expected capped tool estimate < 40k, got ${intent.estimatedTokens}`);
+  const fitted = fitPayloadToContext(payload, 128000, { keepTail: 10, maxTools: 128 });
+  assert.equal(fitted.messages.length, messages.length);
+  assert.ok(!fitted._contextFitted);
+  const picked = selectToolsForProvider(megaTools, messages, 64);
+  assert.equal(picked.length, 64);
+  const names = new Set(picked.map(t => t.function.name));
+  assert.ok(names.has('read') && names.has('bash'));
+});
+
+await at('withStreamContinuationShield guarantees finish_reason before [DONE] on premature drop or failed length continuation', async () => {
+  const enc = new TextEncoder();
+  const dropStream = new ReadableStream({
+    start(c) {
+      c.enqueue(enc.encode('data: {"choices":[{"index":0,"delta":{"reasoning":"thinking..."}}]}\n\n'));
+      c.close();
+    }
+  });
+  const shieldedDrop = withStreamContinuationShield(dropStream, {
+    payload: { model: 'auto', messages: [{ role: 'user', content: 'hi' }], stream: true },
+    candidates: [],
+    deadlineAt: Date.now() - 1000
+  });
+  const dropTxt = await new Response(shieldedDrop).text();
+  assert.ok(dropTxt.includes('"finish_reason":"stop"'), `Expected finish_reason:stop in ${dropTxt}`);
+  assert.ok(dropTxt.includes('data: [DONE]'));
+
+  const lenStream = new ReadableStream({
+    start(c) {
+      c.enqueue(enc.encode('data: {"choices":[{"index":0,"delta":{"content":"Some long partial answer over twenty chars"}}]}\n\n'));
+      c.enqueue(enc.encode('data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}\n\n'));
+      c.enqueue(enc.encode('data: [DONE]\n\n'));
+      c.close();
+    }
+  });
+  const shieldedLen = withStreamContinuationShield(lenStream, {
+    payload: { model: 'auto', messages: [{ role: 'user', content: 'hi' }], stream: true },
+    candidates: [{ provider: 'groq', model: 'm1' }],
+    deadlineAt: Date.now() + 15000,
+    continuationCaller: async () => null
+  });
+  const lenTxt = await new Response(shieldedLen).text();
+  assert.ok(lenTxt.includes('"finish_reason":"length"'), `Expected finish_reason:length fallback in ${lenTxt}`);
+  assert.ok(lenTxt.includes('data: [DONE]'));
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

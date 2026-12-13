@@ -42,7 +42,8 @@ import {
   callVideoProvider,
   callEmbeddingsProvider,
   callAudioTranscription,
-  callTTSProvider
+  callTTSProvider,
+  selectToolsForProvider
 } from './providers.js';
 import { syncDynamicCatalog } from './sync.js';
 import { applyLoopGuard, scrubPayloadSecrets } from './guardrails.js';
@@ -50,6 +51,7 @@ import { emitAlert } from './alerts.js';
 import {
   applyQuotaSaver,
   fitPayloadToContext,
+  estimateToolsChars,
   recordQuotaUsage,
   recordAnalytics,
   recordBudgetUsage,
@@ -365,7 +367,7 @@ export function analyzeRequestIntent(payload, group) {
 
   const tools = Array.isArray(payload?.tools) ? payload.tools : [];
   const hasTools = tools.length > 0;
-  if (hasTools) approxChars += JSON.stringify(tools).length;
+  if (hasTools) approxChars += estimateToolsChars(tools, 128);
 
   const estimatedTokens = Math.ceil(approxChars / 3.8);
   const maxTokens = Number(payload?.max_tokens || payload?.max_completion_tokens || payload?.max_output_tokens || 0);
@@ -449,8 +451,8 @@ export function classifyAutoTask(payload, intent) {
   const hasCodeFence = /```/.test(combinedText);
   const hasCodeFiles = /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|cpp|c|h|cs|rb|php|sql|css|scss|html|sh|yaml|yml|toml)\b/i.test(combinedText);
   const hasCodeKeywords = /\b(code|coding|function|class|method|bug|debug|fix|error|exception|traceback|stack\s*trace|refactor|implement|typescript|javascript|python|golang|rust|react|node|sql|regex|api|endpoint|compile|build|git|unit\s*test|test\s*case|patch|diff|syntax|worker|script)\b/i.test(combinedText);
-  const toolNames = Array.isArray(payload?.tools) ? payload.tools.map(t => t.function?.name || t.name || '').join(' ') : '';
-  const hasCodingTools = /\b(read|write|edit|multiedit|edit_file|write_file|apply_patch|bash|shell|glob|grep|read_file|list_dir|run_command|execute_command|compile|test)\b/i.test(toolNames)
+  const hasCodingTools = Array.isArray(payload?.tools)
+    && payload.tools.some(t => /\b(read|write|edit|multiedit|edit_file|write_file|apply_patch|bash|shell|glob|grep|read_file|list_dir|run_command|execute_command|compile|test)\b/i.test(t?.function?.name || t?.name || ''))
     && /\b(file|code|edit|write|patch|fix|implement|refactor|run|test|error|bug|repo|function|script)\b/i.test(lower);
 
   if (hasCodeFence || hasCodeFiles || hasCodeKeywords || hasCodingTools) {
@@ -728,9 +730,18 @@ export async function routeChatCompletion({
   const scrubRes = (noRedact || mgr.secretRedactionEnabled === false)
     ? { payload: loopRes.payload, redactedCount: 0 }
     : scrubPayloadSecrets(loopRes.payload);
-  const safePayload = mgr.autoReasoningLow === false
+  const rawPayload = mgr.autoReasoningLow === false
     ? { ...scrubRes.payload, _autoReasoningLow: false }
     : scrubRes.payload;
+  // Pre-select up to 128 relevant tools ONCE per request so 3,000+ MCP tool
+  // schemas don't burn Cloudflare Workers' 10ms CPU budget across candidates.
+  const safePayload = (
+    Array.isArray(rawPayload?.tools)
+    && rawPayload.tools.length > 128
+    && !rawPayload.tools.some(t => Array.isArray(t?.functionDeclarations))
+  )
+    ? { ...rawPayload, tools: selectToolsForProvider(rawPayload.tools, rawPayload.messages, 128) }
+    : rawPayload;
 
   const isAuto = mgr.forceAutoMode && !forcedGroup ? true : isAutoModeRequest(safePayload?.model, forcedGroup);
   const preIntent = analyzeRequestIntent(safePayload, isAuto ? 'auto' : (forcedGroup || safePayload?.model || 'assistant'));
@@ -933,7 +944,9 @@ export async function routeChatCompletion({
       }
     }
 
-    const maxKeysForProvider = candIdx === 0 ? Math.min(keySlots.length, 5) : Math.min(keySlots.length, 2);
+    const maxKeysForProvider = candIdx === 0
+      ? Math.min(keySlots.length, estTokens > 20000 ? 2 : 3)
+      : Math.min(keySlots.length, 2);
     // Two-tier budget: `effectiveTimeout` is the generous payload-aware default
     // (raised so reasoning finishes), while a per-provider `timeoutMs` hint can
     // still shrink it to fast-fail a known-hanging provider. Hard ceiling is
@@ -969,7 +982,10 @@ export async function routeChatCompletion({
       // pinned 128k model rejects an oversized payload, the router walks the
       // whole fallback chain, and the client gets a different model or a dead
       // socket instead of an answer.
-      const perCandPayload = fitPayloadToContext(clampedPayload, candMaxCtx, { keepTail: 10 });
+      const perCandPayload = fitPayloadToContext(clampedPayload, candMaxCtx, {
+        keepTail: 10,
+        maxTools: getProviderMeta(cand.provider)?.maxTools || 64
+      });
       if (perCandPayload._contextFitted) {
         attempts.push({
           provider: cand.provider,
@@ -1941,6 +1957,7 @@ export function withStreamContinuationShield(body, {
   let sawToolCall = false;
   let sawDone = false;
   let lastFinishReason = null;
+  let emittedFinishReason = false;
   let continuationCount = 0;
   let overlapCheckedForCont = true;
   let cancelled = false;
@@ -2069,6 +2086,7 @@ export function withStreamContinuationShield(body, {
             }
             const ch0 = parsed.choices?.[0];
             const delta = ch0?.delta || {};
+            let mutated = false;
             if (Array.isArray(delta.tool_calls) && delta.tool_calls.length) sawToolCall = true;
             if (typeof delta.content === 'string' && delta.content.length) {
               let deltaText = delta.content;
@@ -2077,6 +2095,7 @@ export function withStreamContinuationShield(body, {
                 overlapCheckedForCont = true;
                 if (deltaText !== delta.content) {
                   parsed.choices[0].delta = { ...delta, content: deltaText };
+                  mutated = true;
                 }
               }
               emittedText = (emittedText + deltaText).slice(-2400);
@@ -2087,7 +2106,10 @@ export function withStreamContinuationShield(body, {
               outLines.push(`data: ${JSON.stringify(parsed)}`);
               continue;
             }
-            outLines.push(`data: ${JSON.stringify(parsed)}`);
+            if (ch0?.finish_reason !== null && ch0?.finish_reason !== undefined) {
+              emittedFinishReason = true;
+            }
+            outLines.push(mutated ? `data: ${JSON.stringify(parsed)}` : rawLine);
           }
 
           if (outLines.length) {
@@ -2101,7 +2123,19 @@ export function withStreamContinuationShield(body, {
         if (lineBuf.trim()) {
           const t = lineBuf.trim();
           if (t === 'data: [DONE]') sawDone = true;
-          else controller.enqueue(encoder.encode(lineBuf + '\n'));
+          else {
+            if (t.startsWith('data:')) {
+              try {
+                const p = JSON.parse(t.slice(5).trim());
+                const fr = p?.choices?.[0]?.finish_reason;
+                if (fr !== null && fr !== undefined) {
+                  lastFinishReason = fr;
+                  emittedFinishReason = true;
+                }
+              } catch {}
+            }
+            controller.enqueue(encoder.encode(lineBuf + '\n'));
+          }
           lineBuf = '';
         }
 
@@ -2121,17 +2155,31 @@ export function withStreamContinuationShield(body, {
             activeReader = nextReader;
             sawDone = false;
             lastFinishReason = null;
+            emittedFinishReason = false;
             overlapCheckedForCont = false;
             continue;
           }
         }
 
         if (!closed) {
-          if (sawDone || !needsDropCont) {
-            controller.enqueue(encoder.encode('data: [DONE]\n\n'));
-          } else {
-            controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+          // Never emit [DONE] without a non-null finish_reason chunk (prevents
+          // "OpenAI Chat stream ended without finish_reason" on mid-stream drops
+          // or when a length continuation fails after finish_reason was stripped).
+          if (!emittedFinishReason) {
+            const finalChunk = {
+              id: `chatcmpl-gw-end-${Date.now().toString(36)}`,
+              object: 'chat.completion.chunk',
+              created: Math.floor(Date.now() / 1000),
+              model: currentModel || initialModel || 'auto',
+              choices: [{
+                index: 0,
+                delta: {},
+                finish_reason: lastFinishReason || (sawToolCall ? 'tool_calls' : 'stop')
+              }]
+            };
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(finalChunk)}\n\n`));
           }
+          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
           closed = true;
           controller.close();
         }

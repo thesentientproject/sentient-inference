@@ -324,7 +324,7 @@ function computeSessionKey(request, body, forcedGroup = null) {
   const sys = body?.system ? JSON.stringify(body.system).slice(0, 300) : '';
   const firstSys = msgs.find(m => m.role === 'system' || m.role === 'developer');
   const firstUser = msgs.find(m => m.role === 'user');
-  const toolNames = Array.isArray(body?.tools) ? body.tools.map(t => t.name || t.function?.name || '').join(',') : '';
+  const toolNames = Array.isArray(body?.tools) ? body.tools.slice(0, 64).map(t => t.name || t.function?.name || '').join(',') : '';
   const sig = `${groupHint}|${sys}|${firstSys ? JSON.stringify(firstSys.content).slice(0, 300) : ''}|${firstUser ? JSON.stringify(firstUser.content).slice(0, 200) : ''}|${toolNames}`;
   return `auto:${fnv1a(sig)}`;
 }
@@ -953,7 +953,7 @@ async function handleChat(request, env, ctx, forcedGroup = null, authCtx = null)
       status: result.status || 503,
       ok: false,
       message: result.error,
-      detail: Array.isArray(result.attempts) ? result.attempts.map(a => `${a.provider}:${a.status || a.reason || 'err'}`).join(', ') : null
+      detail: Array.isArray(result.attempts) ? result.attempts.map(a => `${a.provider}:${a.status || a.reason || a.skipped || 'err'}`).join(', ') : null
     }, env);
     return jsonResponse({
       error: {

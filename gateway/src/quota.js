@@ -1743,21 +1743,11 @@ export function relevantExcerpt(text, queryTerms, { budgetChars = 900 } = {}) {
     return `${str.slice(0, head)}${markerFor(str.length - budget)}${tail > 0 ? str.slice(-tail) : ''}`;
   };
   const terms = Array.isArray(queryTerms) ? queryTerms : [];
-  if (!terms.length) return headTail();
+  if (!terms.length || str.length > 24000) return headTail();
   const lines = str.split('\n');
-  if (lines.length < 4 || lines.length > 12000) return headTail();
+  if (lines.length < 4 || lines.length > 4000) return headTail();
 
-  const termSet = new Set(terms);
-  const lineScore = (line) => {
-    const toks = line.toLowerCase().match(/[a-z0-9][a-z0-9_.\-]{1,}/g) || [];
-    if (!toks.length) return 0;
-    const counts = new Map();
-    for (const t of toks) if (termSet.has(t)) counts.set(t, (counts.get(t) || 0) + 1);
-    let s = 0;
-    for (const c of counts.values()) s += Math.min(c, 3);
-    return s;
-  };
-
+  const topTerms = terms.slice(0, 16);
   const kept = new Array(lines.length).fill(false);
   let used = 0;
   const headBudget = Math.floor(budget * 0.3);
@@ -1780,11 +1770,15 @@ export function relevantExcerpt(text, queryTerms, { budgetChars = 900 } = {}) {
 
   const middle = [];
   for (let i = 0; i < lines.length; i++) {
-    if (kept[i]) continue;
-    const s = lineScore(lines[i]);
+    if (kept[i] || !lines[i]) continue;
+    const ll = lines[i].toLowerCase();
+    let s = 0;
+    for (let t = 0; t < topTerms.length; t++) {
+      if (ll.includes(topTerms[t])) s += 1;
+    }
     if (s > 0) middle.push({ i, s, len: lines[i].length + 1 });
   }
-  middle.sort((a, b) => b.s - a.s || a.i - b.i);
+  if (middle.length > 1) middle.sort((a, b) => b.s - a.s || a.i - b.i);
   let remaining = budget - used - tailUsed;
   for (const cand of middle) {
     if (remaining <= 0) break;
@@ -1990,74 +1984,56 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096, 
     }
   }
 
-  // 2. Compact stale middle tool outputs (thresholds tighten automatically under tight runway)
+  // 2. Single-pass compaction of stale middle turns (merges normal + deep thresholds
+  // so long sessions never run relevantExcerpt twice on the same message).
   const effectiveCompactTrigger = runwayMode === 'critical'
     ? Math.min(quotaConfig.compactTriggerTokens, 9000)
     : runwayMode === 'conserving'
       ? Math.min(quotaConfig.compactTriggerTokens, 14000)
       : quotaConfig.compactTriggerTokens;
-  const toolExcerptBudget = runwayMode === 'critical' ? 380 : (runwayMode === 'conserving' ? 600 : 900);
+  const DEEP_COMPACT_TOKENS = runwayMode === 'critical' ? 12000 : (runwayMode === 'conserving' ? 18000 : 30000);
+  const isDeepCompact = (intent?.estimatedTokens || 0) > DEEP_COMPACT_TOKENS;
+  const estTok = intent?.estimatedTokens || 0;
+  let cachedQueryTerms = null;
+  const getQueryTerms = () => cachedQueryTerms || (cachedQueryTerms = queryTermsFromMessages(working.messages));
 
-  if (quotaConfig.compactHistory && intent?.estimatedTokens > effectiveCompactTrigger && Array.isArray(working.messages)) {
+  if (quotaConfig.compactHistory && (estTok > effectiveCompactTrigger || isDeepCompact) && Array.isArray(working.messages)) {
     const msgs = working.messages;
-    const keepTail = 6;
+    const keepTail = isDeepCompact ? 8 : 6;
     const cutoff = Math.max(1, msgs.length - keepTail);
-    const qTerms = queryTermsFromMessages(msgs);
+    const toolBudget = isDeepCompact
+      ? (runwayMode === 'critical' ? 320 : 500)
+      : (runwayMode === 'critical' ? 380 : (runwayMode === 'conserving' ? 600 : 900));
+    const toolMinLen = isDeepCompact ? 1200 : 1800;
+    const deepMsgBudget = runwayMode === 'critical' ? 1100 : 1900;
     let charsSaved = 0;
     const nextMsgs = msgs.map((m, idx) => {
-      if (idx > 0 && idx < cutoff && m.role === 'tool' && typeof m.content === 'string' && m.content.length > 1800) {
-        const compactedStr = relevantExcerpt(m.content, qTerms, { budgetChars: toolExcerptBudget });
+      if (idx === 0 && m.role === 'system') return m;
+      if (idx >= cutoff) return m;
+      if (m.role === 'tool' && typeof m.content === 'string' && m.content.length > toolMinLen) {
+        const compactedStr = relevantExcerpt(m.content, getQueryTerms(), { budgetChars: toolBudget });
         charsSaved += m.content.length - compactedStr.length;
         return { ...m, content: compactedStr };
       }
-      return m;
-    });
-    if (charsSaved > 0) {
-      compacted = true;
-      savedTokens = Math.ceil(charsSaved / 3.8);
-      quotaState.savedTokensEst += savedTokens;
-      quotaState.compactedRequests += 1;
-      working = { ...working, messages: nextMsgs };
-    }
-  }
-
-  // 2b. Deep compaction for very large agent transcripts.
-  const DEEP_COMPACT_TOKENS = runwayMode === 'critical' ? 12000 : (runwayMode === 'conserving' ? 18000 : 30000);
-  if (quotaConfig.compactHistory && intent?.estimatedTokens > DEEP_COMPACT_TOKENS && Array.isArray(working.messages)) {
-    const msgs = working.messages;
-    const keepTail = 8;
-    const cutoff = Math.max(1, msgs.length - keepTail);
-    const qTerms = queryTermsFromMessages(msgs);
-    let deepSaved = 0;
-    const deepToolBudget = runwayMode === 'critical' ? 320 : 500;
-    const deepMsgBudget = runwayMode === 'critical' ? 1100 : 1900;
-    const deepNext = msgs.map((m, idx) => {
-      if (idx >= cutoff) return m;
-      if (idx === 0 && m.role === 'system') return m;
-      if (m.role === 'tool' && typeof m.content === 'string' && m.content.length > 1200) {
-        const c = relevantExcerpt(m.content, qTerms, { budgetChars: deepToolBudget });
-        deepSaved += m.content.length - c.length;
-        return { ...m, content: c };
-      }
-      if ((m.role === 'user' || m.role === 'assistant') && !Array.isArray(m.tool_calls)) {
+      if (isDeepCompact && (m.role === 'user' || m.role === 'assistant') && !Array.isArray(m.tool_calls)) {
         const text = typeof m.content === 'string'
           ? m.content
           : (Array.isArray(m.content) ? m.content.map(p => (typeof p === 'string' ? p : p?.text || '')).join('') : '');
         if (text.length > 4000) {
-          const c = relevantExcerpt(text, qTerms, { budgetChars: deepMsgBudget });
-          deepSaved += text.length - c.length;
+          const c = relevantExcerpt(text, getQueryTerms(), { budgetChars: deepMsgBudget });
+          charsSaved += text.length - c.length;
           return { ...m, content: c };
         }
       }
       return m;
     });
-    if (deepSaved > 0) {
+    if (charsSaved > 0) {
       compacted = true;
-      const deepTokens = Math.ceil(deepSaved / 3.8);
-      savedTokens += deepTokens;
-      quotaState.savedTokensEst += deepTokens;
+      const tokensSaved = Math.ceil(charsSaved / 3.8);
+      savedTokens += tokensSaved;
+      quotaState.savedTokensEst += tokensSaved;
       quotaState.compactedRequests += 1;
-      working = { ...working, messages: deepNext };
+      working = { ...working, messages: nextMsgs };
     }
   }
 
@@ -2069,7 +2045,7 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096, 
   const HUGE_FEW_MSGS_TOKENS = 60000;
   if (
     quotaConfig.compactHistory
-    && intent?.estimatedTokens > HUGE_FEW_MSGS_TOKENS
+    && estTok > HUGE_FEW_MSGS_TOKENS
     && Array.isArray(working.messages)
     && working.messages.length <= 10
   ) {
@@ -2081,7 +2057,7 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096, 
         ? m.content
         : (Array.isArray(m.content) ? m.content.map(p => (typeof p === 'string' ? p : p?.text || '')).join('') : '');
       if (text.length > 6000) {
-        const c = relevantExcerpt(text, queryTermsFromMessages(working.messages), { budgetChars: 3600 });
+        const c = relevantExcerpt(text, getQueryTerms(), { budgetChars: 3600 });
         hugeSaved += text.length - c.length;
         return { ...m, content: c };
       }
@@ -2099,7 +2075,7 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096, 
 
   // 2d. Emergency sliding-window trim for 95k+ token sessions so huge chats still fit free-tier windows
   const EMERGENCY_SLIDING_TOKENS = 95000;
-  if (quotaConfig.compactHistory && intent?.estimatedTokens > EMERGENCY_SLIDING_TOKENS && Array.isArray(working.messages) && working.messages.length > 14) {
+  if (quotaConfig.compactHistory && estTok > EMERGENCY_SLIDING_TOKENS && Array.isArray(working.messages) && working.messages.length > 14) {
     const msgs = working.messages;
     const head = msgs.slice(0, 2);
     let tailStart = Math.max(2, msgs.length - 10);
@@ -2107,7 +2083,8 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096, 
     while (tailStart > 2 && msgs[tailStart]?.role === 'tool') tailStart--;
     const dropped = tailStart - 2;
     if (dropped > 0) {
-      const droppedChars = msgs.slice(2, tailStart).reduce((acc, m) => acc + JSON.stringify(m).length, 0);
+      let droppedChars = 0;
+      for (let i = 2; i < tailStart; i++) droppedChars += estimateMessageChars(msgs[i]);
       const marker = {
         role: 'system',
         content: `[Gateway emergency context trim: omitted ${dropped} stale middle turns (~${Math.ceil(droppedChars / 3.8)} tokens) to stay within model context limits]`
@@ -2124,20 +2101,64 @@ export function applyQuotaSaver(payload, group, intent, groupDefaultMax = 4096, 
   return { payload: working, savedTokens, clampedMaxTokens, compacted, runwayMode, adaptiveToolCap };
 }
 
+function estimateMessageChars(m) {
+  if (!m || typeof m !== 'object') return 0;
+  let chars = 24;
+  if (typeof m.content === 'string') {
+    chars += m.content.length;
+  } else if (Array.isArray(m.content)) {
+    for (const p of m.content) {
+      if (typeof p === 'string') chars += p.length;
+      else if (typeof p?.text === 'string') chars += p.text.length + 24;
+      else chars += 256;
+    }
+  }
+  if (Array.isArray(m.tool_calls)) {
+    for (const tc of m.tool_calls) {
+      chars += (tc?.function?.name?.length || tc?.name?.length || 12)
+        + (typeof tc?.function?.arguments === 'string' ? tc.function.arguments.length : 64)
+        + 40;
+    }
+  }
+  return chars;
+}
+
+export function estimateToolsChars(tools, maxToolsCap = 128) {
+  if (!Array.isArray(tools) || !tools.length) return 0;
+  const effectiveCount = maxToolsCap > 0 ? Math.min(tools.length, maxToolsCap) : tools.length;
+  if (tools.length <= 64) {
+    try {
+      return JSON.stringify(tools).length;
+    } catch {
+      return tools.length * 240;
+    }
+  }
+  // Sample up to 32 evenly-spaced tools so 3,000+ MCP schemas never trigger multi-MB stringify.
+  const sampleTarget = Math.min(tools.length, 32);
+  const step = tools.length / sampleTarget;
+  let sampleChars = 0;
+  for (let i = 0; i < sampleTarget; i++) {
+    const t = tools[Math.min(tools.length - 1, Math.floor(i * step))];
+    try {
+      sampleChars += JSON.stringify(t).length;
+    } catch {
+      sampleChars += 240;
+    }
+  }
+  return Math.ceil((sampleChars / sampleTarget) * effectiveCount);
+}
+
 // Rough token estimate for a whole chat payload. Deliberately cheap: the point
 // is to catch "this will never fit" requests before they reach a provider, not
 // to bill tokens accurately.
-export function estimatePayloadTokens(payload) {
+export function estimatePayloadTokens(payload, opts = {}) {
   if (!payload) return 0;
   let chars = 0;
-  try {
-    chars = JSON.stringify({
-      messages: payload.messages || [],
-      tools: payload.tools || null,
-      system: payload.system || null
-    }).length;
-  } catch {
-    return 0;
+  const msgs = Array.isArray(payload.messages) ? payload.messages : [];
+  for (let i = 0; i < msgs.length; i++) chars += estimateMessageChars(msgs[i]);
+  chars += estimateToolsChars(payload.tools, opts.maxTools ?? 128);
+  if (payload.system) {
+    chars += typeof payload.system === 'string' ? payload.system.length : JSON.stringify(payload.system).length;
   }
   return Math.ceil(chars / 3.8);
 }
@@ -2159,12 +2180,18 @@ export function fitPayloadToContext(payload, maxContextTokens, opts = {}) {
 
   const targetRatio = Number(opts.targetRatio) > 0 ? Number(opts.targetRatio) : 0.8;
   const budget = Math.max(1500, Math.floor(maxCtx * targetRatio));
-  if (estimatePayloadTokens(payload) <= budget) return payload;
+  const fixedChars = estimateToolsChars(payload.tools, opts.maxTools ?? 128)
+    + (payload.system ? (typeof payload.system === 'string' ? payload.system.length : JSON.stringify(payload.system).length) : 0);
+  let msgChars = payload.messages.map(estimateMessageChars);
+  let totalMsgChars = 0;
+  for (let i = 0; i < msgChars.length; i++) totalMsgChars += msgChars[i];
+  if (Math.ceil((fixedChars + totalMsgChars) / 3.8) <= budget) return payload;
 
   const keepTailStart = Number(opts.keepTail) > 0 ? Math.floor(Number(opts.keepTail)) : 8;
   const headLen = payload.messages[0]?.role === 'system' ? 1 : 0;
   let tailLen = Math.min(keepTailStart, Math.max(1, payload.messages.length - headLen - 1));
   let working = payload.messages.slice();
+  let workingChars = msgChars.slice();
   let dropped = 0;
   let droppedChars = 0;
 
@@ -2173,9 +2200,9 @@ export function fitPayloadToContext(payload, maxContextTokens, opts = {}) {
     // Never start the kept tail on a tool result: a tool message without its
     // parent assistant tool_calls is rejected by most providers.
     while (tailStart > headLen && working[tailStart]?.role === 'tool') tailStart--;
-    const middle = working.slice(headLen, tailStart);
+    const middleLen = tailStart - headLen;
 
-    if (!middle.length) {
+    if (middleLen <= 0) {
       if (tailLen > 2) {
         tailLen--;
         continue;
@@ -2183,30 +2210,33 @@ export function fitPayloadToContext(payload, maxContextTokens, opts = {}) {
       break;
     }
 
-    const cut = Math.max(1, Math.ceil(middle.length / 2));
-    const removed = middle.slice(0, cut);
-    dropped += removed.length;
-    droppedChars += removed.reduce((acc, m) => {
-      try { return acc + JSON.stringify(m).length; } catch { return acc; }
-    }, 0);
+    const cut = Math.max(1, Math.ceil(middleLen / 2));
+    dropped += cut;
+    for (let i = headLen; i < headLen + cut; i++) droppedChars += workingChars[i];
 
     const marker = {
       role: 'system',
       content: `[Gateway context fit: omitted ${dropped} earlier turns (~${Math.ceil(droppedChars / 3.8)} tokens) so this request fits the model context window]`
     };
+    const markerChars = estimateMessageChars(marker);
     working = [...working.slice(0, headLen), marker, ...working.slice(tailStart)];
+    workingChars = [...workingChars.slice(0, headLen), markerChars, ...workingChars.slice(tailStart)];
 
-    const candidate = { ...payload, messages: working };
-    if (estimatePayloadTokens(candidate) <= budget) {
-      return { ...candidate, _contextFitted: true, _contextDroppedTurns: dropped };
+    let sumChars = fixedChars;
+    for (let i = 0; i < workingChars.length; i++) sumChars += workingChars[i];
+    if (Math.ceil(sumChars / 3.8) <= budget) {
+      return { ...payload, messages: working, _contextFitted: true, _contextDroppedTurns: dropped };
     }
   }
 
   // Still over budget (a few enormous turns): shrink the largest messages.
   let candidate = { ...payload, messages: working };
-  let est = estimatePayloadTokens(candidate);
+  let sumChars = fixedChars;
+  for (let i = 0; i < workingChars.length; i++) sumChars += workingChars[i];
+  let est = Math.ceil(sumChars / 3.8);
   if (est > budget) {
     const ratio = Math.max(0.05, budget / est);
+    const qTerms = queryTermsFromMessages(payload.messages);
     const shrunk = working.map((m, idx) => {
       if (idx === 0 && m.role === 'system') return m;
       if (Array.isArray(m.tool_calls)) return m;
@@ -2219,11 +2249,12 @@ export function fitPayloadToContext(payload, maxContextTokens, opts = {}) {
       // Keep head AND tail plus the lines most relevant to the latest turns:
       // for compaction transcripts the instruction and the most recent turns
       // live at the end of the blob, and the answer usually hides mid-blob.
-      const c = relevantExcerpt(text, queryTermsFromMessages(payload.messages), { budgetChars: keep });
+      const c = relevantExcerpt(text, qTerms, { budgetChars: keep });
       return { ...m, content: c };
     });
-    const shrunkPayload = { ...candidate, messages: shrunk };
-    if (estimatePayloadTokens(shrunkPayload) < est) candidate = shrunkPayload;
+    let shrunkChars = fixedChars;
+    for (let i = 0; i < shrunk.length; i++) shrunkChars += estimateMessageChars(shrunk[i]);
+    if (Math.ceil(shrunkChars / 3.8) < est) candidate = { ...candidate, messages: shrunk };
   }
 
   return { ...candidate, _contextFitted: dropped > 0, _contextDroppedTurns: dropped };

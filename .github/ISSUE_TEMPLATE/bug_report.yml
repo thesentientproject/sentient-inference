@@ -29,7 +29,7 @@ body:
         - Client Sync (OpenCode / Claude Code / Codex)
         - Studio /app Dashboard or Command Center
         - Web UI (chat / studio)
-        - Mobile app
+        - Android app
         - Not package-specific
     validations:
       required: false

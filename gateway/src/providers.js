@@ -1,5 +1,16 @@
 import { getProviderMeta, REASONING_MODEL_RE } from './config.js';
 
+const SCHEMA_STRIP_KEYS = new Set([
+  '$schema', '$id', '$comment', '$defs', 'definitions', '$ref',
+  'additionalProperties', 'strict', 'propertyNames', 'examples', 'default',
+  'allOf', 'not', 'if', 'then', 'else', 'dependentRequired', 'dependentSchemas',
+  'patternProperties', 'dependencies', 'readOnly', 'writeOnly', 'deprecated',
+  'title', 'contentEncoding', 'contentMediaType',
+  'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'minLength', 'maxLength',
+  'pattern', 'minItems', 'maxItems', 'uniqueItems', 'minProperties', 'maxProperties',
+  'nullable', 'discriminator', 'xml', 'externalDocs'
+]);
+
 export function sanitizeToolSchema(schema, depth = 0, defs = null) {
   if (!schema || typeof schema !== 'object' || depth > 8) return { type: 'object', properties: {} };
   if (Array.isArray(schema)) return schema.slice(0, 20).map(x => sanitizeToolSchema(x, depth + 1, defs));
@@ -43,19 +54,9 @@ export function sanitizeToolSchema(schema, depth = 0, defs = null) {
     }
   }
 
-  const STRIP_KEYS = new Set([
-    '$schema', '$id', '$comment', '$defs', 'definitions', '$ref',
-    'additionalProperties', 'strict', 'propertyNames', 'examples', 'default',
-    'allOf', 'not', 'if', 'then', 'else', 'dependentRequired', 'dependentSchemas',
-    'patternProperties', 'dependencies', 'readOnly', 'writeOnly', 'deprecated',
-    'title', 'contentEncoding', 'contentMediaType',
-    'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'minLength', 'maxLength',
-    'pattern', 'minItems', 'maxItems', 'uniqueItems', 'minProperties', 'maxProperties',
-    'nullable', 'discriminator', 'xml', 'externalDocs'
-  ]);
   const out = {};
   for (const [k, v] of Object.entries(schema)) {
-    if (STRIP_KEYS.has(k)) continue;
+    if (SCHEMA_STRIP_KEYS.has(k)) continue;
     if (k === 'const') {
       out.enum = [v];
       if (!out.type) out.type = typeof v === 'number' ? 'number' : (typeof v === 'boolean' ? 'boolean' : 'string');
@@ -89,10 +90,14 @@ export function sanitizeToolSchema(schema, depth = 0, defs = null) {
   return out;
 }
 
+const NORMALIZED_TOOLS_CACHE = new WeakMap();
+
 export function normalizeInputTools(rawTools) {
   if (!Array.isArray(rawTools) || !rawTools.length) {
     return { tools: [], forwardMap: new Map(), reverseMap: new Map(), allowedNames: new Set(), normalizedLookup: new Map() };
   }
+  const cached = NORMALIZED_TOOLS_CACHE.get(rawTools);
+  if (cached) return cached;
   const flat = [];
   for (const t of rawTools) {
     if (!t || typeof t !== 'object') continue;
@@ -141,12 +146,15 @@ export function normalizeInputTools(rawTools) {
       }
     });
   }
-  return { tools, forwardMap, reverseMap, allowedNames, normalizedLookup };
+  const result = { tools, forwardMap, reverseMap, allowedNames, normalizedLookup };
+  NORMALIZED_TOOLS_CACHE.set(rawTools, result);
+  return result;
 }
 
 /**
  * Selects up to `maxTools` tools while preserving core IDE/coding tools,
  * tools referenced in conversation history, and tools matching recent user intent.
+ * Works on both raw OpenAI/Anthropic tool objects and normalized tools.
  */
 export function selectToolsForProvider(tools, messages = [], maxTools = 128) {
   if (!Array.isArray(tools) || !maxTools || tools.length <= maxTools) return tools;
@@ -162,33 +170,66 @@ export function selectToolsForProvider(tools, messages = [], maxTools = 128) {
       }
     }
   }
+  const tokRe = /[a-z0-9_-]{3,}/g;
+  const subRe = /[a-z0-9]{3,}/g;
   for (const m of msgs.slice(-6)) {
-    const txt = typeof m?.content === 'string'
+    const rawTxt = typeof m?.content === 'string'
       ? m.content
       : (Array.isArray(m?.content) ? m.content.map(p => (typeof p?.text === 'string' ? p.text : '')).join(' ') : '');
-    for (const w of txt.toLowerCase().split(/[^a-z0-9_-]+/)) {
-      if (w.length >= 3) recentTokens.add(w);
-      for (const sub of w.split(/[_-]+/)) {
-        if (sub.length >= 3) recentTokens.add(sub);
+    if (!rawTxt) continue;
+    const txt = (rawTxt.length > 2000 ? rawTxt.slice(-2000) : rawTxt).toLowerCase();
+    tokRe.lastIndex = 0;
+    let match;
+    while ((match = tokRe.exec(txt)) !== null) {
+      const w = match[0];
+      recentTokens.add(w);
+      if (w.includes('_') || w.includes('-')) {
+        subRe.lastIndex = 0;
+        let sm;
+        while ((sm = subRe.exec(w)) !== null) recentTokens.add(sm[0]);
       }
     }
   }
-  const scored = tools.map((t, idx) => {
-    const name = String(t?.function?.name || '');
+  const hasRecent = recentTokens.size > 0;
+  // 4-tier bucketed selection preserves exact score ordering while skipping
+  // sort on unboosted tail items: >200 (boosted/core+match), ==200 (core),
+  // 1..199 (MCP partial match), 0 (remaining MCP).
+  const tierHigh = [];
+  const tierCore = [];
+  const tierMid = [];
+  const tierZero = [];
+  for (let idx = 0; idx < tools.length; idx++) {
+    const t = tools[idx];
+    const name = String(t?.function?.name || t?.name || '');
     const lower = name.toLowerCase();
     let score = 0;
     if (usedNames.has(name)) score += 1000;
-    if (recentTokens.has(lower)) score += 500;
-    // Built-in core coding tools typically have short names without extension_/mcp_ prefixes
-    if (!/^(extension_|mcp_)/.test(lower)) score += 200;
-    for (const tok of lower.split(/[_-]+/)) {
-      if (tok.length >= 3 && recentTokens.has(tok)) score += 50;
+    if (hasRecent && recentTokens.has(lower)) score += 500;
+    const isBuiltIn = !lower.startsWith('extension_') && !lower.startsWith('mcp_');
+    if (isBuiltIn) score += 200;
+    if (hasRecent) {
+      let start = 0;
+      for (let i = 0; i <= lower.length; i++) {
+        if (i === lower.length || lower.charCodeAt(i) === 95 || lower.charCodeAt(i) === 45) {
+          if (i - start >= 3 && recentTokens.has(lower.slice(start, i))) score += 50;
+          start = i + 1;
+        }
+      }
     }
-    return { t, idx, score };
-  });
-  scored.sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
-  const picked = scored.slice(0, maxTools).sort((a, b) => a.idx - b.idx).map(x => x.t);
-  return picked;
+    if (score > 200) tierHigh.push({ t, idx, score });
+    else if (score === 200) tierCore.push({ t, idx });
+    else if (score > 0) tierMid.push({ t, idx, score });
+    else if (tierZero.length < maxTools) tierZero.push({ t, idx });
+  }
+  if (tierHigh.length > 1) tierHigh.sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
+  const picked = [];
+  for (let i = 0; i < tierHigh.length && picked.length < maxTools; i++) picked.push(tierHigh[i]);
+  for (let i = 0; i < tierCore.length && picked.length < maxTools; i++) picked.push(tierCore[i]);
+  if (picked.length < maxTools && tierMid.length > 1) tierMid.sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
+  for (let i = 0; i < tierMid.length && picked.length < maxTools; i++) picked.push(tierMid[i]);
+  for (let i = 0; i < tierZero.length && picked.length < maxTools; i++) picked.push(tierZero[i]);
+  if (picked.length > 1) picked.sort((a, b) => a.idx - b.idx);
+  return picked.map(x => x.t);
 }
 
 /**
@@ -805,7 +846,7 @@ function geminiToOpenAIResponse(gem, model, reverseMap = null) {
   };
 }
 
-async function readWithKeepalive(reader, readState, encoder, controller, idleLimitMs = 55000) {
+async function readWithKeepalive(reader, readState, encoder, controller, idleLimitMs = 30000) {
   let silentMs = 0;
   while (true) {
     if (!readState.pending) readState.pending = reader.read();
@@ -1431,6 +1472,7 @@ async function verifyAndNormalizeSSEStream(upstreamReadable, model, providerName
         controller.close();
       } catch (err) {
         if (!state.finished) {
+          state.finished = true;
           const errChunk = {
             id: state.id,
             object: 'chat.completion.chunk',
@@ -1827,7 +1869,15 @@ export async function callPuterChat({ model, key, payload, signal, toolCtx = nul
 export async function callChatProvider({ env, provider, model, key, payload, signal }) {
   const meta = getProviderMeta(provider);
   if (!meta) throw new Error(`Unknown provider: ${provider}`);
-  const toolCtx = normalizeInputTools(payload.tools);
+  const baseCap = Number(payload?._adaptiveToolCap) > 0 ? Math.min(64, Number(payload._adaptiveToolCap)) : 64;
+  const effectiveCap = meta.protocol === 'gemini'
+    ? baseCap
+    : (Number(meta?.maxTools) > 0 ? Number(meta.maxTools) : baseCap);
+  const polyfillCap = (!meta.supportsTools || payload._polyfillTools) ? Math.min(effectiveCap, 60) : effectiveCap;
+  const rawTools = Array.isArray(payload.tools) && payload.tools.length > polyfillCap && !payload.tools.some(t => Array.isArray(t?.functionDeclarations))
+    ? selectToolsForProvider(payload.tools, payload.messages, polyfillCap)
+    : payload.tools;
+  const toolCtx = normalizeInputTools(rawTools);
   const hasTools = toolCtx.tools.length > 0;
   const sseOpts = {
     hasTools,
