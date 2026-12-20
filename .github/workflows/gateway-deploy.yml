@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - 'gateway/src/**'
+      - 'gateway/migrations/**'
+      - 'gateway/scripts/**'
+      - 'gateway/package.json'
       - 'gateway/wrangler.jsonc.example'
       - '.github/workflows/gateway-deploy.yml'
   workflow_dispatch:
@@ -29,6 +32,7 @@ jobs:
         run: |
           for f in src/*.js; do node --check "$f"; done
           npm run test:unit
+          node scripts/test-free-only-policy.mjs
 
       - name: Generate wrangler.jsonc from existing account resources
         env:
@@ -91,6 +95,17 @@ jobs:
           console.log('Generated wrangler.jsonc (KV + D1 resolved, secrets preserved)');
           EOF
 
+      - name: Apply D1 migrations to ai-gateway-soul
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_KEY: ${{ secrets.CLOUDFLARE_API_KEY }}
+          CLOUDFLARE_EMAIL: ${{ secrets.CLOUDFLARE_EMAIL }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        # Migrations were manual-only, so a fresh DB silently dropped gw_logs /
+        # gw_rate_buckets. --force skips the confirm prompt in CI; re-applying
+        # 0001_init.sql is idempotent (CREATE TABLE/INDEX IF NOT EXISTS).
+        run: npx --yes wrangler@4 d1 migrations apply ai-gateway-soul --config wrangler.jsonc --remote --force
+
       - name: Deploy ai-gateway Worker via Wrangler (preserves existing secrets)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -100,11 +115,24 @@ jobs:
         run: npx --yes wrangler@4 deploy --config wrangler.jsonc
 
       - name: Smoke test /health endpoint
+        env:
+          # Override via the GATEWAY_HEALTH_URL repo variable to probe another
+          # deployment; defaults to production.
+          GATEWAY_HEALTH_URL: ${{ vars.GATEWAY_HEALTH_URL }}
         run: |
-          sleep 5
-          curl -fsSL "https://ai-gateway.shashikantkashyap900.workers.dev/health" | node -e "
-          let s = ''; process.stdin.on('data', d => s += d); process.stdin.on('end', () => {
-            const j = JSON.parse(s);
-            if (!j.ok) { console.error('Health check failed:', s); process.exit(1); }
-            console.log('Live /health OK:', j.bindings);
-          });"
+          URL="${GATEWAY_HEALTH_URL:-https://ai-gateway.shashikantkashyap900.workers.dev/health}"
+          for attempt in 1 2 3 4 5; do
+            if body=$(curl -fsSL --max-time 20 "$URL") && echo "$body" | node -e "
+            let s = ''; process.stdin.on('data', d => s += d); process.stdin.on('end', () => {
+              const j = JSON.parse(s);
+              if (!j.ok) { console.error('Health check failed:', s); process.exit(1); }
+              console.log('Live /health OK:', j.bindings);
+            });"; then
+              echo "Health check passed on attempt $attempt: $URL"
+              exit 0
+            fi
+            echo "Health check attempt $attempt/5 failed: ${body:-no response}"
+            [ "$attempt" -lt 5 ] && sleep $((attempt * 3))
+          done
+          echo "::error::Health check never passed after 5 attempts: $URL"
+          exit 1

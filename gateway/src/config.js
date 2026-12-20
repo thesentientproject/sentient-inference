@@ -8,7 +8,8 @@ export const FREE_ONLY_PRINCIPLE = Object.freeze({
   immutable: true,
   name: '100% Free AI for Free Use',
   policy: 'Constant and never-changing principle: route and expose ONLY verified free models. Block paid-only or card-required providers and hide all paid, premium, or unsubscribed models when no active free tier or valid free key is found.',
-  blockedPaidProviders: ['puter', 'sail', 'blockrun'],
+  // Paid-only providers: blocked outright, keys or no keys (free-only policy).
+  blockedPaidProviders: ['puter', 'sail', 'blockrun', 'together', 'hyperbolic', 'mistral', 'huggingface'],
   requireFreeTagProviders: ['openrouter', 'xkiro', 'routeway', 'kenari', 'lucidity', 'orcarouter', 'bazaarlink'],
   hideUnsubscribedProviders: true
 });
@@ -69,6 +70,10 @@ export function isFreeOnlyBlockedCandidate(provider, model = '') {
   const m = String(model || '').trim().toLowerCase();
   if (!p) return true;
   if (FREE_ONLY_PRINCIPLE.blockedPaidProviders.includes(p)) return true;
+  // Custom providers are untrusted until an admin explicitly opts in with
+  // freeTier:true on creation — freeTier is never auto-assigned (state.js).
+  const custom = CUSTOM_PROVIDER_REGISTRY[p];
+  if (custom && custom.freeTier !== true) return true;
   if (p === 'openrouter' && m && m !== 'openrouter/free' && !m.endsWith(':free')) return true;
   if (FREE_SUFFIX_ONLY_PROVIDERS.has(p) && m && !m.endsWith(':free') && !m.endsWith('-free') && !m.endsWith('/free')) return true;
   if (p === 'opencode' && m && !OPENCODE_FREE_MODELS.has(m) && !m.endsWith('-free') && !m.endsWith(':free')) return true;

@@ -608,11 +608,14 @@ export function resolveCandidates(requestedModel, forcedGroup = null, intent = n
     const enabledBase = disabledSet.size ? base.filter(c => !disabledSet.has(c.provider)) : base;
     const activeBase = enabledBase.length ? enabledBase : base;
 
+    // Free-only policy applies to every pool, including the intent-less and
+    // all-filtered fallbacks: a blocked candidate must never sneak back in.
+    const notBlocked = c => !isFreeOnlyBlockedCandidate(c.provider, c.model) && !isModelDead(c.provider, c.model);
     const filtered = intent
       ? activeBase.filter(c => candidateMatchesIntent(c, intent))
-      : activeBase.filter(c => !isModelDead(c.provider, c.model));
+      : activeBase.filter(notBlocked);
 
-    const finalPool = filtered.length ? filtered : activeBase.filter(c => !isModelDead(c.provider, c.model));
+    const finalPool = filtered.length ? filtered : activeBase.filter(notBlocked);
 
     // Adaptive sort controlled by Server Manager, Warm-Baton headroom, and Dynamic Evolution Registry
     const rMode = mgr.routingMode || 'adaptive';

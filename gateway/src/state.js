@@ -1018,8 +1018,8 @@ export async function upsertCustomProvider(env, spec = {}) {
   if (!id || id.length < 2 || id.length > 32) {
     throw new Error('Provider id must be 2–32 lowercase alphanumeric/hyphen/underscore chars');
   }
-  if (id === 'puter') {
-    throw new Error(`Blocked by ${FREE_ONLY_PRINCIPLE.name}: paid user-pays providers are not allowed`);
+  if (FREE_ONLY_PRINCIPLE.blockedPaidProviders.includes(id)) {
+    throw new Error(`Blocked by ${FREE_ONLY_PRINCIPLE.name}: paid providers are not allowed`);
   }
   const baseUrl = String(spec.baseUrl || '').trim().replace(/\/+$/, '');
   if (!/^https:\/\/[a-z0-9.-]+/i.test(baseUrl)) {
@@ -1036,7 +1036,9 @@ export async function upsertCustomProvider(env, spec = {}) {
     supportsTools: spec.supportsTools !== false,
     supportsReasoningEffort: Boolean(spec.supportsReasoningEffort),
     timeoutMs: Math.min(60000, Math.max(3000, Number(spec.timeoutMs) || 20000)),
-    freeTier: true,
+    // Free-only policy: freeTier is an explicit admin opt-in flag, never
+    // auto-assigned — untrusted customs are blocked in isFreeOnlyBlockedCandidate.
+    freeTier: spec.freeTier === true,
     custom: true,
     createdAt: customProvidersMap[id]?.createdAt || new Date().toISOString(),
     updatedAt: new Date().toISOString()
