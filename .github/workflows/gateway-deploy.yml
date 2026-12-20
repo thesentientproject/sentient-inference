@@ -33,14 +33,21 @@ jobs:
       - name: Generate wrangler.jsonc from existing account resources
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_KEY: ${{ secrets.CLOUDFLARE_API_KEY }}
+          CLOUDFLARE_EMAIL: ${{ secrets.CLOUDFLARE_EMAIL }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           node - <<'EOF'
           import { readFileSync, writeFileSync } from 'node:fs';
           const acct = process.env.CLOUDFLARE_ACCOUNT_ID;
           const tok = process.env.CLOUDFLARE_API_TOKEN;
-          if (!acct || !tok) throw new Error('Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN');
-          const hdrs = { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' };
+          const key = process.env.CLOUDFLARE_API_KEY;
+          const email = process.env.CLOUDFLARE_EMAIL;
+          if (!acct) throw new Error('Missing CLOUDFLARE_ACCOUNT_ID');
+          const hdrs = { 'Content-Type': 'application/json' };
+          if (tok) hdrs['Authorization'] = `Bearer ${tok}`;
+          else if (key && email) { hdrs['X-Auth-Email'] = email; hdrs['X-Auth-Key'] = key; }
+          else throw new Error('Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_API_KEY+CLOUDFLARE_EMAIL');
           const base = `https://api.cloudflare.com/client/v4/accounts/${acct}`;
 
           async function cf(path, init = {}) {
@@ -87,6 +94,8 @@ jobs:
       - name: Deploy ai-gateway Worker via Wrangler (preserves existing secrets)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_KEY: ${{ secrets.CLOUDFLARE_API_KEY }}
+          CLOUDFLARE_EMAIL: ${{ secrets.CLOUDFLARE_EMAIL }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npx --yes wrangler@4 deploy --config wrangler.jsonc
 
