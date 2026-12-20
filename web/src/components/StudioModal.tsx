@@ -335,7 +335,7 @@ export function StudioModal({
                   <input
                     value={draftUrl}
                     onChange={(e) => setDraftUrl(e.target.value)}
-                    placeholder="https://ai-gateway.shashikantkashyap900.workers.dev"
+                    placeholder="https://your-gateway.workers.dev"
                     className="w-full px-3 py-2 rounded-xl border outline-none"
                     style={{ background: "var(--surface)", borderColor: "var(--border)" }}
                   />

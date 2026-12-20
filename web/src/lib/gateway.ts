@@ -11,6 +11,7 @@ import {
 } from "../types";
 
 export const DEFAULT_GATEWAY_URL =
+  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_GATEWAY_URL?.trim() ||
   "https://ai-gateway.shashikantkashyap900.workers.dev";
 
 export const THEMES: ThemeOption[] = [
