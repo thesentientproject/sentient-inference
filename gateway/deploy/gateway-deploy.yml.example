@@ -1,0 +1,77 @@
+name: Deploy AI Gateway Worker to Cloudflare
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'gateway/src/**'
+      - 'gateway/wrangler.jsonc.example'
+      - '.github/workflows/gateway-deploy.yml'
+  workflow_dispatch:
+
+defaults:
+  run:
+    working-directory: gateway
+
+jobs:
+  test-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run unit tests & syntax checks
+        run: |
+          for f in src/*.js; do node --check "$f"; done
+          npm run test:unit
+
+      - name: Generate wrangler.jsonc from existing account resources
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node - <<'EOF'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const acct = process.env.CLOUDFLARE_ACCOUNT_ID;
+          const tok = process.env.CLOUDFLARE_API_TOKEN;
+          if (!acct || !tok) throw new Error('Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN');
+          const hdrs = { Authorization: `Bearer ${tok}` };
+
+          const kvRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${acct}/storage/kv/namespaces?per_page=100`, { headers: hdrs });
+          const kvJson = await kvRes.json();
+          const kvId = (kvJson.result || []).find(n => n.title === 'ai-gateway-state')?.id;
+          if (!kvId) throw new Error('KV namespace "ai-gateway-state" not found');
+
+          const d1Res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${acct}/d1/database?per_page=100`, { headers: hdrs });
+          const d1Json = await d1Res.json();
+          const d1Id = (d1Json.result || []).find(d => d.name === 'ai-gateway-soul')?.uuid;
+          if (!d1Id) throw new Error('D1 database "ai-gateway-soul" not found');
+
+          const tpl = readFileSync('wrangler.jsonc.example', 'utf8');
+          const cfg = tpl
+            .replace('REPLACE_WITH_YOUR_KV_NAMESPACE_ID', kvId)
+            .replace('REPLACE_WITH_YOUR_D1_DATABASE_ID', d1Id);
+          writeFileSync('wrangler.jsonc', cfg, 'utf8');
+          console.log('Generated wrangler.jsonc (KV + D1 resolved, secrets preserved)');
+          EOF
+
+      - name: Deploy ai-gateway Worker via Wrangler (preserves existing secrets)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4 deploy --config wrangler.jsonc
+
+      - name: Smoke test /health endpoint
+        run: |
+          sleep 5
+          curl -fsSL "https://ai-gateway.shashikantkashyap900.workers.dev/health" | node -e "
+          let s = ''; process.stdin.on('data', d => s += d); process.stdin.on('end', () => {
+            const j = JSON.parse(s);
+            if (!j.ok) { console.error('Health check failed:', s); process.exit(1); }
+            console.log('Live /health OK:', j.bindings);
+          });"
