@@ -465,14 +465,7 @@ async function executeAgentTool(env, ctx, name, args, remoteToolMap, toolCtx = {
     const limit = Math.max(1, Math.min(20, Number(args?.limit || 5) || 5));
     let out;
     try { out = await webSearch(query, { limit }, env); } catch { out = { query, results: [], count: 0, error: 'Built-in websearch failed' }; }
-    if (out?.results?.length) return JSON.stringify(out);
-    const remoteOut = await tryRemoteMcpTools(
-      remoteToolMap,
-      ['websearch', 'search', 'web_search', 'ask', 'query', 'research'],
-      remote => remoteSearchArgs(remote, query, limit),
-      env
-    );
-    if (remoteOut) return remoteOut;
+    // Free built-in search only; no paid remote websearch MCP fallback.
     return JSON.stringify(out || { query, results: [], count: 0 });
   }
   if (name === 'web_fetch') {

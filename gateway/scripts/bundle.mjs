@@ -40,6 +40,7 @@ const MODULES = [
   'dashboard.js',
   'semcache.js',
   'memory.js',
+  'memory_manager.js',
   'worker.js'
 ];
 
