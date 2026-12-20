@@ -43,7 +43,7 @@ import { buildRepoMap } from './repomap.js';
 const MCP_TOOLS = [
   {
     name: 'websearch',
-    description: 'Free keyless web search (no paid API / no HTTP 402). Queries SearXNG (env.SEARXNG_URL) + GitHub + DuckDuckGo + Microsoft Bing (keyless Bing results, or Bing Web Search API v7 with env.BING_SEARCH_API_KEY); returns { query, results: normalized { title, url, snippet, source }[], sourcesTried, count }. Use when a web-search tool is unavailable.',
+    description: 'Free keyless web search only (no paid API / no HTTP 402). Queries SearXNG (env.SEARXNG_URL) + GitHub + DuckDuckGo + keyless Microsoft Bing HTML results; returns { query, results: normalized { title, url, snippet, source }[], sourcesTried, count }. Use when a web-search tool is unavailable.',
     inputSchema: {
       type: 'object',
       properties: {

@@ -13,6 +13,9 @@ import {
   TTS_CANDIDATES
 } from './config.js';
 import { isSlotResting, isModelSlotExhausted, getSlotReqToday, getQuotaSnapshot, getKeyRpmLimit, setKeyRpmLimit, predictKeyExhaustion, getPredictedExhaustions, getUsageAnalytics, getProviderHealthReport, checkExhaustionAlerts, getAlertHistory, recordAnalytics, getAnalyticsHistory, setProviderBudget, recordBudgetUsage, getBudgetStatus, shouldDowngradeModel, setGlobalDailyBudget, getBudgetAlerts , kvWriteMaybe, noteKvRead } from './quota.js';
+import { hasD1, insertGatewayLog, checkD1RateLimit } from './store/d1.js';
+import { constantTimeStrEq } from './core/auth.js';
+export { constantTimeStrEq };
 
 const cooldowns = new Map();
 const rrCursor = new Map();
@@ -471,17 +474,26 @@ export async function runServerEvolutionCycle(env, { autoPromote = true } = {}) 
     pendingProposals: evolutionState.staging.filter(p => p.status === 'pending').length
   };
 
-  if (promoted.length || quarantined.length || !evolutionState.history.length) {
+  const changed = promoted.length > 0 || quarantined.length > 0;
+  if (changed || !evolutionState.history.length) {
     evolutionState.history.unshift({ ...prevSnapshot, summary });
     if (evolutionState.history.length > 15) evolutionState.history.length = 15;
+    evolutionState.epoch = (evolutionState.epoch || 1) + 1;
+  }
+  // Cap staging proposals so stale items cannot accumulate forever in KV
+  if (Array.isArray(evolutionState.staging) && evolutionState.staging.length > 10) {
+    const pending = evolutionState.staging.filter(p => p.status === 'pending').slice(0, 10);
+    const resolved = evolutionState.staging.filter(p => p.status !== 'pending').slice(0, Math.max(0, 10 - pending.length));
+    evolutionState.staging = [...pending, ...resolved];
   }
 
-  evolutionState.epoch = (evolutionState.epoch || 1) + 1;
   evolutionState.lastEvolvedAt = summary.at;
   evolutionState.lastDigest = summary;
 
-  await persistEvolutionKV(env);
-  return { ok: true, epoch: evolutionState.epoch, summary, snapshot: getEvolutionSnapshot() };
+  if (changed || !evolutionState.history.length || !prevSnapshot.at) {
+    await persistEvolutionKV(env);
+  }
+  return { ok: true, epoch: evolutionState.epoch, changed, summary, snapshot: getEvolutionSnapshot() };
 }
 
 export async function stageEvolutionProposal(env, proposal) {
@@ -1421,7 +1433,22 @@ export function recordDebugLog(entry, env = null) {
     detail: entry?.detail ? String(entry.detail).slice(0, 400) : null
   };
   debugLogsRing.unshift(item);
-  if (debugLogsRing.length > 80) debugLogsRing.length = 80;
+  // Keep recent errors pinned so noisy info entries cannot evict real failures
+  if (debugLogsRing.length > 80) {
+    const errors = debugLogsRing.filter(x => x.level === 'error' || x.level === 'warn').slice(0, 40);
+    const infos = debugLogsRing.filter(x => x.level !== 'error' && x.level !== 'warn').slice(0, 80 - errors.length);
+    debugLogsRing.length = 0;
+    debugLogsRing.push(...[...errors, ...infos].sort((a, b) => Date.parse(b.ts || 0) - Date.parse(a.ts || 0)));
+  }
+
+  if (item.level === 'error' || item.level === 'warn') {
+    try { console.log(JSON.stringify({ event: 'gateway_log', ...item })); } catch {}
+  }
+
+  // Dual-write into D1 gw_logs when bound (persistent, queryable, no 50-slot cap)
+  if (hasD1(env)) {
+    insertGatewayLog(env, item).catch(() => {});
+  }
 
   if (env?.GATEWAY_KV && (item.level === 'error' || Date.now() - lastLogsFlushAt > 120_000)) {
     if (Date.now() - lastLogsFlushAt > 60_000) {
@@ -1712,13 +1739,6 @@ export function stopABTest(testId) {
   return test;
 }
 
-function constantTimeStrEq(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-
 export async function verifyClientToken(candidate, env) {
   const master = env?.GATEWAY_TOKEN;
   if (!master || !candidate) return { ok: false };
@@ -1749,6 +1769,14 @@ export async function verifyClientToken(candidate, env) {
 
   const rpm = Number(matched.rpmLimit || 60);
   if (rpm > 0) {
+    // Prefer atomic cross-isolate D1 rate limiting when SOUL_DB is bound
+    if (hasD1(env)) {
+      const rl = await checkD1RateLimit(env, `tok:${matched.id}`, rpm);
+      if (!rl.degraded) {
+        if (!rl.ok) return { ok: false, rateLimited: true, rpm };
+        return { ok: true, isAdmin: false, id: matched.id, label: matched.label, allowedGroups: matched.allowedGroups || null, profileId: matched.profileId || null };
+      }
+    }
     const now = Date.now();
     const b = tokenRateBuckets.get(matched.id) || { windowStart: now, count: 0 };
     if (now - b.windowStart > 60_000) {

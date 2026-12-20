@@ -1,170 +1,669 @@
 export function renderDashboardHTML(initialTab = 'chat') {
   const startChat = initialTab !== 'studio';
   return `<!DOCTYPE html>
-<html lang="en" data-theme="aurora">
+<html lang="en" data-theme="obsidian">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#080c17">
+<meta name="theme-color" content="#09090b">
 <link rel="icon" type="image/png" href="https://thesentientproject.github.io/assets/favicon.png">
 <link rel="apple-touch-icon" href="https://thesentientproject.github.io/assets/avatar-dark.png">
 <link rel="manifest" href="/manifest.webmanifest">
-<title>Sentient AI — Unified Gateway &amp; Cloud Control Studio</title>
+<title>Sentient Gateway — Console &amp; Studio</title>
 <style>
-  :root, html[data-theme="aurora"] {
-    --bg: #070b15; --bg-glow: radial-gradient(circle at 18% 8%, rgba(243,128,32,.14), transparent 45%), radial-gradient(circle at 86% 12%, rgba(124,58,237,.16), transparent 48%);
-    --panel: #0d1425; --card: rgba(18, 26, 48, 0.88); --surface: #141d35; --surface-2: #0a1020; --surface-hover: #1b2747;
-    --code-bg: #060a14; --topbar-bg: rgba(13,20,37,.84); --border: rgba(148,163,184,.2);
-    --text: #eef2ff; --heading: #ffffff; --muted: #93a3cc;
-    --accent: #f38020; --accent2: #7c3aed; --accent-ink: #111111;
-    --user-bubble: linear-gradient(135deg, #2563eb, #4f46e5); --user-ink: #ffffff;
-    --ok: #22c55e; --bad: #ef4444; --shadow: 0 10px 30px rgba(0,0,0,.35);
+  /* ========== DESIGN TOKENS (Linear / Vercel / Raycast Technical Studio) ========== */
+  :root, html[data-theme="obsidian"] {
+    color-scheme: dark;
+    --bg: #09090b;
+    --sidebar: #0c0c0f;
+    --panel: #111114;
+    --card: #111114;
+    --surface: #18181b;
+    --surface-2: #141417;
+    --surface-hover: #222226;
+    --code-bg: #09090b;
+    --topbar-bg: rgba(9, 9, 11, 0.86);
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --text: #f4f4f5;
+    --text-soft: #d4d4d8;
+    --heading: #fafafa;
+    --muted: #8a8a93;
+    --accent: #f38020;
+    --accent-hover: #ff943b;
+    --accent-soft: rgba(243, 128, 32, 0.12);
+    --accent-ink: #120902;
+    --btn-primary-bg: #fafafa;
+    --btn-primary-ink: #09090b;
+    --btn-primary-hover: #e4e4e7;
+    --user-bubble: #1c1c20;
+    --user-ink: #fafafa;
+    --ok: #34d399;
+    --ok-soft: rgba(52, 211, 153, 0.12);
+    --warn: #fbbf24;
+    --warn-soft: rgba(251, 191, 36, 0.12);
+    --bad: #f87171;
+    --bad-soft: rgba(248, 113, 113, 0.12);
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.28);
   }
-  html[data-theme="cyber"] {
-    --bg: #04070e; --bg-glow: radial-gradient(circle at 20% 0%, rgba(6,182,212,.18), transparent 45%), radial-gradient(circle at 85% 90%, rgba(236,72,153,.14), transparent 45%);
-    --panel: #080f1e; --card: rgba(11, 18, 34, 0.9); --surface: #0f1b33; --surface-2: #060b16; --surface-hover: #15284a;
-    --code-bg: #03060c; --topbar-bg: rgba(8,15,30,.86); --border: rgba(34,211,238,.24);
-    --text: #e0f7ff; --heading: #ffffff; --muted: #7cb3c9;
-    --accent: #06b6d4; --accent2: #ec4899; --accent-ink: #041017;
-    --user-bubble: linear-gradient(135deg, #0891b2, #6366f1); --user-ink: #ffffff;
-    --ok: #22c55e; --bad: #f43f5e; --shadow: 0 10px 32px rgba(0,0,0,.45);
+  html[data-theme="slate"] {
+    color-scheme: dark;
+    --bg: #0b1120;
+    --sidebar: #0e1526;
+    --panel: #11192c;
+    --card: #11192c;
+    --surface: #182238;
+    --surface-2: #141c30;
+    --surface-hover: #212e49;
+    --code-bg: #080d18;
+    --topbar-bg: rgba(11, 17, 32, 0.86);
+    --border: rgba(226, 232, 240, 0.08);
+    --border-strong: rgba(226, 232, 240, 0.16);
+    --text: #f1f5f9;
+    --text-soft: #cbd5e1;
+    --heading: #f8fafc;
+    --muted: #8492a6;
+    --accent: #38bdf8;
+    --accent-hover: #7dd3fc;
+    --accent-soft: rgba(56, 189, 248, 0.12);
+    --accent-ink: #04131c;
+    --btn-primary-bg: #f1f5f9;
+    --btn-primary-ink: #0b1120;
+    --btn-primary-hover: #e2e8f0;
+    --user-bubble: #1b253b;
+    --user-ink: #f8fafc;
+    --ok: #34d399;
+    --ok-soft: rgba(52, 211, 153, 0.12);
+    --warn: #fbbf24;
+    --warn-soft: rgba(251, 191, 36, 0.12);
+    --bad: #f87171;
+    --bad-soft: rgba(248, 113, 113, 0.12);
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.3);
   }
-  html[data-theme="sakura"] {
-    --bg: #0f0815; --bg-glow: radial-gradient(circle at 18% 12%, rgba(244,114,182,.18), transparent 48%), radial-gradient(circle at 84% 8%, rgba(167,139,250,.15), transparent 44%);
-    --panel: #170e21; --card: rgba(28, 17, 40, 0.88); --surface: #251736; --surface-2: #120b1a; --surface-hover: #33204a;
-    --code-bg: #0b0610; --topbar-bg: rgba(23,14,33,.86); --border: rgba(244,114,182,.24);
-    --text: #fdf2f8; --heading: #ffffff; --muted: #caa3c7;
-    --accent: #f472b6; --accent2: #a78bfa; --accent-ink: #1a0714;
-    --user-bubble: linear-gradient(135deg, #ec4899, #8b5cf6); --user-ink: #ffffff;
-    --ok: #34d399; --bad: #fb7185; --shadow: 0 10px 30px rgba(0,0,0,.38);
-  }
-  html[data-theme="emerald"] {
-    --bg: #040d0b; --bg-glow: radial-gradient(circle at 15% 10%, rgba(16,185,129,.16), transparent 46%), radial-gradient(circle at 85% 20%, rgba(56,189,248,.12), transparent 46%);
-    --panel: #071612; --card: rgba(11, 29, 24, 0.9); --surface: #102a23; --surface-2: #06120f; --surface-hover: #173c32;
-    --code-bg: #030a08; --topbar-bg: rgba(7,22,18,.86); --border: rgba(52,211,153,.22);
-    --text: #ecfdf5; --heading: #ffffff; --muted: #82baa7;
-    --accent: #10b981; --accent2: #38bdf8; --accent-ink: #03150e;
-    --user-bubble: linear-gradient(135deg, #059669, #0284c7); --user-ink: #ffffff;
-    --ok: #34d399; --bad: #f87171; --shadow: 0 10px 30px rgba(0,0,0,.4);
+  html[data-theme="warm"] {
+    color-scheme: dark;
+    --bg: #141312;
+    --sidebar: #11100f;
+    --panel: #1b1a18;
+    --card: #1b1a18;
+    --surface: #242220;
+    --surface-2: #1f1e1c;
+    --surface-hover: #2d2a27;
+    --code-bg: #0c0c0b;
+    --topbar-bg: rgba(20, 19, 18, 0.88);
+    --border: rgba(255, 250, 240, 0.08);
+    --border-strong: rgba(255, 250, 240, 0.16);
+    --text: #f4f2ee;
+    --text-soft: #cdc8bf;
+    --heading: #faf9f6;
+    --muted: #928c82;
+    --accent: #d97757;
+    --accent-hover: #e58868;
+    --accent-soft: rgba(217, 119, 87, 0.14);
+    --accent-ink: #120b08;
+    --btn-primary-bg: #d97757;
+    --btn-primary-ink: #120b08;
+    --btn-primary-hover: #e58868;
+    --user-bubble: #262421;
+    --user-ink: #faf9f6;
+    --ok: #34d399;
+    --ok-soft: rgba(52, 211, 153, 0.12);
+    --warn: #fbbf24;
+    --warn-soft: rgba(251, 191, 36, 0.12);
+    --bad: #f87171;
+    --bad-soft: rgba(248, 113, 113, 0.12);
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.28);
   }
   html[data-theme="daylight"] {
-    --bg: #f3f6fc; --bg-glow: radial-gradient(circle at 18% 8%, rgba(79,70,229,.08), transparent 45%), radial-gradient(circle at 85% 10%, rgba(243,128,32,.08), transparent 45%);
-    --panel: #ffffff; --card: rgba(255, 255, 255, 0.92); --surface: #edf2fb; --surface-2: #f8fafd; --surface-hover: #e2e9f7;
-    --code-bg: #0f172a; --topbar-bg: rgba(255,255,255,.88); --border: rgba(15,23,42,.12);
-    --text: #0f172a; --heading: #090d16; --muted: #556482;
-    --accent: #4f46e5; --accent2: #f38020; --accent-ink: #ffffff;
-    --user-bubble: linear-gradient(135deg, #4f46e5, #2563eb); --user-ink: #ffffff;
-    --ok: #16a34a; --bad: #dc2626; --shadow: 0 8px 24px rgba(15,23,42,.08);
+    color-scheme: light;
+    --bg: #fafafa;
+    --sidebar: #f4f4f5;
+    --panel: #ffffff;
+    --card: #ffffff;
+    --surface: #f4f4f5;
+    --surface-2: #f8f8f9;
+    --surface-hover: #e4e4e7;
+    --code-bg: #18181b;
+    --topbar-bg: rgba(250, 250, 250, 0.88);
+    --border: rgba(24, 24, 27, 0.09);
+    --border-strong: rgba(24, 24, 27, 0.18);
+    --text: #18181b;
+    --text-soft: #3f3f46;
+    --heading: #09090b;
+    --muted: #71717a;
+    --accent: #c96442;
+    --accent-hover: #b55434;
+    --accent-soft: rgba(201, 100, 66, 0.1);
+    --accent-ink: #ffffff;
+    --btn-primary-bg: #18181b;
+    --btn-primary-ink: #fafafa;
+    --btn-primary-hover: #27272a;
+    --user-bubble: #f4f4f5;
+    --user-ink: #18181b;
+    --ok: #15803d;
+    --ok-soft: rgba(21, 128, 61, 0.1);
+    --warn: #b45309;
+    --warn-soft: rgba(180, 83, 9, 0.1);
+    --bad: #dc2626;
+    --bad-soft: rgba(220, 38, 38, 0.1);
+    --shadow: 0 1px 2px rgba(24, 24, 27, 0.05), 0 6px 18px rgba(24, 24, 27, 0.05);
   }
-  * { box-sizing: border-box; }
-  html, body { height: 100%; margin: 0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg); background-image: var(--bg-glow); background-attachment: fixed; color: var(--text); line-height: 1.5; -webkit-text-size-adjust: 100%; }
-  .shell { display: flex; height: 100vh; height: 100dvh; overflow: hidden; padding-top: env(safe-area-inset-top); padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
-  .sidebar { width: clamp(240px, 21vw, 290px); background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; flex-shrink: 0; transition: transform .22s ease, margin-left .22s ease; z-index: 40; }
-  body.sb-collapsed .sidebar { margin-left: calc(-1 * clamp(240px, 21vw, 290px)); }
-  .sb-backdrop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.5); backdrop-filter: blur(2px); z-index: 35; }
+
+  /* ========== RESET & BASE ========== */
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    height: 100%;
+    margin: 0;
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
+    font-size: 14px;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-text-size-adjust: 100%;
+  }
+  code, pre, .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  ::selection { background: var(--accent); color: var(--accent-ink); }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; }
+
+  /* ========== SHELL ========== */
+  .shell {
+    display: flex;
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+    padding-top: env(safe-area-inset-top);
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+  .sidebar {
+    width: 260px;
+    background: var(--sidebar);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    transition: transform 0.2s ease, margin-left 0.2s ease;
+    z-index: 40;
+  }
+  body.sb-collapsed .sidebar { margin-left: -260px; }
+  .sb-backdrop { display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.56); z-index: 35; }
   .sb-backdrop.open { display: block; }
-  .sb-head { padding: 14px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .brand { font-weight: 700; font-size: 0.96rem; display: flex; align-items: center; gap: 6px; color: var(--heading); }
-  .sb-list { flex: 1; overflow-y: auto; padding: 10px; }
-  .chat-item { padding: 8px 10px; border-radius: 10px; cursor: pointer; font-size: 0.84rem; color: var(--muted); display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; transition: background .15s; }
-  .chat-item:hover, .chat-item.active { background: var(--surface-hover); color: var(--heading); }
+  .sb-head {
+    height: 52px;
+    padding: 0 12px 0 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .brand {
+    font-weight: 600;
+    font-size: 13.5px;
+    letter-spacing: -0.015em;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--heading);
+  }
+  .brand-mark {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    color: var(--accent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .sb-actions { display: flex; gap: 4px; align-items: center; }
+  .sb-list { flex: 1; overflow-y: auto; padding: 8px; }
+  .chat-item {
+    padding: 7px 9px;
+    border-radius: 7px;
+    cursor: pointer;
+    font-size: 12.5px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 2px;
+    border: 1px solid transparent;
+    transition: background 0.12s, color 0.12s;
+  }
+  .chat-item:hover { background: var(--surface); color: var(--text); }
+  .chat-item.active { background: var(--surface); border-color: var(--border); color: var(--heading); font-weight: 500; }
   .chat-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sb-foot { padding: 10px; padding-bottom: max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border); font-size: 0.78rem; color: var(--muted); }
+  .chat-del {
+    margin: 0;
+    padding: 0 5px;
+    height: 20px;
+    border-radius: 4px;
+    background: transparent;
+    border: 0;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1;
+    opacity: 0.65;
+  }
+  .chat-del:hover { opacity: 1; color: var(--bad); background: var(--bad-soft); }
+  .sb-foot {
+    padding: 10px;
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .sb-quick { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .sb-link { display: block; text-decoration: none; }
+  .sb-link:hover { text-decoration: none; }
+  .sb-conn {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--muted);
+    padding: 4px 2px 0;
+  }
+  .status-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .status-dot.ok { background: var(--ok); }
+  .status-dot.warn { background: var(--warn); }
+  .status-dot.bad { background: var(--bad); }
+
+  /* ========== MAIN & TOPBAR ========== */
   .main { flex: 1; display: flex; flex-direction: column; min-width: 0; height: 100%; overflow: hidden; }
-  .topbar { min-height: 52px; padding: 6px 14px; border-bottom: 1px solid var(--border); background: var(--topbar-bg); backdrop-filter: blur(12px); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; flex-wrap: nowrap; }
-  .nav-tabs { display: flex; gap: 6px; flex-shrink: 0; }
-  .tab-btn { margin: 0; padding: 6px 11px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-size: 0.82rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
-  .tab-btn.active { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: var(--accent-ink); border-color: transparent; }
-  .top-right { display: flex; gap: 6px; align-items: center; min-width: 0; }
-  .top-right select { width: auto; padding: 5px 8px; font-size: 0.78rem; background: var(--surface); }
-  .ui-toast { display: none; padding: 7px 14px; font-size: 0.8rem; background: var(--surface); border-bottom: 1px solid var(--accent); color: var(--heading); text-align: center; }
+  .topbar {
+    height: 52px;
+    padding: 0 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--topbar-bg);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+  .top-left, .top-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .segmented {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    gap: 2px;
+  }
+  .tab-btn {
+    margin: 0;
+    padding: 4px 11px;
+    border-radius: 6px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background 0.12s, color 0.12s;
+  }
+  .tab-btn:hover { color: var(--text); }
+  .tab-btn.active { background: var(--surface-hover); color: var(--heading); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); }
+  .top-right select { width: auto; height: 30px; padding: 0 8px; font-size: 12px; background: var(--surface-2); border-radius: 7px; }
+  .tok-input { width: 148px; height: 30px; padding: 0 9px; font-size: 12px; border-radius: 7px; }
+
+  .ui-toast {
+    display: none;
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 90;
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    font-weight: 500;
+    background: var(--panel);
+    border: 1px solid var(--border-strong);
+    color: var(--heading);
+    box-shadow: var(--shadow);
+  }
   .ui-toast.show { display: block; }
+
+  /* ========== CONTROLS & BUTTONS ========== */
+  label { display: block; font-size: 12px; font-weight: 500; color: var(--muted); margin: 12px 0 5px; }
+  label.check {
+    margin: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 400;
+    color: var(--text-soft);
+    padding: 5px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    cursor: pointer;
+    user-select: none;
+  }
+  label.check:hover { border-color: var(--border-strong); color: var(--text); }
+  label.check input[type="checkbox"] { width: 13px; height: 13px; margin: 0; accent-color: var(--accent); }
+  input, select, textarea {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    transition: border-color 0.12s;
+  }
+  input:focus, select:focus, textarea:focus { border-color: var(--border-strong); outline: none; }
+  textarea { min-height: 82px; resize: vertical; line-height: 1.5; }
+  button {
+    margin-top: 10px;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    background: var(--btn-primary-bg);
+    color: var(--btn-primary-ink);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    white-space: nowrap;
+    transition: background 0.12s, border-color 0.12s, color 0.12s;
+  }
+  button:hover { background: var(--btn-primary-hover); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  button.sec {
+    background: var(--surface);
+    color: var(--text-soft);
+    border-color: var(--border);
+  }
+  button.sec:hover { background: var(--surface-hover); color: var(--heading); border-color: var(--border-strong); }
+  button.compact { margin: 0; height: 30px; padding: 0 10px; font-size: 12px; }
+  .icon-btn {
+    margin: 0;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid transparent;
+  }
+  .icon-btn:hover { background: var(--surface); color: var(--heading); border-color: var(--border); }
+  .icon-btn.bordered { border-color: var(--border); background: var(--surface-2); }
+  .icon-btn.recording { color: var(--bad); border-color: var(--bad); background: var(--bad-soft); }
+  .send-btn {
+    margin: 0;
+    height: 32px;
+    padding: 0 13px;
+    border-radius: 7px;
+    background: var(--btn-primary-bg);
+    color: var(--btn-primary-ink);
+    font-weight: 600;
+    font-size: 12.5px;
+  }
+
+  /* ========== CHAT VIEW ========== */
   .chat-view { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-  .ctrl-bar { padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--surface-2); display: flex; gap: 8px; flex-wrap: wrap; align-items: center; flex-shrink: 0; }
-  .ctrl-bar select { width: auto; max-width: 210px; padding: 5px 9px; font-size: 0.8rem; background: var(--surface); flex-shrink: 0; }
-  .pill-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 0.8rem; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; margin: 0; white-space: nowrap; flex-shrink: 0; }
-  .pill-toggle.on { border-color: var(--ok); background: rgba(34,197,94,.16); color: var(--ok); }
-  .msgs { flex: 1; overflow-y: auto; padding: clamp(12px, 2vw, 22px) clamp(10px, 2vw, 20px); display: flex; flex-direction: column; gap: 14px; }
-  .msg-row { max-width: clamp(580px, 72vw, 940px); width: 100%; margin: 0 auto; display: flex; flex-direction: column; }
+  .ctrl-bar {
+    padding: 7px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    align-items: center;
+    flex-shrink: 0;
+  }
+  .ctrl-bar select { width: auto; max-width: 210px; height: 28px; padding: 0 8px; font-size: 12px; background: var(--surface-2); border-radius: 6px; flex-shrink: 0; }
+  .pill-toggle {
+    margin: 0;
+    height: 28px;
+    padding: 0 10px;
+    font-size: 12px;
+    font-weight: 500;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .pill-toggle:hover { color: var(--text); border-color: var(--border-strong); background: var(--surface); }
+  .pill-toggle.on { border-color: rgba(52, 211, 153, 0.35); background: var(--ok-soft); color: var(--ok); }
+  .msgs {
+    flex: 1;
+    overflow-y: auto;
+    padding: 20px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .welcome-wrap {
+    margin: auto;
+    max-width: 640px;
+    width: 100%;
+    text-align: center;
+    padding: 24px 8px;
+  }
+  .welcome-mark {
+    width: 40px;
+    height: 40px;
+    margin: 0 auto 14px;
+    border-radius: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border-strong);
+    color: var(--accent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .welcome-title { margin: 0 0 6px; font-size: 22px; font-weight: 600; letter-spacing: -0.025em; color: var(--heading); }
+  .welcome-sub { margin: 0 auto 22px; max-width: 460px; font-size: 13px; color: var(--muted); line-height: 1.55; }
+  .welcome-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; text-align: left; }
+  .welcome-chip {
+    margin: 0;
+    height: auto;
+    padding: 12px 14px;
+    border-radius: 9px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    white-space: normal;
+  }
+  .welcome-chip:hover { background: var(--surface); border-color: var(--border-strong); }
+  .welcome-chip strong { font-size: 13px; font-weight: 500; color: var(--heading); }
+  .welcome-chip span { font-size: 12px; font-weight: 400; color: var(--muted); }
+  .welcome-hint { margin-top: 18px; font-size: 12px; color: var(--muted); }
+
+  .msg-row { max-width: 780px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; }
   .msg-row.user { align-items: flex-end; }
-  .bubble { padding: 11px 14px; border-radius: 15px; font-size: 0.94rem; max-width: 92%; word-break: break-word; box-shadow: var(--shadow); }
-  .msg-row.user .bubble { background: var(--user-bubble); color: var(--user-ink); border-bottom-right-radius: 4px; }
-  .msg-row.assistant .bubble { background: var(--card); border: 1px solid var(--border); border-bottom-left-radius: 4px; width: 100%; }
-  .welcome-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 8px; margin-top: 10px; }
-  .welcome-chip { text-align: left; margin: 0; padding: 8px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); color: var(--text); font-size: 0.8rem; cursor: pointer; }
-  .welcome-chip:hover { border-color: var(--accent); background: var(--surface-hover); }
-  .msg-meta { font-size: 0.74rem; color: var(--muted); margin-top: 5px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  .msg-meta button { margin: 0; padding: 2px 8px; font-size: 0.72rem; background: var(--surface); color: var(--muted); border: 1px solid var(--border); }
-  .think-box { background: var(--surface-2); border: 1px dashed var(--border); border-radius: 8px; padding: 6px 10px; margin-bottom: 8px; font-size: 0.8rem; color: var(--muted); }
-  .code-wrap { position: relative; margin: 8px 0; }
-  .code-actions { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px; z-index: 2; }
-  .code-copy { margin: 0; padding: 2px 8px; font-size: 0.72rem; background: var(--surface); color: var(--heading); border: 1px solid var(--border); cursor: pointer; border-radius: 6px; }
-  .art-drawer { display: none; position: fixed; top: 0; right: 0; bottom: 0; width: min(640px, 100vw); background: var(--panel); border-left: 1px solid var(--border); z-index: 60; flex-direction: column; box-shadow: -12px 0 40px rgba(0,0,0,.5); }
+  .bubble { padding: 11px 14px; border-radius: 10px; font-size: 14px; max-width: 100%; word-break: break-word; line-height: 1.65; }
+  .msg-row.user .bubble { background: var(--user-bubble); border: 1px solid var(--border); color: var(--user-ink); max-width: 82%; }
+  .msg-row.assistant .bubble { background: transparent; padding: 2px 0; width: 100%; }
+  .msg-meta { font-size: 11.5px; color: var(--muted); margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .msg-meta button { margin: 0; height: 22px; padding: 0 7px; font-size: 11px; background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); border-radius: 5px; }
+  .msg-meta button:hover { color: var(--text); background: var(--surface); }
+  .think-box { background: var(--surface-2); border: 1px solid var(--border); border-radius: 7px; padding: 8px 11px; margin-bottom: 10px; font-size: 12.5px; color: var(--muted); }
+  .code-wrap { position: relative; margin: 10px 0; }
+  .code-actions { position: absolute; top: 7px; right: 7px; display: flex; gap: 4px; z-index: 2; }
+  .code-copy { margin: 0; height: 24px; padding: 0 8px; font-size: 11px; background: var(--surface); color: var(--text-soft); border: 1px solid var(--border-strong); border-radius: 5px; }
+  .bubble pre { background: var(--code-bg); color: #e4e4e7; border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; overflow-x: auto; font-size: 12.5px; margin: 0; line-height: 1.55; }
+  .bubble code { font-size: 0.87em; background: var(--surface); border: 1px solid var(--border); padding: 1px 5px; border-radius: 4px; }
+  .bubble pre code { background: none; border: 0; padding: 0; color: inherit; }
+
+  .composer-wrap { padding: 10px 14px max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--bg); flex-shrink: 0; }
+  .composer { max-width: 780px; margin: 0 auto; background: var(--panel); border: 1px solid var(--border-strong); border-radius: 10px; padding: 7px 9px; transition: border-color 0.12s; }
+  .composer:focus-within { border-color: var(--accent); }
+  .composer.drag { border-color: var(--accent); background: var(--accent-soft); }
+  .att-strip { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+  .att-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); font-size: 11.5px; color: var(--text-soft); }
+  .att-chip img { width: 22px; height: 22px; object-fit: cover; border-radius: 4px; }
+  .att-file { font-size: 10px; font-weight: 600; color: var(--muted); }
+  .comp-row { display: flex; gap: 6px; align-items: center; }
+  .comp-row textarea { height: 36px; min-height: 36px; max-height: 160px; border: 0; background: transparent; padding: 7px 6px; resize: none; flex: 1; font-size: 13.5px; line-height: 1.45; overflow-y: hidden; }
+
+  /* ========== ARTIFACT DRAWER ========== */
+  .art-drawer { display: none; position: fixed; top: 0; right: 0; bottom: 0; width: min(620px, 100vw); background: var(--panel); border-left: 1px solid var(--border-strong); z-index: 60; flex-direction: column; box-shadow: -12px 0 36px rgba(0, 0, 0, 0.45); }
   .art-drawer.open { display: flex; }
-  .art-head { padding: 10px 14px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--surface-2); }
+  .art-head { height: 52px; padding: 0 14px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--sidebar); }
   .art-body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
   .art-frame { flex: 1; width: 100%; border: 0; background: #fff; }
-  .art-code { flex: 1; margin: 0; padding: 14px; overflow: auto; background: var(--code-bg); color: #e2e8f0; font-size: 0.82rem; }
-  .bubble pre { background: var(--code-bg); color: #e2e8f0; border: 1px solid var(--border); border-radius: 10px; padding: 10px; overflow-x: auto; font-size: 0.82rem; margin: 0; }
-  .bubble code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85em; background: rgba(127,127,127,.14); padding: 1px 5px; border-radius: 4px; }
-  .bubble pre code { background: none; padding: 0; color: inherit; }
-  .composer-wrap { padding: 10px 14px max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--panel); flex-shrink: 0; }
-  .composer { max-width: clamp(580px, 72vw, 940px); margin: 0 auto; background: var(--surface-2); border: 1px solid var(--border); border-radius: 16px; padding: 8px 10px; transition: border-color .15s; }
-  .composer:focus-within { border-color: var(--accent); }
-  .composer.drag { border-color: var(--accent); background: rgba(243,128,32,.08); }
-  .att-strip { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
-  .att-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); font-size: 0.78rem; }
-  .att-chip img { width: 28px; height: 28px; object-fit: cover; border-radius: 4px; }
-  .comp-row { display: flex; gap: 6px; align-items: flex-end; }
-  .comp-row textarea { min-height: 40px; max-height: 160px; border: 0; background: transparent; padding: 6px 4px; resize: none; flex: 1; outline: none; color: var(--text); }
-  .icon-btn { margin: 0; padding: 8px 10px; border-radius: 10px; background: var(--surface); color: var(--text); border: 1px solid var(--border); font-size: 0.86rem; min-height: 36px; display: inline-flex; align-items: center; justify-content: center; }
-  .send-btn { margin: 0; padding: 8px 14px; border-radius: 10px; background: var(--accent); color: var(--accent-ink); font-weight: 700; min-height: 36px; }
-  .studio-view { flex: 1; overflow-y: auto; padding-bottom: env(safe-area-inset-bottom); }
-  .wrap { max-width: 1320px; margin: 0 auto; padding: clamp(12px, 2vw, 22px); }
-  h1 { margin: 0 0 6px; font-size: clamp(1.18rem, 2.2vw, 1.5rem); color: var(--heading); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .badge { font-size: 0.72rem; padding: 3px 9px; border-radius: 999px; background: rgba(243,128,32,.16); color: var(--accent); border: 1px solid var(--border); }
-  .sub { color: var(--muted); font-size: 0.86rem; margin-bottom: 14px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: 16px; margin-bottom: 16px; }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: clamp(12px, 2vw, 18px); box-shadow: var(--shadow); min-width: 0; }
-  .card h2 { margin: 0 0 12px; font-size: 1rem; color: var(--heading); }
-  label { display: block; font-size: 0.8rem; color: var(--muted); margin: 10px 0 4px; }
-  input, select, textarea { width: 100%; padding: 9px 11px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; font-size: 0.9rem; }
-  textarea { min-height: 82px; resize: vertical; }
-  button { margin-top: 10px; padding: 8px 13px; border-radius: 9px; border: 0; background: var(--accent); color: var(--accent-ink); font-weight: 600; cursor: pointer; font-size: 0.86rem; }
-  button.sec { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
-  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  pre { background: var(--code-bg); color: #e2e8f0; border: 1px solid var(--border); border-radius: 9px; padding: 12px; overflow: auto; font-size: 0.8rem; max-height: 300px; white-space: pre-wrap; word-break: break-word; }
-  table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
-  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); }
-  th { color: var(--muted); font-weight: 600; }
-  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
-  .ok { background: var(--ok); } .bad { background: var(--bad); }
-  img.preview { max-width: 100%; border-radius: 10px; margin-top: 10px; border: 1px solid var(--border); }
+  .art-code { flex: 1; margin: 0; padding: 14px; overflow: auto; background: var(--code-bg); color: #e4e4e7; font-size: 12.5px; }
 
-  /* Tablet & Portrait Aspect-Ratio Adaptive Rules */
-  @media (max-width: 960px), (max-aspect-ratio: 9/10) {
+  /* ========== STUDIO VIEW (TABBED SECTIONS) ========== */
+  .studio-view { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .studio-header {
+    padding: 16px 24px 0;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+    flex-shrink: 0;
+  }
+  .studio-head-row {
+    max-width: 1200px;
+    margin: 0 auto 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .studio-title { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; color: var(--heading); display: flex; align-items: center; gap: 8px; }
+  .badge { font-size: 11px; font-weight: 500; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); border: 1px solid var(--border); }
+  .studio-sub { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+  .studio-nav {
+    max-width: 1200px;
+    margin: 0 auto;
+    display: flex;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .studio-nav::-webkit-scrollbar { display: none; }
+  .studio-nav-btn {
+    margin: 0;
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 0;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .studio-nav-btn:hover { background: transparent; color: var(--text); }
+  .studio-nav-btn.active { color: var(--heading); border-bottom-color: var(--accent); }
+
+  .studio-scroll { flex: 1; overflow-y: auto; padding: 20px 24px max(28px, env(safe-area-inset-bottom)); }
+  .studio-inner { max-width: 1200px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  .studio-sec { display: none; flex-direction: column; gap: 16px; }
+  .studio-sec.active { display: flex; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 16px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px;
+    min-width: 0;
+  }
+  .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+  .card h2 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: -0.01em; color: var(--heading); }
+  .card .sub { color: var(--muted); font-size: 12.5px; margin: 0 0 10px; line-height: 1.45; }
+  .sub { color: var(--muted); font-size: 12.5px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .row-tight { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .flag-grid { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .flex-1 { flex: 1; min-width: 140px; }
+  .flex-2 { flex: 2; min-width: 220px; }
+  .mt-0 { margin-top: 0 !important; }
+  .mt-2 { margin-top: 8px; }
+  .mt-3 { margin-top: 12px; }
+  .mb-0 { margin-bottom: 0 !important; }
+  .hidden { display: none; }
+  .conn-card { padding: 14px 18px; }
+  .conn-row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+
+  pre {
+    background: var(--code-bg);
+    color: #e4e4e7;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 11px 12px;
+    overflow: auto;
+    font-size: 12px;
+    line-height: 1.5;
+    max-height: 290px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    margin: 10px 0 0;
+  }
+  .table-wrap { overflow-x: auto; margin-top: 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 500; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+  tbody tr:hover { background: var(--surface-2); }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; }
+  .ok { background: var(--ok); } .bad { background: var(--bad); }
+  img.preview { max-width: 100%; border-radius: 8px; margin-top: 10px; border: 1px solid var(--border); }
+
+  /* ========== RESPONSIVE ========== */
+  @media (max-width: 960px) {
     body.sb-collapsed .sidebar { margin-left: 0; }
-    .sidebar { position: fixed; top: 0; bottom: 0; left: 0; width: min(84vw, 300px); transform: translateX(-100%); box-shadow: none; }
-    .sidebar.open { transform: translateX(0); box-shadow: 10px 0 36px rgba(0,0,0,.55); }
-    .msg-row, .composer { max-width: 100%; }
+    .sidebar { position: fixed; top: 0; bottom: 0; left: 0; width: min(84vw, 290px); transform: translateX(-100%); }
+    .sidebar.open { transform: translateX(0); box-shadow: 12px 0 36px rgba(0, 0, 0, 0.55); }
+    .studio-header { padding: 12px 14px 0; }
+    .studio-scroll { padding: 14px; }
   }
-  /* Phone Portrait */
   @media (max-width: 640px) {
-    .ctrl-bar { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding: 7px 10px; }
+    .ctrl-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 6px 10px; }
     .ctrl-bar::-webkit-scrollbar { display: none; }
-    .bubble { max-width: 96%; font-size: 0.92rem; }
+    .welcome-grid { grid-template-columns: 1fr; }
     .hide-xs { display: none !important; }
-    #quickTok { width: 92px !important; }
+    .topbar { padding: 0 10px; gap: 6px; }
+    .top-left, .top-right { gap: 6px; }
+    .tok-input, .tok-btn { display: none !important; }
+    .top-right select { max-width: 112px; }
     input, textarea, select { font-size: 16px; }
-    .tab-btn { padding: 6px 9px; font-size: 0.78rem; }
+    .tab-btn { padding: 4px 9px; font-size: 12px; }
+    .msg-row.user .bubble { max-width: 94%; }
+    .icon-btn { flex-shrink: 0; }
   }
-  /* Short Landscape Phone */
   @media (max-height: 520px) {
-    .topbar { min-height: 44px; padding: 4px 10px; }
-    .ctrl-bar { padding: 4px 10px; }
-    .msgs { padding: 8px 12px; gap: 8px; }
+    .topbar { height: 44px; }
+    .msgs { padding: 10px 12px; gap: 10px; }
     .composer-wrap { padding: 6px 10px max(6px, env(safe-area-inset-bottom)); }
-    .comp-row textarea { min-height: 34px; }
   }
 </style>
 </head>
@@ -173,449 +672,507 @@ export function renderDashboardHTML(initialTab = 'chat') {
 <div class="shell">
   <aside id="sidebar" class="sidebar">
     <div class="sb-head">
-      <div class="brand">✿ Sentient AI</div>
-      <div class="row" style="gap:4px">
-        <button class="icon-btn" style="padding:4px 9px" onclick="newChat()">+ New</button>
-        <button class="icon-btn" style="padding:4px 8px" title="Close Sidebar" onclick="closeSidebar()">✕</button>
+      <div class="brand">
+        <span class="brand-mark">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+        </span>
+        Sentient
+      </div>
+      <div class="sb-actions">
+        <button class="icon-btn bordered" title="New chat" onclick="newChat()">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button class="icon-btn" title="Close sidebar" onclick="closeSidebar()">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
       </div>
     </div>
     <div id="sbChats" class="sb-list"></div>
     <div class="sb-foot">
-      <div class="row" style="gap:6px">
-        <button class="sec" style="flex:1;margin:0;padding:6px;font-size:0.76rem" onclick="quickPrompt('Fetch and summarize https://news.ycombinator.com', true)">🌐 Browse</button>
-        <button class="sec" style="flex:1;margin:0;padding:6px;font-size:0.76rem" onclick="switchTab('studio');$('pubChNum')?.focus()">📚 Publish</button>
+      <div class="sb-quick">
+        <button class="sec compact" onclick="quickPrompt('Fetch and summarize https://news.ycombinator.com', true)">Summarize</button>
+        <button class="sec compact" onclick="switchTab('studio');switchStudioSection('advanced');$('pubChNum')?.focus()">Publish</button>
       </div>
-      <a href="https://sentient-web.pages.dev" target="_blank" rel="noopener noreferrer" style="display:block;margin-top:7px;text-decoration:none"><button class="sec" style="width:100%;margin:0;padding:6px;font-size:0.76rem">✨ Open Sentient WebApp</button></a>
-      <div id="sbConn" style="margin-top:8px">Token: checking...</div>
+      <a class="sb-link" href="https://sentient-web.pages.dev" target="_blank" rel="noopener noreferrer">
+        <button class="sec compact" style="width:100%">Open Web Workspace</button>
+      </a>
+      <div id="sbConn" class="sb-conn"><span class="status-dot warn"></span>Checking token...</div>
     </div>
   </aside>
 
   <div class="main">
     <header class="topbar">
-      <div class="row" style="gap:6px;flex-wrap:nowrap">
-        <button class="icon-btn" title="Toggle Sidebar" onclick="toggleSidebar()">☰</button>
-        <div class="nav-tabs">
-          <button id="tabChat" class="tab-btn ${startChat ? 'active' : ''}" onclick="switchTab('chat')">💬 <span class="hide-xs">AI </span>Chat</button>
-          <button id="tabStudio" class="tab-btn ${startChat ? '' : 'active'}" onclick="switchTab('studio')">⚙️ <span class="hide-xs">Server </span>Studio</button>
+      <div class="top-left">
+        <button class="icon-btn bordered" title="Toggle sidebar" onclick="toggleSidebar()">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <div class="segmented">
+          <button id="tabChat" class="tab-btn ${startChat ? 'active' : ''}" onclick="switchTab('chat')">Chat</button>
+          <button id="tabStudio" class="tab-btn ${startChat ? '' : 'active'}" onclick="switchTab('studio')">Studio</button>
         </div>
       </div>
       <div class="top-right">
         <select id="themeSel" title="Theme" onchange="setTheme(this.value)">
-          <option value="aurora">🌌 Aurora</option>
-          <option value="cyber">💠 Cyber</option>
-          <option value="sakura">🌸 Sakura</option>
-          <option value="emerald">🌿 Emerald</option>
-          <option value="daylight">☀️ Daylight</option>
+          <option value="obsidian">Obsidian</option>
+          <option value="slate">Slate</option>
+          <option value="warm">Warm</option>
+          <option value="daylight">Daylight</option>
         </select>
-        <input id="quickTok" type="password" placeholder="Token..." style="width:130px;padding:5px 8px;font-size:0.78rem" onchange="$('token').value=this.value;saveToken()">
-        <button class="sec" style="margin:0;padding:5px 9px;font-size:0.78rem;white-space:nowrap" onclick="$('token').value=$('quickTok').value||$('token').value;saveToken()">Connect</button>
+        <input id="quickTok" class="tok-input" type="password" placeholder="Token..." onchange="$('token').value=this.value;saveToken()">
+        <button class="sec compact tok-btn" onclick="$('token').value=$('quickTok').value||$('token').value;saveToken()">Connect</button>
       </div>
     </header>
+
     <div id="uiToast" class="ui-toast"></div>
 
+    <!-- ==================== CHAT VIEW ==================== -->
     <section id="chatView" class="chat-view" style="${startChat ? '' : 'display:none'}">
       <div class="ctrl-bar">
         <select id="chatModel" title="Model"><option value="auto">auto (Smart Router)</option></select>
-        <select id="chatPersona" title="Persona"><option value="kawaii">✿ Kawaii Jarvis</option><option value="off">Neutral</option></select>
+        <select id="chatPersona" title="Persona"><option value="kawaii">Kawaii Jarvis</option><option value="off">Neutral</option></select>
         <select id="chatSkill" title="Skill"><option value="auto">Auto Skill</option></select>
-        <button id="btnAgentic" class="pill-toggle on" onclick="toggleAgentic()">🤖 Agent + Web/MCP: ON</button>
-        <button id="btnResearch" class="pill-toggle" onclick="toggleResearchMode()">🔬 Deep Research</button>
-        <button class="pill-toggle" onclick="genChatImage()">🎨 /img</button>
+        <button id="btnAgentic" class="pill-toggle on" onclick="toggleAgentic()">Agent Tools: ON</button>
+        <button id="btnResearch" class="pill-toggle" onclick="toggleResearchMode()">Deep Research</button>
+        <button class="pill-toggle" onclick="genChatImage()">Image</button>
       </div>
       <div id="chatMsgs" class="msgs"></div>
       <div class="composer-wrap">
         <div id="composerBox" class="composer">
           <div id="attStrip" class="att-strip"></div>
           <div class="comp-row">
-            <input id="filePick" type="file" multiple accept="image/*,.txt,.md,.js,.ts,.py,.json,.html,.css,.csv,.log" style="display:none" onchange="handleFiles(this.files)">
-            <button class="icon-btn" title="Attach Image or File" onclick="$('filePick').click()">📎</button>
-            <button id="micBtn" class="icon-btn" title="Voice Input" onclick="toggleMic()">🎤</button>
-            <textarea id="chatInput" placeholder="Message Jarvis ✿ — paste images, drop code files, or share a URL... (Enter to send)" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChat();}"></textarea>
-            <button id="stopBtn" class="icon-btn" style="display:none" onclick="stopChat()">⏹</button>
+            <input id="filePick" type="file" multiple accept="image/*,.txt,.md,.js,.ts,.py,.json,.html,.css,.csv,.log" class="hidden" onchange="handleFiles(this.files)">
+            <button class="icon-btn" title="Attach image or file" onclick="$('filePick').click()">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+            </button>
+            <button id="micBtn" class="icon-btn" title="Voice input" onclick="toggleMic()">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+            </button>
+            <textarea id="chatInput" rows="1" placeholder="Message Sentient Gateway..." oninput="this.style.height='36px';this.style.height=Math.min(this.scrollHeight,160)+'px';this.style.overflowY=this.scrollHeight>160?'auto':'hidden';" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChat();}"></textarea>
+            <button id="stopBtn" class="icon-btn bordered" style="display:none" title="Stop" onclick="stopChat()">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+            </button>
             <button id="sendBtn" class="send-btn" onclick="sendChat()">Send</button>
           </div>
         </div>
       </div>
     </section>
 
+    <!-- ==================== STUDIO VIEW ==================== -->
     <section id="studioView" class="studio-view" style="${startChat ? 'display:none' : ''}">
-<div class="wrap">
-  <h1>Unified AI Gateway <span class="badge">Cloudflare + Render Hybrid Studio</span></h1>
-  <div class="sub">Permanent cloud control panel — manage Whole-Server Policy, Cron Schedules, Smart Pipelines, Evolution, Telegram Bot &amp; Provider Keys.</div>
-
-  <div class="card" style="margin-bottom:16px">
-    <div class="row">
-      <div style="flex:1;min-width:240px">
-        <label style="margin-top:0">Gateway Bearer Token</label>
-        <input id="token" type="password" placeholder="Paste GATEWAY_TOKEN (saved locally in this browser)">
-      </div>
-      <div style="padding-top:18px" class="row">
-        <button onclick="saveToken()">Connect</button>
-        <button class="sec" onclick="refreshAll()">Refresh Status</button>
-        <button class="sec" onclick="triggerSync()">Sync :free Catalog</button>
-      </div>
-    </div>
-    <div id="connMsg" class="sub" style="margin:8px 0 0"></div>
-  </div>
-
-  <div class="grid">
-    <div class="card">
-      <h2>Playground (Chat &amp; Pics)</h2>
-      <label>Section / Group</label>
-      <select id="group">
-        <option value="auto" selected>auto — Smart Auto-Router (Switches by Task)</option>
-        <option value="assistant">assistant — General Assistant</option>
-        <option value="agent">agent — Agent + Assistant (Tools &amp; Reasoning)</option>
-        <option value="coding">coding — Coding Agents (Code &amp; Claude Code)</option>
-        <option value="text">text — Fast Text</option>
-        <option value="pics">pics — Image Generation (FLUX / Pollinations)</option>
-      </select>
-      <label>Prompt</label>
-      <textarea id="prompt">Write a 3-line TypeScript binary search function.</textarea>
-      <div class="row">
-        <button onclick="runTest()">Send Request</button>
-      </div>
-      <div id="testMeta" class="sub" style="margin-top:8px"></div>
-      <pre id="testOut">Ready.</pre>
-      <img id="picOut" class="preview" style="display:none" alt="Generated output">
-    </div>
-
-    <div class="card">
-      <h2>Add / Update Keys in Cloudflare KV</h2>
-      <div class="sub" style="margin-bottom:6px">Stored permanently in Cloudflare KV alongside Worker Secrets. One key per line (empty clears KV override).</div>
-      <label>Provider</label>
-      <select id="kvProv">
-        <option value="groq">groq</option>
-        <option value="gemini">gemini</option>
-        <option value="openrouter">openrouter</option>
-        <option value="nvidia">nvidia</option>
-        <option value="mistral">mistral</option>
-        <option value="github">github</option>
-        <option value="cohere">cohere</option>
-        <option value="xkiro">xkiro</option>
-        <option value="freemodel">freemodel</option>
-        <option value="opencode">opencode (OpenCode Zen, free pool)</option>
-        <option value="kilo">kilo (Kilo Gateway, free pool)</option>
-        <option value="pollinations">pollinations (Pollinations keyed + keyless)</option>
-        <option value="ovh">ovh (OVH AI Endpoints, keyless + optional key)</option>
-        <option value="anyapi">anyapi</option>
-      </select>
-      <label>API Keys (one per line)</label>
-      <textarea id="kvKeys" placeholder="sk-..."></textarea>
-      <button onclick="saveKVKeys()">Save to Cloudflare KV</button>
-      <pre id="kvOut" style="margin-top:10px">No changes yet.</pre>
-    </div>
-  </div>
-
-  <div class="grid">
-    <div class="card">
-      <h2>Virtual Client Keys (Scoped &amp; Rate-Limited)</h2>
-      <div class="sub" style="margin-bottom:6px">Create separate keys for OpenCode, Kilo Code, or teammates without sharing your master token.</div>
-      <label>Label</label>
-      <input id="vtLabel" placeholder="e.g. OpenCode Phone">
-      <label>Allowed Groups (comma-separated, blank = all)</label>
-      <input id="vtGroups" placeholder="coding,agent,assistant,text">
-      <label>RPM Limit</label>
-      <input id="vtRpm" type="number" value="60">
-      <button onclick="createVToken()">Create Virtual Key</button>
-      <pre id="vtOut" style="margin-top:10px">No token created in this session.</pre>
-      <div id="vtList" class="sub" style="margin-top:8px"></div>
-    </div>
-
-    <div class="card">
-      <h2>1-Click IDE &amp; MCP Config Snippets</h2>
-      <div class="sub" style="margin-bottom:6px">Uses this server URL and the token entered above.</div>
-      <div class="row">
-        <button class="sec" onclick="showCfg('opencode')">OpenCode</button>
-        <button class="sec" onclick="showCfg('claude')">Claude Code</button>
-        <button class="sec" onclick="showCfg('continue')">Continue</button>
-        <button class="sec" onclick="showCfg('mcp')">Remote MCP</button>
-      </div>
-      <pre id="cfgOut" style="margin-top:10px">Click a preset above to generate config.</pre>
-    </div>
-  </div>
-
-  <div class="card" style="margin-bottom:16px">
-    <h2>Webhook &amp; Telegram Alerts (401/402 &amp; Model Updates)</h2>
-    <div class="grid" style="margin-bottom:0">
-      <div>
-        <label style="margin-top:0">Discord / Slack / Webhook URL</label>
-        <input id="alWebhook" placeholder="https://discord.com/api/webhooks/...">
-      </div>
-      <div>
-        <label style="margin-top:0">Telegram Bot Token</label>
-        <input id="alTgTok" type="password" placeholder="123456:ABC...">
-        <label>Telegram Chat ID</label>
-        <input id="alTgChat" placeholder="e.g. 123456789">
-      </div>
-    </div>
-    <div class="row">
-      <button onclick="saveAlerts()">Save Alert Settings</button>
-      <button class="sec" onclick="testAlert()">Send Test Alert</button>
-      <button onclick="activateTelegramBotUI()">Activate 2-Way Telegram Bot Webhook</button>
-    </div>
-    <pre id="alOut" style="margin-top:10px">Alerts not configured.</pre>
-  </div>
-
-  <div class="grid">
-    <div class="card">
-      <h2>Cloud Skills Registry (skills:v1)</h2>
-      <div class="sub" style="margin-bottom:6px">Use any skill via <code>"model": "skill:&lt;id&gt;"</code>, MCP prompts/resources, or <code>/v1/agent/run</code>.</div>
-      <label>Skill ID</label>
-      <input id="skId" placeholder="e.g. nextjs-expert">
-      <label>Preferred Group</label>
-      <select id="skGroup"><option value="coding">coding</option><option value="agent">agent</option><option value="assistant">assistant</option></select>
-      <label>System Instructions</label>
-      <textarea id="skPrompt" placeholder="You are an expert in..."></textarea>
-      <button onclick="saveSkillUI()">Save Cloud Skill</button>
-      <div id="skList" class="sub" style="margin-top:10px"></div>
-    </div>
-
-    <div class="card">
-      <h2>Remote MCP Server Hub (mcps:v1)</h2>
-      <div class="sub" style="margin-bottom:6px">Register public <code>https://</code> MCP servers for autonomous execution via <code>POST /v1/agent/run</code>.</div>
-      <label>MCP Server ID</label>
-      <input id="mcpId" placeholder="e.g. docs-mcp">
-      <label>Remote MCP URL (https://)</label>
-      <input id="mcpUrl" placeholder="https://example.com/mcp">
-      <label>Optional Bearer Token</label>
-      <input id="mcpTok" type="password" placeholder="Optional">
-      <button onclick="saveMcpUI()">Register Remote MCP</button>
-      <div id="mcpList" class="sub" style="margin-top:10px"></div>
-    </div>
-  </div>
-
-  <div class="card" style="margin-bottom:16px">
-    <h2>Whole-Server Manager &amp; Live Control Plane</h2>
-    <div class="sub" style="margin-bottom:8px">Master switches controlling every server subsystem, routing strategy, safety guardrails, endpoints, and instant maintenance actions.</div>
-    <div class="grid" style="margin-bottom:8px">
-      <div>
-        <label>Server Routing Mode</label>
-        <select id="mgrRoutingMode">
-          <option value="adaptive">adaptive — Balanced EWMA Latency + Success</option>
-          <option value="fastest">fastest — Aggressively Lowest Latency First</option>
-          <option value="resilient">resilient — Highest Reliability / Success Rate First</option>
-          <option value="quality">quality — Curated Frontier Order</option>
-        </select>
-        <label>Default Persona &amp; Auto-Skills</label>
-        <div class="row">
-          <select id="mgrPersona" style="flex:1"><option value="kawaii">kawaii (Cute &amp; Smart ✿)</option><option value="off">off (Neutral)</option></select>
-          <select id="mgrAutoSkills" style="flex:1"><option value="true">Auto-Skills: ON</option><option value="false">Auto-Skills: OFF</option></select>
+      <div class="studio-header">
+        <div class="studio-head-row">
+          <div>
+            <h1 class="studio-title">Gateway Studio <span class="badge">Cloudflare Edge</span></h1>
+            <p class="studio-sub">Control plane for routing, provider keys, quotas, automation, and live telemetry.</p>
+          </div>
+          <div class="row-tight">
+            <button class="sec compact" onclick="refreshAll()">Refresh</button>
+            <button class="sec compact" onclick="triggerSync()">Sync Catalog</button>
+          </div>
         </div>
-        <label>Disabled Providers (comma-separated, e.g. puter,workers_ai)</label>
-        <input id="mgrDisabledProv" placeholder="none">
-        <label>Provider Priority Boost (comma-separated, e.g. groq,cohere)</label>
-        <input id="mgrPriorityProv" placeholder="auto">
+        <nav class="studio-nav" aria-label="Studio sections">
+          <button class="studio-nav-btn active" data-sec="overview" onclick="switchStudioSection('overview')">Overview</button>
+          <button class="studio-nav-btn" data-sec="playground" onclick="switchStudioSection('playground')">Playground</button>
+          <button class="studio-nav-btn" data-sec="routing" onclick="switchStudioSection('routing')">Access &amp; Routing</button>
+          <button class="studio-nav-btn" data-sec="automation" onclick="switchStudioSection('automation')">Automation</button>
+          <button class="studio-nav-btn" data-sec="advanced" onclick="switchStudioSection('advanced')">Advanced</button>
+        </nav>
       </div>
-      <div>
-        <label>Global RPM Limit (0 = unlimited) / Timeout ms / Max Candidates</label>
-        <div class="row">
-          <input id="mgrGlobalRpm" type="number" value="0" placeholder="Global RPM" style="flex:1">
-          <input id="mgrTimeoutMs" type="number" value="60000" placeholder="Timeout ms" style="flex:1">
-          <input id="mgrMaxCands" type="number" value="12" placeholder="Max Cands" style="flex:1">
+
+      <div class="studio-scroll">
+        <div class="studio-inner">
+          <!-- Always-accessible connection bar -->
+          <div class="card conn-card">
+            <div class="conn-row">
+              <div class="flex-2">
+                <label class="mt-0" for="token">Gateway Bearer Token</label>
+                <input id="token" type="password" placeholder="Paste GATEWAY_TOKEN (stored locally in browser)">
+              </div>
+              <div class="row-tight">
+                <button class="compact" onclick="saveToken()">Connect</button>
+                <button class="sec compact" onclick="refreshAll()">Refresh Status</button>
+              </div>
+            </div>
+            <div id="connMsg" class="sub mt-2 mb-0"></div>
+          </div>
+
+          <!-- SECTION 1: OVERVIEW -->
+          <div class="studio-sec active" data-sec="overview">
+            <div class="card">
+              <h2>Live Provider &amp; Binding Health</h2>
+              <div id="bindingsInfo" class="sub">Connect with your Gateway Token to load live status.</div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Provider</th><th>Active / Total Keys</th><th>KV Keys</th><th>OK / Fail</th><th>Last Status</th></tr></thead>
+                  <tbody id="statusRows"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h2>Usage Analytics &amp; Health</h2>
+                <div class="row-tight">
+                  <button class="sec compact" onclick="refreshAnalytics()">Refresh</button>
+                  <button class="sec compact" onclick="checkAlerts()">Check Alerts</button>
+                </div>
+              </div>
+              <div id="analyticsInfo" class="sub">Loading analytics...</div>
+              <div id="providerHealth" class="mt-2"></div>
+              <div id="exhaustionAlerts" class="mt-2"></div>
+            </div>
+
+            <div class="card">
+              <h2>Recent Requests (Audit Log)</h2>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Time</th><th>Group</th><th>Provider / Model</th><th>Latency</th><th>Flags</th><th>Status</th></tr></thead>
+                  <tbody id="auditRows"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <h2>Telemetry, Debug Logs &amp; Sync</h2>
+              <div id="telemetryInfo" class="sub">No telemetry loaded yet.</div>
+              <div id="leaderboard" class="sub"></div>
+              <div class="row mt-2">
+                <select id="dbgLevel" style="width:auto" onchange="loadDebugLogsUI()"><option value="all">All Levels</option><option value="error">Errors</option><option value="warn">Warnings</option><option value="info">Info</option></select>
+                <select id="dbgSource" style="width:auto" onchange="loadDebugLogsUI()"><option value="all">All Sources</option><option value="edge">Edge</option><option value="render">Render</option><option value="cron">Cron</option><option value="telegram">Telegram</option><option value="sync">Sync</option><option value="watchdog">Watchdog</option></select>
+                <button class="compact" onclick="syncAllStackUI()">Sync Full Stack</button>
+                <button class="sec compact" onclick="runWatchdogUI()">Watchdog Heal</button>
+                <button class="sec compact" onclick="reviveSubsystemsUI('all')">Revive</button>
+                <button class="sec compact" onclick="rollbackWatchdogUI()">Rollback</button>
+                <button class="sec compact" onclick="loadDebugLogsUI()">Refresh Logs</button>
+                <button class="sec compact" onclick="flushLogsUI()">Flush</button>
+              </div>
+              <div id="watchdogInfo" class="sub mt-2">Watchdog heartbeats waiting for connection...</div>
+              <pre id="dbgLogsOut">Connect to stream merged Edge + Render + Cron + Telegram logs.</pre>
+            </div>
+          </div>
+
+          <!-- SECTION 2: PLAYGROUND -->
+          <div class="studio-sec" data-sec="playground">
+            <div class="grid">
+              <div class="card">
+                <h2>Playground (Chat &amp; Images)</h2>
+                <p class="sub">Test smart routing groups or image generation directly against this Worker.</p>
+                <label>Group</label>
+                <select id="group">
+                  <option value="auto" selected>auto — Smart Auto-Router</option>
+                  <option value="assistant">assistant — General Assistant</option>
+                  <option value="agent">agent — Agent + Tools</option>
+                  <option value="coding">coding — Coding Agents</option>
+                  <option value="text">text — Fast Text</option>
+                  <option value="pics">pics — Image Generation</option>
+                </select>
+                <label>Prompt</label>
+                <textarea id="prompt">Write a 3-line TypeScript binary search function.</textarea>
+                <button onclick="runTest()">Send Request</button>
+                <div id="testMeta" class="sub mt-2"></div>
+                <pre id="testOut">Ready.</pre>
+                <img id="picOut" class="preview hidden" alt="Generated output">
+              </div>
+
+              <div class="card">
+                <h2>IDE &amp; MCP Config Snippets</h2>
+                <p class="sub">Generate ready-to-paste client configs bound to this server URL.</p>
+                <div class="row-tight">
+                  <button class="sec compact" onclick="showCfg('opencode')">OpenCode</button>
+                  <button class="sec compact" onclick="showCfg('claude')">Claude Code</button>
+                  <button class="sec compact" onclick="showCfg('continue')">Continue</button>
+                  <button class="sec compact" onclick="showCfg('mcp')">Remote MCP</button>
+                </div>
+                <pre id="cfgOut">Click a preset above to generate config.</pre>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h2>Coding Agents Setup</h2>
+                <button class="sec compact" onclick="loadAgentConfigsUI()">Load Snippets</button>
+              </div>
+              <p class="sub">Synced from <code>/v1/sync/clients</code> for OpenCode, Claude Code, Codex, Cursor/Cline, and Aider.</p>
+              <pre id="agentConfigsOut">Click "Load Snippets" after connecting your token.</pre>
+            </div>
+          </div>
+
+          <!-- SECTION 3: ACCESS & ROUTING -->
+          <div class="studio-sec" data-sec="routing">
+            <div class="grid">
+              <div class="card">
+                <h2>Provider Keys (KV)</h2>
+                <p class="sub">Stored in Cloudflare KV alongside Worker secrets. One key per line (empty clears override).</p>
+                <label>Provider</label>
+                <select id="kvProv">
+                  <option value="groq">groq</option>
+                  <option value="gemini">gemini</option>
+                  <option value="openrouter">openrouter</option>
+                  <option value="nvidia">nvidia</option>
+                  <option value="mistral">mistral</option>
+                  <option value="github">github</option>
+                  <option value="cohere">cohere</option>
+                  <option value="xkiro">xkiro</option>
+                  <option value="freemodel">freemodel</option>
+                  <option value="opencode">opencode</option>
+                  <option value="kilo">kilo</option>
+                  <option value="pollinations">pollinations</option>
+                  <option value="ovh">ovh</option>
+                  <option value="anyapi">anyapi</option>
+                </select>
+                <label>API Keys (one per line)</label>
+                <textarea id="kvKeys" placeholder="Paste provider API keys..."></textarea>
+                <button onclick="saveKVKeys()">Save to KV</button>
+                <pre id="kvOut">No changes yet.</pre>
+              </div>
+
+              <div class="card">
+                <h2>Virtual Client Keys</h2>
+                <p class="sub">Issue scoped, rate-limited tokens without sharing your master token.</p>
+                <label>Label</label>
+                <input id="vtLabel" placeholder="e.g. OpenCode Laptop">
+                <label>Allowed Groups (comma-separated, blank = all)</label>
+                <input id="vtGroups" placeholder="coding,agent,assistant,text">
+                <label>RPM Limit</label>
+                <input id="vtRpm" type="number" value="60">
+                <button onclick="createVToken()">Create Virtual Key</button>
+                <pre id="vtOut">No token created in this session.</pre>
+                <div id="vtList" class="sub mt-2"></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <h2>Server Manager &amp; Control Plane</h2>
+              <p class="sub">Routing strategy, runtime flags, enabled endpoints, and instant recovery actions.</p>
+              <div class="grid">
+                <div>
+                  <label class="mt-0">Routing Mode</label>
+                  <select id="mgrRoutingMode">
+                    <option value="adaptive">adaptive — Balanced EWMA Latency + Success</option>
+                    <option value="fastest">fastest — Lowest Latency First</option>
+                    <option value="resilient">resilient — Highest Success Rate First</option>
+                    <option value="quality">quality — Curated Frontier Order</option>
+                  </select>
+                  <div class="row mt-2">
+                    <div class="flex-1">
+                      <label class="mt-0">Default Persona</label>
+                      <select id="mgrPersona"><option value="kawaii">kawaii</option><option value="off">neutral</option></select>
+                    </div>
+                    <div class="flex-1">
+                      <label class="mt-0">Auto-Skills</label>
+                      <select id="mgrAutoSkills"><option value="true">ON</option><option value="false">OFF</option></select>
+                    </div>
+                  </div>
+                  <label>Disabled Providers (comma-separated)</label>
+                  <input id="mgrDisabledProv" placeholder="none">
+                  <label>Priority Boost (comma-separated)</label>
+                  <input id="mgrPriorityProv" placeholder="auto">
+                </div>
+                <div>
+                  <div class="row">
+                    <div class="flex-1"><label class="mt-0">Global RPM (0=∞)</label><input id="mgrGlobalRpm" type="number" value="0"></div>
+                    <div class="flex-1"><label class="mt-0">Timeout (ms)</label><input id="mgrTimeoutMs" type="number" value="60000"></div>
+                    <div class="flex-1"><label class="mt-0">Max Candidates</label><input id="mgrMaxCands" type="number" value="12"></div>
+                  </div>
+                  <label>Runtime Flags</label>
+                  <div class="flag-grid">
+                    <label class="check"><input id="mgrMaint" type="checkbox"> Maintenance</label>
+                    <label class="check"><input id="mgrForceAuto" type="checkbox"> Force Auto</label>
+                    <label class="check"><input id="mgrEdgeCache" type="checkbox" checked> Edge Cache</label>
+                    <label class="check"><input id="mgrSemCache" type="checkbox" checked> Semantic Cache</label>
+                    <label class="check"><input id="mgrRedact" type="checkbox" checked> Secret Redact</label>
+                    <label class="check"><input id="mgrVerified" type="checkbox" checked> Verified Tools</label>
+                    <label class="check"><input id="mgrLowReason" type="checkbox" checked> Fast Thinking</label>
+                    <label class="check"><input id="mgrAutoSwap" type="checkbox" checked> Auto-Swap</label>
+                    <label class="check"><input id="mgrWarmBaton" type="checkbox" checked> Warm-Baton</label>
+                    <label class="check"><input id="mgrAdaptiveRunway" type="checkbox" checked> Adaptive Runway</label>
+                    <label class="check"><input id="mgrStreamShield" type="checkbox" checked> Stream Shield</label>
+                  </div>
+                  <label>Enabled Endpoints</label>
+                  <div class="flag-grid">
+                    <label class="check"><input id="ep_chat" type="checkbox" checked> chat</label>
+                    <label class="check"><input id="ep_anthropic" type="checkbox" checked> anthropic</label>
+                    <label class="check"><input id="ep_responses" type="checkbox" checked> responses</label>
+                    <label class="check"><input id="ep_agent" type="checkbox" checked> agent</label>
+                    <label class="check"><input id="ep_pipelines" type="checkbox" checked> pipelines</label>
+                    <label class="check"><input id="ep_mcp" type="checkbox" checked> mcp</label>
+                    <label class="check"><input id="ep_pics" type="checkbox" checked> pics</label>
+                    <label class="check"><input id="ep_videos" type="checkbox" checked> videos</label>
+                  </div>
+                </div>
+              </div>
+              <div class="row mt-3">
+                <button class="compact" onclick="saveManagerUI()">Apply Policy</button>
+                <button class="sec compact" onclick="mgrAction('clear_cooldowns')">Clear Cooldowns</button>
+                <button class="sec compact" onclick="mgrAction('clear_dead_models')">Reset Dead Models</button>
+                <button class="sec compact" onclick="mgrAction('clear_sticky_sessions')">Clear Sticky Pins</button>
+                <button class="sec compact" onclick="mgrAction('flush_cache')">Flush Cache</button>
+                <button class="sec compact" onclick="mgrAction('reset_telemetry')">Reset Telemetry</button>
+              </div>
+              <pre id="mgrOut">Manager synced.</pre>
+            </div>
+
+            <div class="card">
+              <h2>Quota Manager &amp; Saver</h2>
+              <div id="quotaInfo" class="sub">Loading quota state...</div>
+              <div class="row">
+                <button class="compact" onclick="toggleQuotaSaver(true)">Enable Saver</button>
+                <button class="sec compact" onclick="toggleQuotaSaver(false)">Disable Saver</button>
+                <button class="sec compact" onclick="runCanaryHealerUI()">Run Canary Healer</button>
+                <button class="sec compact" onclick="recommendCodingModelUI()">Check Runway</button>
+              </div>
+              <pre id="quotaCanaryOut" class="hidden"></pre>
+            </div>
+          </div>
+
+          <!-- SECTION 4: AUTOMATION -->
+          <div class="studio-sec" data-sec="automation">
+            <div class="grid">
+              <div class="card">
+                <h2>Cloud Skills Registry</h2>
+                <p class="sub">Invoke via <code>skill:&lt;id&gt;</code>, MCP prompts, or <code>/v1/agent/run</code>.</p>
+                <label>Skill ID</label>
+                <input id="skId" placeholder="e.g. nextjs-expert">
+                <label>Preferred Group</label>
+                <select id="skGroup"><option value="coding">coding</option><option value="agent">agent</option><option value="assistant">assistant</option></select>
+                <label>System Instructions</label>
+                <textarea id="skPrompt" placeholder="You are an expert in..."></textarea>
+                <button onclick="saveSkillUI()">Save Skill</button>
+                <div id="skList" class="sub mt-2"></div>
+              </div>
+
+              <div class="card">
+                <h2>Remote MCP Server Hub</h2>
+                <p class="sub">Register public <code>https://</code> MCP servers for agent tool execution.</p>
+                <label>MCP Server ID</label>
+                <input id="mcpId" placeholder="e.g. docs-mcp">
+                <label>Remote MCP URL</label>
+                <input id="mcpUrl" placeholder="https://example.com/mcp">
+                <label>Optional Bearer Token</label>
+                <input id="mcpTok" type="password" placeholder="Optional">
+                <button onclick="saveMcpUI()">Register MCP</button>
+                <div id="mcpList" class="sub mt-2"></div>
+              </div>
+            </div>
+
+            <div class="grid">
+              <div class="card">
+                <h2>Smart Pipeline Runner</h2>
+                <p class="sub">Run multi-stage pipelines (parallel branches, skill chaining, JSON, agents).</p>
+                <label>Pipeline</label>
+                <select id="pipeSelect"></select>
+                <label>Input Prompt</label>
+                <textarea id="pipeInput" placeholder="Enter code, feature idea, or problem..."></textarea>
+                <button onclick="runPipelineUI()">Run Pipeline</button>
+                <div id="pipeMeta" class="sub mt-2"></div>
+                <pre id="pipeOut">Ready.</pre>
+              </div>
+
+              <div class="card">
+                <h2>Custom Pipelines</h2>
+                <p class="sub">Supports <code>llm</code>, <code>parallel</code>, <code>json</code>, and <code>agent</code> stages.</p>
+                <label>Pipeline ID</label>
+                <input id="pipeNewId" placeholder="e.g. pr-release-check">
+                <label>Pipeline Name</label>
+                <input id="pipeNewName" placeholder="PR Release Readiness">
+                <label>Steps JSON</label>
+                <textarea id="pipeNewSteps">[{"id":"s1","type":"llm","group":"coding","skill":"code-review","promptTemplate":"Summarize risks in:\n{{input}}"},{"id":"s2","type":"json","group":"agent","promptTemplate":"Output JSON {ready:boolean,notes:string} from:\n{{prev}}"}]</textarea>
+                <button onclick="savePipelineUI()">Save Pipeline</button>
+                <div id="pipeList" class="sub mt-2"></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <h2>Render Companion &amp; Cron Scheduler</h2>
+              <div id="renderInfo" class="sub">Connect to inspect Render companion status.</div>
+              <label>Render Service URL (optional override)</label>
+              <input id="rbUrl" placeholder="https://ai-gateway-render.onrender.com">
+              <div class="flag-grid mt-2">
+                <label class="check"><input id="rbKeepWarm" type="checkbox" checked> Keep-Warm (10m)</label>
+                <label class="check"><input id="rbOffPipe" type="checkbox" checked> Offload Pipelines</label>
+                <label class="check"><input id="rbOffAgent" type="checkbox" checked> Offload Deep Agents</label>
+              </div>
+              <div class="row mt-2">
+                <button class="compact" onclick="saveRenderBridgeUI()">Save Bridge</button>
+                <button class="sec compact" onclick="pingRenderUI()">Ping /health</button>
+                <button class="sec compact" onclick="probeRenderUI()">Run Provider Probe</button>
+              </div>
+              <label>Add Recurring Cron Job</label>
+              <div class="row">
+                <input id="scId" class="flex-1" placeholder="job-id">
+                <select id="scType" class="flex-1"><option value="novel_publish_prep">novel_publish_prep</option><option value="probe_all">probe_all</option><option value="pipeline">pipeline</option><option value="agent">agent</option><option value="evolve_cycle">evolve_cycle</option></select>
+                <input id="scDaily" class="flex-1" placeholder="UTC HH:MM">
+              </div>
+              <input id="scInput" class="mt-2" placeholder="Prompt or chapter notes...">
+              <button class="sec compact" style="margin-top:8px" onclick="saveScheduleUI()">Save Schedule</button>
+              <div id="scList" class="sub mt-2"></div>
+            </div>
+          </div>
+
+          <!-- SECTION 5: ADVANCED -->
+          <div class="studio-sec" data-sec="advanced">
+            <div class="card">
+              <h2>Alerts &amp; Telegram Bot</h2>
+              <p class="sub">Configure webhook notifications (Discord/Slack) and the 2-way Telegram bot webhook.</p>
+              <div class="grid">
+                <div>
+                  <label class="mt-0">Webhook URL</label>
+                  <input id="alWebhook" placeholder="https://discord.com/api/webhooks/...">
+                </div>
+                <div>
+                  <label class="mt-0">Telegram Bot Token</label>
+                  <input id="alTgTok" type="password" placeholder="123456:ABC...">
+                  <label>Telegram Chat ID</label>
+                  <input id="alTgChat" placeholder="e.g. 123456789">
+                </div>
+              </div>
+              <div class="row mt-2">
+                <button class="compact" onclick="saveAlerts()">Save Alerts</button>
+                <button class="sec compact" onclick="testAlert()">Send Test</button>
+                <button class="sec compact" onclick="activateTelegramBotUI()">Activate Telegram Webhook</button>
+              </div>
+              <pre id="alOut">Alerts not configured.</pre>
+            </div>
+
+            <div class="card">
+              <h2>Evolution &amp; Feature Synthesizer</h2>
+              <p class="sub">Promote/quarantine models from telemetry, stage synthesized Skills/Pipelines, or inspect client sync.</p>
+              <div id="evoSummary" class="sub">Connect to inspect evolution state.</div>
+              <div class="row">
+                <input id="evoGoal" class="flex-2" placeholder="Describe a skill or pipeline to synthesize...">
+                <select id="evoKind" class="flex-1"><option value="auto">auto</option><option value="skill">skill</option><option value="pipeline">pipeline</option></select>
+              </div>
+              <div class="row mt-2">
+                <button class="compact" onclick="synthesizeUI()">Synthesize</button>
+                <button class="sec compact" onclick="runEvoCycleUI()">Run Cycle</button>
+                <button class="sec compact" onclick="rollbackEvoUI()">Rollback</button>
+                <button class="sec compact" onclick="viewClientSyncUI()">View Client Sync</button>
+              </div>
+              <div id="evoStaging" class="sub mt-2"></div>
+              <pre id="evoOut">Ready.</pre>
+            </div>
+
+            <div class="card">
+              <h2>Novel Publish-Prep Pack</h2>
+              <p class="sub">Format chapters for Royal Road, ScribbleHub, and Inkstone (stored in <code>publishprep:v1</code>).</p>
+              <div class="row">
+                <input id="pubChNum" type="number" placeholder="Ch #" style="width:92px">
+                <input id="pubTitle" class="flex-1" placeholder="Chapter title">
+              </div>
+              <label>Chapter Content / Draft</label>
+              <textarea id="pubContent" placeholder="Paste chapter text here..."></textarea>
+              <div class="row mt-2">
+                <button class="compact" onclick="genPublishPackUI()">Generate Pack</button>
+                <button class="sec compact" onclick="copyPackField('royalRoadHtml')">Copy Royal Road HTML</button>
+                <button class="sec compact" onclick="copyPackField('announcementPost')">Copy Teaser</button>
+              </div>
+              <pre id="pubOut">No publish packs generated yet.</pre>
+            </div>
+          </div>
         </div>
-        <label>Global Flags (checked = active)</label>
-        <div class="row" style="gap:12px;font-size:0.83rem;margin-top:4px">
-          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="mgrMaint" type="checkbox" style="width:auto"> Maintenance Mode</label>
-          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="mgrForceAuto" type="checkbox" style="width:auto"> Force Auto Mode</label>
-          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="mgrEdgeCache" type="checkbox" checked style="width:auto"> Edge Cache</label>
-          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="mgrSemCache" type="checkbox" checked style="width:auto"> Semantic Cache</label>
-          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="mgrRedact" type="checkbox" checked style="width:auto"> Secret Redact</label>
-          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="mgrVerified" type="checkbox" checked style="width:auto"> Verified Tools Gate</label>
-          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="mgrLowReason" type="checkbox" checked style="width:auto"> Fast Thinking</label>
-          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="mgrAutoSwap" type="checkbox" checked style="width:auto"> Auto-Swap Exhausted Pinned</label>
-          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="mgrWarmBaton" type="checkbox" checked style="width:auto"> Warm-Baton Spreader</label>
-          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="mgrAdaptiveRunway" type="checkbox" checked style="width:auto"> Adaptive Runway</label>
-          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="mgrStreamShield" type="checkbox" checked style="width:auto"> Stream Shield</label>
-        </div>
-        <label>Enabled Endpoints</label>
-        <div class="row" style="gap:10px;font-size:0.82rem;margin-top:4px">
-          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="ep_chat" type="checkbox" checked style="width:auto"> chat</label>
-          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="ep_anthropic" type="checkbox" checked style="width:auto"> anthropic</label>
-          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="ep_responses" type="checkbox" checked style="width:auto"> responses</label>
-          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="ep_agent" type="checkbox" checked style="width:auto"> agent</label>
-          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="ep_pipelines" type="checkbox" checked style="width:auto"> pipelines</label>
-          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="ep_mcp" type="checkbox" checked style="width:auto"> mcp</label>
-          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="ep_pics" type="checkbox" checked style="width:auto"> pics</label>
-          <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="ep_videos" type="checkbox" checked style="width:auto"> videos</label>
-        </div>
       </div>
-    </div>
-    <div class="row">
-      <button onclick="saveManagerUI()">Apply Whole-Server Policy</button>
-      <button class="sec" onclick="mgrAction('clear_cooldowns')">Clear All Cooldowns</button>
-      <button class="sec" onclick="mgrAction('clear_dead_models')">Reset Dead Models</button>
-      <button class="sec" onclick="mgrAction('clear_sticky_sessions')">Clear Sticky Pins</button>
-      <button class="sec" onclick="mgrAction('flush_cache')">Flush Edge Cache</button>
-      <button class="sec" onclick="mgrAction('reset_telemetry')">Reset Telemetry</button>
-    </div>
-    <pre id="mgrOut" style="margin-top:10px">Manager synced.</pre>
+    </section>
   </div>
-
-  <div class="grid">
-    <div class="card">
-      <h2>Smart Pipeline Runner</h2>
-      <div class="sub" style="margin-bottom:6px">Execute multi-stage pipelines (parallel branches, skill chaining, structured JSON &amp; agents).</div>
-      <label>Pipeline</label>
-      <select id="pipeSelect"></select>
-      <label>Input Prompt / Payload</label>
-      <textarea id="pipeInput" placeholder="Enter code, feature idea, or problem to run through multi-stage pipeline..."></textarea>
-      <button onclick="runPipelineUI()">Run Smart Pipeline</button>
-      <div id="pipeMeta" class="sub" style="margin-top:8px"></div>
-      <pre id="pipeOut" style="margin-top:8px">Ready.</pre>
-    </div>
-
-    <div class="card">
-      <h2>Create / Manage Custom Pipelines</h2>
-      <div class="sub" style="margin-bottom:6px">Save custom multi-stage workflows in Cloudflare KV (supports <code>llm</code>, <code>parallel</code>, <code>json</code>, <code>agent</code>).</div>
-      <label>Pipeline ID</label>
-      <input id="pipeNewId" placeholder="e.g. pr-release-check">
-      <label>Pipeline Name</label>
-      <input id="pipeNewName" placeholder="PR Release Readiness">
-      <label>Steps JSON</label>
-      <textarea id="pipeNewSteps">[{"id":"s1","type":"llm","group":"coding","skill":"code-review","promptTemplate":"Summarize risks in:\n{{input}}"},{"id":"s2","type":"json","group":"agent","promptTemplate":"Output JSON {ready:boolean,notes:string} from:\n{{prev}}"}]</textarea>
-      <button onclick="savePipelineUI()">Save Pipeline</button>
-      <div id="pipeList" class="sub" style="margin-top:10px"></div>
-    </div>
-  </div>
-
-  <div class="card" style="margin-bottom:16px">
-    <h2>Evolution, Feature Synthesizer &amp; Client Sync (<code>evolution:v1</code>)</h2>
-    <div class="sub" style="margin-bottom:8px">Synchronizes tool telemetry, promotes/quarantines models safely, synthesizes new Skills/Pipelines via AI into staging, and exports live client sync bundles.</div>
-    <div id="evoSummary" class="sub" style="margin-bottom:8px">Connect to inspect evolution state.</div>
-    <label>Goal / Capability to Synthesize (Skill or Multi-Stage Pipeline)</label>
-    <div class="row">
-      <input id="evoGoal" placeholder="e.g. Kubernetes YAML validator skill, or Novel chapter consistency checker pipeline" style="flex:3;min-width:240px">
-      <select id="evoKind" style="flex:1;min-width:130px"><option value="auto">auto</option><option value="skill">skill</option><option value="pipeline">pipeline</option></select>
-    </div>
-    <div class="row">
-      <button onclick="synthesizeUI()">Synthesize Feature</button>
-      <button class="sec" onclick="runEvoCycleUI()">Run Evolution Cycle</button>
-      <button class="sec" onclick="rollbackEvoUI()">Rollback Snapshot</button>
-      <button class="sec" onclick="viewClientSyncUI()">View Client Sync Bundle</button>
-    </div>
-    <div id="evoStaging" class="sub" style="margin-top:10px"></div>
-    <pre id="evoOut" style="margin-top:8px">Ready.</pre>
-  </div>
-
-  <div class="grid">
-    <div class="card">
-      <h2>Render.com Companion &amp; Cron Scheduler</h2>
-      <div id="renderInfo" class="sub" style="margin-bottom:6px">Connect to inspect Render companion status.</div>
-      <label>Render Service URL (optional override)</label>
-      <input id="rbUrl" placeholder="https://ai-gateway-render.onrender.com">
-      <div class="row" style="gap:10px;font-size:0.82rem;margin-top:6px">
-        <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="rbKeepWarm" type="checkbox" checked style="width:auto"> Keep-Warm (10m)</label>
-        <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="rbOffPipe" type="checkbox" checked style="width:auto"> Offload Pipelines</label>
-        <label style="margin:0;display:inline-flex;align-items:center;gap:4px"><input id="rbOffAgent" type="checkbox" checked style="width:auto"> Offload Deep Agents</label>
-      </div>
-      <div class="row">
-        <button onclick="saveRenderBridgeUI()">Save Render Bridge</button>
-        <button class="sec" onclick="pingRenderUI()">Ping /health</button>
-        <button class="sec" onclick="probeRenderUI()">Run 26-Provider Probe</button>
-      </div>
-      <label>Add Recurring Cron Job (KV <code>schedules:v1</code>)</label>
-      <div class="row">
-        <input id="scId" placeholder="job-id" style="flex:1">
-        <select id="scType" style="flex:1"><option value="novel_publish_prep">novel_publish_prep</option><option value="probe_all">probe_all</option><option value="pipeline">pipeline</option><option value="agent">agent</option><option value="evolve_cycle">evolve_cycle</option></select>
-        <input id="scDaily" placeholder="UTC HH:MM (e.g. 11:45)" style="flex:1">
-      </div>
-      <input id="scInput" placeholder="Chapter title/notes or prompt..." style="margin-top:6px">
-      <button class="sec" onclick="saveScheduleUI()">Save Cron Schedule</button>
-      <div id="scList" class="sub" style="margin-top:8px"></div>
-    </div>
-
-    <div class="card">
-      <h2>Novel Publish-Prep Pack (Royal Road / ScribbleHub / Inkstone)</h2>
-      <div class="sub" style="margin-bottom:6px">Polishes chapter text and generates ready-to-paste Royal Road HTML, ScribbleHub, Inkstone &amp; announcement posts (ban-safe, zero bot login).</div>
-      <div class="row">
-        <input id="pubChNum" type="number" placeholder="Ch #" style="width:90px">
-        <input id="pubTitle" placeholder="Chapter Title" style="flex:1">
-      </div>
-      <label>Chapter Content / Draft</label>
-      <textarea id="pubContent" placeholder="Paste chapter text here..."></textarea>
-      <div class="row">
-        <button onclick="genPublishPackUI()">Generate Publish Pack</button>
-        <button class="sec" onclick="copyPackField('royalRoadHtml')">Copy Royal Road HTML</button>
-        <button class="sec" onclick="copyPackField('announcementPost')">Copy Teaser</button>
-      </div>
-      <pre id="pubOut" style="margin-top:8px">No publish packs generated yet.</pre>
-    </div>
-  </div>
-
-  <div class="card" style="margin-bottom:16px">
-    <h2>Coding Agents Setup (OpenCode · Claude Code · Codex · Cursor/Cline · Aider)</h2>
-    <div class="sub" style="margin-bottom:8px">Copy-ready configs synced from <code>/v1/sync/clients</code>. Uses your gateway endpoint and free-only routing automatically.</div>
-    <div class="row" style="margin-bottom:8px">
-      <button class="sec" onclick="loadAgentConfigsUI()">Load Config Snippets</button>
-    </div>
-    <pre id="agentConfigsOut">Click "Load Config Snippets" after connecting your token.</pre>
-  </div>
-
-  <div class="card" style="margin-bottom:16px">
-    <h2>Quota Manager &amp; Saver</h2>
-    <div id="quotaInfo" class="sub">Loading quota state...</div>
-    <div class="row">
-      <button onclick="toggleQuotaSaver(true)">Enable Quota Saver</button>
-      <button class="sec" onclick="toggleQuotaSaver(false)">Disable Quota Saver</button>
-      <button class="sec" onclick="runCanaryHealerUI()">Run Canary Healer</button>
-      <button class="sec" onclick="recommendCodingModelUI()">Check Live Runway</button>
-    </div>
-    <pre id="quotaCanaryOut" style="display:none;margin-top:8px"></pre>
-  </div>
-
-  <div class="card" style="margin-bottom:16px">
-    <h2>Phase 2: Usage Analytics &amp; Health</h2>
-    <div id="analyticsInfo" class="sub">Loading analytics...</div>
-    <div id="providerHealth" style="margin-top:10px"></div>
-    <div id="exhaustionAlerts" style="margin-top:10px"></div>
-    <div class="row" style="margin-top:10px">
-      <button class="sec" onclick="refreshAnalytics()">Refresh Analytics</button>
-      <button class="sec" onclick="checkAlerts()">Check Alerts</button>
-    </div>
-  </div>
-
-  <div class="card" style="margin-bottom:16px">
-    <h2>Telemetry, Debug Logs &amp; Full-Stack Sync</h2>
-    <div id="telemetryInfo" class="sub">No telemetry loaded yet.</div>
-    <div id="leaderboard" class="sub" style="margin:0 0 10px"></div>
-    <div class="row" style="margin-bottom:8px">
-      <select id="dbgLevel" style="width:auto" onchange="loadDebugLogsUI()"><option value="all">All Levels</option><option value="error">Errors</option><option value="warn">Warnings</option><option value="info">Info</option></select>
-      <select id="dbgSource" style="width:auto" onchange="loadDebugLogsUI()"><option value="all">All Sources</option><option value="edge">Edge</option><option value="render">Render</option><option value="cron">Cron</option><option value="telegram">Telegram</option><option value="sync">Sync</option><option value="watchdog">Watchdog</option></select>
-      <button onclick="syncAllStackUI()">🔄 Sync Full Stack</button>
-      <button onclick="runWatchdogUI()">🛡 Watcher AI Heal + Evolve</button>
-      <button class="sec" onclick="reviveSubsystemsUI('all')">♻ Revive Subsystems</button>
-      <button class="sec" onclick="rollbackWatchdogUI()">↩ Rollback</button>
-      <button class="sec" onclick="loadDebugLogsUI()">Refresh Logs</button>
-      <button class="sec" onclick="flushLogsUI()">Flush Logs</button>
-    </div>
-    <div id="watchdogInfo" class="sub" style="margin:6px 0 8px">Watchdog heartbeats waiting for connection...</div>
-    <pre id="dbgLogsOut">Connect to stream merged Edge + Render + Cron + Telegram logs.</pre>
-  </div>
-
-  <div class="card" style="margin-bottom:16px">
-    <h2>Recent Requests (Live Audit Log)</h2>
-    <div style="overflow:auto">
-      <table>
-        <thead><tr><th>Time</th><th>Group</th><th>Provider / Model</th><th>Latency</th><th>Flags</th><th>Status</th></tr></thead>
-        <tbody id="auditRows"></tbody>
-      </table>
-    </div>
-  </div>
-
-  <div class="card">
-    <h2>Live Provider &amp; Binding Health</h2>
-    <div id="bindingsInfo" class="sub">Connect with your Gateway Token to load live status.</div>
-    <div style="overflow:auto">
-      <table>
-        <thead><tr><th>Provider</th><th>Active / Total Keys</th><th>KV Keys</th><th>OK / Fail</th><th>Last Status</th></tr></thead>
-        <tbody id="statusRows"></tbody>
-      </table>
-    </div>
-  </div>
-</div>
-</section>
-</div>
 </div>
 
 <script>
@@ -631,11 +1188,11 @@ function saveToken() {
   const tok = $('token').value.trim();
   localStorage.setItem('gw_token', tok);
   if ($('quickTok')) $('quickTok').value = tok;
-  if ($('sbConn')) $('sbConn').textContent = tok ? '✓ Token Connected' : '⚠️ Set Gateway Token';
+  if ($('sbConn')) $('sbConn').innerHTML = tok ? '<span class="status-dot ok"></span>Connected' : '<span class="status-dot warn"></span>Token required';
   if (tok) {
     loadChatDropdowns();
     refreshAll();
-    showToast('✓ Connected to Sentient AI Gateway');
+    showToast('Connected to Sentient Gateway');
   } else {
     showToast('Cleared token');
   }
@@ -1321,7 +1878,7 @@ async function syncAllStackUI() {
   $('dbgLogsOut').textContent = 'Running full-stack synchronization (Catalog + Evolution + KV + Render)...';
   const r = await fetch('/v1/admin/sync/all', { method: 'POST', headers: headers(), body: '{}' });
   const j = await r.json();
-  showToast(j.ok ? '✓ Full Stack Synchronized' : 'Sync finished with warnings');
+  showToast(j.ok ? 'Full stack synchronized' : 'Sync finished with warnings');
   await refreshAll();
 }
 
@@ -1338,7 +1895,7 @@ async function loadWatchdogUI() {
     const w = j.watchdog || {};
     const subs = Object.entries(w.subsystems || {}).map(function (kv) {
       const k = kv[0], v = kv[1] || {};
-      const icon = v.status === 'healthy' ? '🟢' : (v.status === 'isolated' ? '🔴' : '🟡');
+      const icon = '<span class="status-dot ' + (v.status === 'healthy' ? 'ok' : (v.status === 'isolated' ? 'bad' : 'warn')) + '"></span>';
       return icon + ' ' + k + ':' + (v.status || 'healthy') + (v.consecutiveErrors ? '(' + v.consecutiveErrors + ' err)' : '');
     }).join(' · ');
     const resCount = (w.latestResearch?.arxivPapers?.length || 0) + ' arXiv / ' + (w.latestResearch?.githubUpdates?.length || 0) + ' GitHub';
@@ -1359,13 +1916,13 @@ async function runWatchdogUI() {
     body: JSON.stringify({ trigger: 'dashboard', withAi: true, withResearch: true })
   });
   const j = await r.json();
-  showToast(j.ok ? ('🛡 Watchdog: ' + ((j.actions || []).length || 0) + ' action(s)') : 'Watchdog finished with warning');
+  showToast(j.ok ? ('Watchdog: ' + ((j.actions || []).length || 0) + ' action(s)') : 'Watchdog finished with warning');
   await refreshAll();
 }
 
 async function reviveSubsystemsUI(sub) {
   await fetch('/v1/admin/watchdog/revive', { method: 'POST', headers: headers(), body: JSON.stringify({ subsystem: sub || 'all' }) });
-  showToast('♻ Subsystems revived');
+  showToast('Subsystems revived');
   await loadWatchdogUI();
 }
 
@@ -1402,15 +1959,16 @@ function showToast(msg) {
 }
 
 const THEME_META_COLORS = {
-  aurora: '#080c17',
-  cyber: '#04070e',
-  sakura: '#0f0815',
-  emerald: '#040d0b',
-  daylight: '#f3f6fc'
+  obsidian: '#09090b',
+  slate: '#0b1120',
+  warm: '#141312',
+  daylight: '#fafafa'
 };
+const LEGACY_THEME_MAP = { aurora: 'obsidian', cyber: 'obsidian', emerald: 'slate', sakura: 'warm' };
 
 function setTheme(name) {
-  const t = THEME_META_COLORS[name] ? name : 'aurora';
+  const mapped = LEGACY_THEME_MAP[name] || name;
+  const t = THEME_META_COLORS[mapped] ? mapped : 'obsidian';
   document.documentElement.setAttribute('data-theme', t);
   if ($('themeSel')) $('themeSel').value = t;
   const tc = document.querySelector('meta[name="theme-color"]');
@@ -1418,7 +1976,21 @@ function setTheme(name) {
   try { localStorage.setItem('gw_theme_v1', t); } catch {}
 }
 
-setTheme(localStorage.getItem('gw_theme_v1') || 'aurora');
+setTheme(localStorage.getItem('gw_theme_v1') || 'obsidian');
+
+function switchStudioSection(sec) {
+  const valid = ['overview', 'playground', 'routing', 'automation', 'advanced'];
+  const target = valid.includes(sec) ? sec : 'overview';
+  document.querySelectorAll('.studio-sec').forEach(el => {
+    el.classList.toggle('active', el.getAttribute('data-sec') === target);
+  });
+  document.querySelectorAll('.studio-nav-btn').forEach(el => {
+    el.classList.toggle('active', el.getAttribute('data-sec') === target);
+  });
+  try { localStorage.setItem('gw_studio_sec_v1', target); } catch {}
+}
+
+switchStudioSection(localStorage.getItem('gw_studio_sec_v1') || 'overview');
 
 function closeSidebar() {
   $('sidebar').classList.remove('open');
@@ -1436,12 +2008,12 @@ function toggleSidebar() {
   }
 }
 
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSidebar(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeSidebar(); closeArtifactDrawer(); } });
 
 function switchTab(tab) {
   const isChat = tab === 'chat';
   $('chatView').style.display = isChat ? 'flex' : 'none';
-  $('studioView').style.display = isChat ? 'none' : 'block';
+  $('studioView').style.display = isChat ? 'none' : 'flex';
   $('tabChat').classList.toggle('active', isChat);
   $('tabStudio').classList.toggle('active', !isChat);
   closeSidebar();
@@ -1479,9 +2051,9 @@ function renderSidebar() {
   $('sbChats').innerHTML = chats.map(c =>
     '<div class="chat-item ' + (c.id === activeChatId ? 'active' : '') + '" onclick="activeChatId=\\'' + c.id + '\\';renderSidebar();renderMessages();closeSidebar()">' +
     '<span>' + escHtml(c.title || 'Chat') + '</span>' +
-    '<button class="sec" style="margin:0;padding:1px 6px;font-size:0.7rem" onclick="delChat(\\'' + c.id + '\\',event)">×</button></div>'
+    '<button class="chat-del" title="Delete chat" onclick="delChat(\\'' + c.id + '\\',event)">×</button></div>'
   ).join('');
-  $('sbConn').textContent = $('token').value.trim() ? '✓ Token Connected' : '⚠️ Set Gateway Token';
+  $('sbConn').innerHTML = $('token').value.trim() ? '<span class="status-dot ok"></span>Connected' : '<span class="status-dot warn"></span>Token required';
 }
 
 function escHtml(s) {
@@ -1567,7 +2139,7 @@ function downloadArtifact() {
   a.click();
 }
 async function saveShareArtifact(btn) {
-  if (!$('token').value.trim()) { showToast('⚠️ Connect your Gateway Token first!'); return; }
+  if (!$('token').value.trim()) { showToast('Connect your Gateway Token first'); return; }
   const wrap = btn.closest('.code-wrap');
   const lang = (wrap?.getAttribute('data-lang') || 'code').toLowerCase();
   const content = wrap?.querySelector('code')?.textContent || '';
@@ -1617,13 +2189,18 @@ function renderMessages() {
   const c = currentChat();
   const box = $('chatMsgs');
   if (!c.messages.length) {
-    box.innerHTML = '<div class="msg-row assistant"><div class="bubble">Hiii~ I\\'m <b>Jarvis ✿</b> running on your Cloudflare + Render Hybrid Gateway.<br><small style="color:var(--muted)">Adaptive across PC, tablet &amp; phone. Switch 5 themes above, toggle 🤖 Agentic Web Tools, attach images/code files, or launch <a href="https://sentient-web.pages.dev" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">Sentient WebApp</a>!</small>' +
+    box.innerHTML = '<div class="welcome-wrap">' +
+      '<div class="welcome-mark"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg></div>' +
+      '<h1 class="welcome-title">Sentient Gateway</h1>' +
+      '<p class="welcome-sub">Edge-native free AI inference console. Route across free providers, run agentic web/MCP tools, or manage keys and telemetry in Studio.</p>' +
       '<div class="welcome-grid">' +
-      '<button class="welcome-chip" onclick="quickPrompt(\\'Fetch and summarize https://news.ycombinator.com\\', true)">🌐 Browse &amp; Summarize Web</button>' +
-      '<button class="welcome-chip" onclick="quickPrompt(\\'List active gateway cron schedules and status\\', true)">⏰ Check Cron Schedules</button>' +
-      '<button class="welcome-chip" onclick="genChatImage(\\'A sunlit cozy futuristic library overlooking Tokyo twilight, anime art\\')">🎨 /img FLUX Art</button>' +
-      '<button class="welcome-chip" onclick="switchTab(\\'studio\\')">⚙️ Open Server Studio</button>' +
-      '</div></div></div>';
+      '<button class="welcome-chip" onclick="quickPrompt(\\'Fetch and summarize https://news.ycombinator.com\\', true)"><strong>Summarize a URL</strong><span>Browse &amp; extract Hacker News</span></button>' +
+      '<button class="welcome-chip" onclick="quickPrompt(\\'List active gateway cron schedules and status\\', true)"><strong>Inspect Gateway</strong><span>Check schedules &amp; live status</span></button>' +
+      '<button class="welcome-chip" onclick="genChatImage(\\'Minimalist architectural concrete pavilion at twilight, soft warm light, editorial photography\\')"><strong>Generate Image</strong><span>Test /v1/pics free image route</span></button>' +
+      '<button class="welcome-chip" onclick="switchTab(\\'studio\\')"><strong>Open Studio</strong><span>Keys, tokens, routing &amp; logs</span></button>' +
+      '</div>' +
+      '<div class="welcome-hint">Full multi-project workspace available at <a href="https://sentient-web.pages.dev" target="_blank" rel="noopener noreferrer">sentient-web.pages.dev</a></div>' +
+      '</div>';
     return;
   }
   box.innerHTML = c.messages.map((m, idx) => {
@@ -1632,7 +2209,7 @@ function renderMessages() {
     const meta = m.role === 'assistant'
       ? '<div class="msg-meta">' + escHtml(m.meta || '') +
         ' <button onclick="navigator.clipboard?.writeText(chats.find(x=>x.id===activeChatId).messages[' + idx + '].content)">Copy</button>' +
-        ' <button onclick="speakText(chats.find(x=>x.id===activeChatId).messages[' + idx + '].content)">🔊 Speak</button></div>'
+        ' <button onclick="speakText(chats.find(x=>x.id===activeChatId).messages[' + idx + '].content)">Speak</button></div>'
       : '';
     return '<div class="msg-row ' + m.role + '"><div class="bubble">' + imgs + body + '</div>' + meta + '</div>';
   }).join('');
@@ -1643,18 +2220,18 @@ let chatResearch = false;
 function toggleAgentic() {
   chatAgentic = !chatAgentic;
   $('btnAgentic').classList.toggle('on', chatAgentic);
-  $('btnAgentic').textContent = chatAgentic ? '🤖 Agent + Web/MCP: ON' : '🤖 Agent + Web/MCP: OFF';
+  $('btnAgentic').textContent = chatAgentic ? 'Agent Tools: ON' : 'Agent Tools: OFF';
 }
 function toggleResearchMode() {
   chatResearch = !chatResearch;
   $('btnResearch').classList.toggle('on', chatResearch);
-  $('btnResearch').textContent = chatResearch ? '🔬 Deep Research: ON' : '🔬 Deep Research';
+  $('btnResearch').textContent = chatResearch ? 'Deep Research: ON' : 'Deep Research';
 }
 
 function renderAttStrip() {
   $('attStrip').innerHTML = pendingAtts.map((a, i) =>
     '<div class="att-chip">' +
-    (a.type === 'image' ? '<img src="' + a.dataUrl + '">' : '📄') +
+    (a.type === 'image' ? '<img src="' + a.dataUrl + '">' : '<span class="att-file">FILE</span>') +
     '<span>' + escHtml(a.name.slice(0, 22)) + '</span>' +
     '<button class="sec" style="margin:0;padding:0 5px" onclick="pendingAtts.splice(' + i + ',1);renderAttStrip()">×</button></div>'
   ).join('');
@@ -1711,15 +2288,15 @@ let speechRec = null;
 function toggleMic() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { showToast('SpeechRecognition not supported in this browser — type or attach audio instead.'); return; }
-  if (speechRec) { speechRec.stop(); speechRec = null; $('micBtn').textContent = '🎤'; return; }
+  if (speechRec) { speechRec.stop(); speechRec = null; $('micBtn').classList.remove('recording'); return; }
   speechRec = new SR();
   speechRec.lang = 'en-US';
   speechRec.onresult = ev => {
     const txt = ev.results?.[0]?.[0]?.transcript || '';
     if (txt) $('chatInput').value = ($('chatInput').value ? $('chatInput').value + ' ' : '') + txt;
   };
-  speechRec.onend = () => { speechRec = null; $('micBtn').textContent = '🎤'; };
-  $('micBtn').textContent = '🔴';
+  speechRec.onend = () => { speechRec = null; $('micBtn').classList.remove('recording'); };
+  $('micBtn').classList.add('recording');
   speechRec.start();
 }
 
@@ -1738,15 +2315,15 @@ function stopChat() {
 async function genChatImage(explicitPrompt) {
   const prompt = explicitPrompt || $('chatInput').value.trim();
   if (!prompt) {
-    showToast('Type an image prompt in the box (or send "/img your idea"), then tap 🎨 /img.');
+    showToast('Enter an image prompt first, then click Image.');
     $('chatInput').focus();
     return;
   }
-  if (!$('token').value.trim()) { showToast('⚠️ Enter your Gateway Token in the top bar first!'); $('quickTok').focus(); return; }
+  if (!$('token').value.trim()) { showToast('Enter your Gateway Token in the top bar first'); $('quickTok').focus(); return; }
   $('chatInput').value = '';
   const c = currentChat();
   c.messages.push({ role: 'user', content: '/img ' + prompt });
-  c.messages.push({ role: 'assistant', content: '🎨 Generating image...', meta: 'FLUX' });
+  c.messages.push({ role: 'assistant', content: 'Generating image...', meta: 'pics' });
   renderMessages();
   const r = await fetch('/v1/pics', { method: 'POST', headers: headers(), body: JSON.stringify({ prompt }) });
   const j = await r.json();
@@ -1838,7 +2415,7 @@ async function sendChat() {
       if (!r.ok) {
         asstMsg.content = 'Error (' + r.status + '): ' + (j.error?.message || JSON.stringify(j));
       } else {
-        const traceTxt = (j.toolTrace || []).map(t => '🛠 \\x60' + t.tool + '\\x60 (' + t.durationMs + 'ms)').join(' · ');
+        const traceTxt = (j.toolTrace || []).map(t => '\\x60' + t.tool + '\\x60 (' + t.durationMs + 'ms)').join(' · ');
         asstMsg.content = (traceTxt ? traceTxt + '\\n\\n' : '') + (j.reply || '');
         asstMsg.meta = (j.provider || '-') + '/' + (j.model || '-') + ' · ' + (j.steps || 1) + ' step(s)';
       }

@@ -6,9 +6,7 @@
 //   • GitHub repository search via the public REST API
 //   • DuckDuckGo instant-answer JSON
 //   • DuckDuckGo Lite fallback (best-effort scraping)
-//   • Microsoft Bing: keyless HTML result extraction
-//     OR Bing Web Search API v7 when a key is configured
-//     (env.BING_SEARCH_API_KEY / env.BING_API_KEY; Ocp-Apim-Subscription-Key).
+//   • Microsoft Bing: keyless HTML result extraction only.
 //   • SearXNG metasearch: GET <SEARXNG_URL>/search?q=…&format=json; no key needed,
 //     but the instance must enable JSON output. Set env.SEARXNG_URL / env.SEARXNG_BASE_URL
 //     (or `searxngUrl`); otherwise `searxng` returns [] and other backends fill in.
@@ -229,23 +227,8 @@ async function bingHtmlSearch(query, limit) {
   return results;
 }
 
-// Microsoft Bing. If `apiKey` is present use Bing Web Search API v7
-// (`Ocp-Apim-Subscription-Key`); otherwise use keyless Bing HTML search.
-async function bingSearch(query, limit, apiKey) {
-  // 1) Official Bing Web Search API v7 (requires Microsoft key; no paid fallback assumed).
-  if (apiKey) {
-    const url = `https://api.bing.microsoft.com/v7.0/search?q=${encodeURIComponent(query)}&count=${limit}&mkt=en-US&responseFilter=Webpages&safeSearch=Off`;
-    const j = await fetchJson(url, 9000, { 'Ocp-Apim-Subscription-Key': apiKey });
-    const pages = Array.isArray(j?.webPages?.value) ? j.webPages.value : [];
-    return pages.map(p => ({
-      title: (p.name || '').slice(0, 200),
-      url: p.url || '',
-      snippet: stripTags(p.snippet || p.description || '').slice(0, 300),
-      source: 'bing'
-    })).filter(r => r.url);
-  }
-
-  // 2) Keyless Bing HTML search.
+// Microsoft Bing — keyless HTML extraction only. No paid search API.
+async function bingSearch(query, limit) {
   return await bingHtmlSearch(query, limit);
 }
 
@@ -354,9 +337,8 @@ export function rankResults(results, query, limit) {
 }
 
 // Main entry. `sources` can restrict backends; default runs all in parallel.
-// `bingApiKey` (or env.BING_SEARCH_API_KEY / env.BING_API_KEY) enables Bing API v7;
-// otherwise `bing` uses keyless Bing HTML result extraction.
-async function webSearchOnce(query, { limit = 8, sources = ['searxng', 'github', 'duckduckgo', 'bing'], bingApiKey = null, searxngUrl = null } = {}, env = null) {
+// Every backend is free and keyless.
+async function webSearchOnce(query, { limit = 8, sources = ['searxng', 'github', 'duckduckgo', 'bing'], searxngUrl = null } = {}, env = null) {
   const q = String(query || '').trim();
   if (!q) return { query: q, results: [], sourcesTried: [], note: 'empty query' };
   const lim = Math.max(1, Math.min(20, Number(limit) || 8));
@@ -364,7 +346,6 @@ async function webSearchOnce(query, { limit = 8, sources = ['searxng', 'github',
   const wantDdg = sources.includes('duckduckgo');
   const wantBing = sources.includes('bing');
   const wantSearxng = sources.includes('searxng');
-  const bingKey = bingApiKey || env?.BING_SEARCH_API_KEY || env?.BING_API_KEY || null;
   const searxBase = searxngUrl || env?.SEARXNG_URL || env?.SEARXNG_BASE_URL || null;
   const tasks = [];
   if (wantGh) tasks.push(githubRepoSearch(q, lim).catch(() => []));
@@ -372,7 +353,7 @@ async function webSearchOnce(query, { limit = 8, sources = ['searxng', 'github',
     tasks.push(ddgInstantAnswer(q).catch(() => []));
     tasks.push(ddgHtmlSearch(q, lim).catch(() => []));
   }
-  if (wantBing) tasks.push(bingSearch(q, lim, bingKey).catch(() => []));
+  if (wantBing) tasks.push(bingSearch(q, lim).catch(() => []));
   if (wantSearxng) tasks.push(searxngSearch(q, lim, searxBase).catch(() => []));
   const settled = await Promise.allSettled(tasks);
   let results = [];

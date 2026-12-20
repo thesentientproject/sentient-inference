@@ -653,11 +653,11 @@ export function App() {
                   <img
                     src="./assets/logo-mark.png"
                     alt="Sentient Logo"
-                    className="w-14 h-14 shrink-0 drop-shadow-[0_0_30px_rgba(139,92,246,0.6)]"
+                    className="w-12 h-12 shrink-0 rounded-xl border border-white/10"
                   />
-                  <div>
-                    <div className="text-white font-black text-[28px] tracking-tight leading-none">Sentient</div>
-                    <div className="text-blue-200/90 text-[11px] uppercase tracking-[0.2em] font-bold">THE SENTIENT PROJECT</div>
+                  <div className="text-left">
+                    <div className="text-white font-semibold text-[26px] tracking-tight leading-none">Sentient</div>
+                    <div className="text-zinc-300/90 text-[10.5px] uppercase tracking-[0.2em] font-medium mt-1">THE SENTIENT PROJECT</div>
                   </div>
                 </div>
               </div>

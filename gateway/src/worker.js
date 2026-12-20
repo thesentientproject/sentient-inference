@@ -54,6 +54,7 @@ import {
   getABTestResults,
   stopABTest,
   verifyClientToken,
+  constantTimeStrEq,
   listVirtualTokens,
   createVirtualToken,
   revokeVirtualToken,
@@ -257,6 +258,7 @@ import {
   buildMemorySystemMessage
 } from './memory.js';
 import { autoManageMemory, consolidateMemoryScope, listMemoryScopes } from './memory_manager.js';
+import { hasD1, queryRecentLogs, pruneOldLogs } from './store/d1.js';
 
 // Near-duplicate index persistence: isolates are ephemeral, so the index is
 // hydrated once per isolate from KV and re-snapshotted (coalesced writes) on
@@ -1226,13 +1228,16 @@ async function handleImages(request, env, ctx) {
     size: body.size || '1024x1024'
   });
   if (!result.ok) {
-  recordTelemetry(env, ctx, { group: 'pics', ok: false });
+    recordTelemetry(env, ctx, { group: 'pics', ok: false });
+    recordAuditLog({ group: 'pics', provider: '-', model: body.model || 'pics', latencyMs: result.latencyMs || null, status: result.status || 503, ok: false });
+    recordDebugLog({ source: 'edge', group: 'pics', status: result.status || 503, ok: false, model: body.model || 'pics', message: result.error || 'Image generation failed', detail: JSON.stringify(result.attempts || []).slice(0, 380) }, env);
     return jsonResponse({
       error: { message: result.error, attempts: result.attempts, ...(result.code ? { code: result.code } : {}) },
       ...(result.warnings ? { warnings: result.warnings } : {})
     }, result.status || 503, result.code ? { 'X-Gateway-Warning': result.code } : {});
   }
   recordTelemetry(env, ctx, { group: 'pics', ok: true, latencyMs: result.latencyMs });
+  recordAuditLog({ group: 'pics', provider: result.provider, model: result.model, latencyMs: result.latencyMs, status: 200, ok: true });
   const outJson = result.warnings ? { ...result.json, warnings: result.warnings } : result.json;
   return jsonResponse(outJson, 200, {
     'X-Gateway-Group': 'pics',
@@ -1488,7 +1493,9 @@ async function handleTTS(request, env, ctx) {
   }
   const result = await routeTTS({ env, input: body.input, voice: body.voice || 'autumn' });
   if (!result.ok) {
-  recordTelemetry(env, ctx, { group: 'tts', ok: false });
+    recordTelemetry(env, ctx, { group: 'tts', ok: false });
+    recordAuditLog({ group: 'tts', provider: '-', model: body.voice || 'tts', latencyMs: result.latencyMs || null, status: result.status || 503, ok: false });
+    recordDebugLog({ source: 'edge', group: 'tts', status: result.status || 503, ok: false, model: body.voice || 'tts', message: result.error || 'TTS failed', detail: JSON.stringify(result.attempts || []).slice(0, 380) }, env);
     return jsonResponse({ error: { message: result.error, attempts: result.attempts } }, result.status || 503);
   }
   recordTelemetry(env, ctx, { group: 'tts', ok: true, latencyMs: result.latencyMs });
@@ -1634,12 +1641,17 @@ async function executeScheduleItem({ env, ctx, sched }) {
       } else {
         const info = await tgCall(creds.token, 'getWebhookInfo', {}).catch(() => null);
         const current = String(info?.result?.url || '');
-        const expected = `${new URL(env?.GATEWAY_PUBLIC_URL || 'https://ai-gateway.shashikantkashyap900.workers.dev').origin}/telegram/webhook`;
-        if (current === expected) {
-          out = { ok: true, via: 'edge', summary: 'Webhook OK' };
+        const expectedBase = String(env?.GATEWAY_PUBLIC_URL || '').trim();
+        if (!expectedBase) {
+          out = { ok: true, via: 'edge', summary: 'Webhook guard skipped (GATEWAY_PUBLIC_URL not set)' };
         } else {
-          const res = await tgRegisterWebhook(env, new URL(expected).origin).catch(err => ({ ok:false, error: err?.message || String(err) }));
-          out = { ok: Boolean(res?.ok), via: 'edge', summary: res?.ok ? `Webhook re-registered -> ${expected}` : `Webhook fix failed: ${res?.error || 'unknown'}` };
+          const expected = `${new URL(expectedBase).origin}/telegram/webhook`;
+          if (current === expected) {
+            out = { ok: true, via: 'edge', summary: 'Webhook OK' };
+          } else {
+            const res = await tgRegisterWebhook(env, new URL(expected).origin).catch(err => ({ ok:false, error: err?.message || String(err) }));
+            out = { ok: Boolean(res?.ok), via: 'edge', summary: res?.ok ? `Webhook re-registered -> ${expected}` : `Webhook fix failed: ${res?.error || 'unknown'}` };
+          }
         }
       }
     } else if (sched.taskType === 'quota_housekeeping') {
@@ -1802,13 +1814,17 @@ Write the single message to send now.`
 
   await markScheduleRun(env, sched.id, out);
   beatSubsystem('cron_scheduler', { ok: out.ok, error: out.ok ? null : out.summary });
-  recordDebugLog({
-    source: 'cron',
-    group: sched.taskType,
-    ok: out.ok,
-    status: out.ok ? 200 : 500,
-    message: `Schedule [${sched.id}] via ${out.via || 'edge'}: ${out.summary || (out.ok ? 'OK' : 'failed')}`
-  }, env);
+  // Only push cron entries into the user-visible debug ring when they fail or perform real work
+  const noisyOkTasks = new Set(['quota_housekeeping', 'webhook_guard', 'probe_all', 'cron_heartbeat']);
+  if (!out.ok || !noisyOkTasks.has(sched.taskType)) {
+    recordDebugLog({
+      source: 'cron',
+      group: sched.taskType,
+      ok: out.ok,
+      status: out.ok ? 200 : 500,
+      message: `Schedule [${sched.id}] via ${out.via || 'edge'}: ${out.summary || (out.ok ? 'OK' : 'failed')}`
+    }, env);
+  }
   if (sched.notifyTelegram) {
     await sendAlertNow(`Cron [${sched.name}] (${out.ok ? 'OK' : 'FAIL'})`, { summary: out.summary, via: out.via }).catch(() => {});
   }
@@ -2187,27 +2203,18 @@ export default {
       });
     }
 
-    await hydrateCatalogFromCache();
-    setQuotaWaitUntilCtx(ctx);
-    await hydrateFromKV(env);
-    await hydrateAlertsFromKV(env);
-    await hydrateQuotaFromKV(env);
-    await hydrateSkillsAndMcpsFromKV(env);
-    await hydratePipelinesFromKV(env);
-    if (shouldAutoSyncCatalog() && ctx?.waitUntil) {
-      ctx.waitUntil(syncDynamicCatalog(env, ctx));
-    }
     const url = new URL(request.url);
     let path = url.pathname.replace(/\/+$/, '') || '/';
     if (path.startsWith('/v1/v1/')) path = path.slice(3);
 
+    // Zero-KV fast path for static UI, manifest, and lightweight health probe
     if (request.method === 'GET' && path === '/manifest.webmanifest') {
       return jsonResponse({
         name: 'Sentient AI Gateway',
         short_name: 'Sentient AI',
         start_url: '/app',
         display: 'standalone',
-        background_color: '#0b1020',
+        background_color: '#09090b',
         theme_color: '#f38020',
         description: 'AI Chat WebApp, Agentic Browser Tools, Pipelines & Server Studio'
       });
@@ -2240,22 +2247,6 @@ export default {
       });
     }
 
-    if (request.method === 'POST' && path === '/telegram/webhook') {
-      const { token } = getTelegramBotCreds(env);
-      if (!token) return jsonResponse({ ok: false, error: 'Telegram bot not configured' }, 503);
-      const expectedSecret = await getTelegramWebhookSecret(env);
-      const suppliedSecret = request.headers.get('x-telegram-bot-api-secret-token') || '';
-      if (suppliedSecret !== expectedSecret) {
-        return jsonResponse({ ok: false, error: 'Invalid Telegram secret token' }, 401);
-      }
-      let update;
-      try { update = await request.json(); } catch { return jsonResponse({ ok: false }, 400); }
-      const p = processTelegramUpdate({ env, ctx, update }).catch(() => {});
-      if (ctx?.waitUntil) ctx.waitUntil(p);
-      else await p;
-      return jsonResponse({ ok: true });
-    }
-
     if (request.method === 'GET' && (path === '/' || path === '/health')) {
       return jsonResponse({
         ok: true,
@@ -2265,7 +2256,8 @@ export default {
         principle: FREE_ONLY_PRINCIPLE,
         bindings: {
           workersAI: Boolean(env?.AI),
-          kvState: Boolean(env?.GATEWAY_KV)
+          kvState: Boolean(env?.GATEWAY_KV),
+          d1Soul: Boolean(env?.SOUL_DB)
         },
         groups: Object.keys(GROUPS),
         endpoints: {
@@ -2308,6 +2300,38 @@ export default {
           adminMcps: '/v1/admin/mcps'
         }
       });
+    }
+
+    // Parallelize KV state hydration only for API/webhook routes
+    setQuotaWaitUntilCtx(ctx);
+    await Promise.all([
+      hydrateCatalogFromCache(),
+      hydrateFromKV(env),
+      hydrateAlertsFromKV(env),
+      hydrateQuotaFromKV(env),
+      hydrateSkillsAndMcpsFromKV(env),
+      hydratePipelinesFromKV(env)
+    ]);
+    if (shouldAutoSyncCatalog() && ctx?.waitUntil) {
+      ctx.waitUntil(syncDynamicCatalog(env, ctx));
+    }
+
+    if (request.method === 'POST' && path === '/telegram/webhook') {
+      const { token } = getTelegramBotCreds(env);
+      if (!token) return jsonResponse({ ok: false, error: 'Telegram bot not configured' }, 503);
+      const expectedSecret = await getTelegramWebhookSecret(env);
+      const suppliedSecret = request.headers.get('x-telegram-bot-api-secret-token') || '';
+      if (!expectedSecret || !constantTimeStrEq(suppliedSecret, expectedSecret)) {
+        return jsonResponse({ ok: false, error: 'Invalid Telegram secret token' }, 401);
+      }
+      let update;
+      try { update = await request.json(); } catch { return jsonResponse({ ok: false }, 400); }
+      const p = processTelegramUpdate({ env, ctx, update }).catch(err => {
+        console.error(JSON.stringify({ event: 'telegram_webhook_error', error: err?.message || String(err) }));
+      });
+      if (ctx?.waitUntil) ctx.waitUntil(p);
+      else await p;
+      return jsonResponse({ ok: true });
     }
 
     const clientIP = request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || 'unknown';
@@ -3106,14 +3130,33 @@ export default {
         const renderLogsRes = wantRender
           ? await tryOffloadToRender({ env, ctx, path: '/internal/logs', method: 'GET', timeoutMs: 4000 })
           : { offloaded: false };
-        const logs = getFilteredDebugLogs({
-          level: url.searchParams.get('level') || '',
-          source: url.searchParams.get('source') || '',
-          q: url.searchParams.get('q') || '',
-          limit: url.searchParams.get('limit') || 60,
-          extraLogs: renderLogsRes.offloaded ? (renderLogsRes.json?.logs || []) : []
-        });
-        return jsonResponse({ ok: true, count: logs.length, renderAttached: Boolean(renderLogsRes.offloaded), logs });
+        const lvl = url.searchParams.get('level') || '';
+        const src = url.searchParams.get('source') || '';
+        const q = (url.searchParams.get('q') || '').trim().toLowerCase();
+        const lim = Number(url.searchParams.get('limit') || 60) || 60;
+        let logs = [];
+        let backing = 'memory';
+        if (hasD1(env)) {
+          try {
+            const d1Rows = await queryRecentLogs(env, { level: lvl, source: src, limit: Math.min(200, lim) });
+            if (Array.isArray(d1Rows) && d1Rows.length > 0) {
+              const merged = [...d1Rows, ...(renderLogsRes.offloaded ? (renderLogsRes.json?.logs || []) : [])];
+              logs = q ? merged.filter(it => JSON.stringify(it).toLowerCase().includes(q)) : merged;
+              logs = logs.slice(0, lim);
+              backing = 'd1';
+            }
+          } catch {}
+        }
+        if (!logs.length) {
+          logs = getFilteredDebugLogs({
+            level: lvl,
+            source: src,
+            q,
+            limit: lim,
+            extraLogs: renderLogsRes.offloaded ? (renderLogsRes.json?.logs || []) : []
+          });
+        }
+        return jsonResponse({ ok: true, backing, count: logs.length, renderAttached: Boolean(renderLogsRes.offloaded), logs });
       }
       if (request.method === 'DELETE' && path === '/v1/admin/logs') {
         const out = await runServerManagerAction(env, 'flush_logs');
@@ -4194,45 +4237,58 @@ export default {
   },
 
   async scheduled(_event, env, ctx) {
-    await hydrateFromKV(env);
-    await hydrateAlertsFromKV(env);
-    await hydrateQuotaFromKV(env);
-    await hydrateSkillsAndMcpsFromKV(env);
-    await hydratePipelinesFromKV(env);
+    setQuotaWaitUntilCtx(ctx);
+    await Promise.all([
+      hydrateFromKV(env),
+      hydrateAlertsFromKV(env),
+      hydrateQuotaFromKV(env),
+      hydrateSkillsAndMcpsFromKV(env),
+      hydratePipelinesFromKV(env)
+    ]);
+    const logCronErr = (step, err) => {
+      console.error(JSON.stringify({ event: 'cron_error', step, error: err?.message || String(err) }));
+    };
     ctx.waitUntil((async () => {
-      // 1. Keep Render companion warm only when Render Bridge is actually configured & enabled
+      // 1. Keep Render companion warm only when Render Bridge is configured & enabled
       const mgr = getServerManagerConfig();
       const rbStatus = getRenderBridgeStatus(env);
       if (rbStatus.configured && rbStatus.enabled && mgr.renderBridge?.keepWarm !== false) {
-        const ping = await pingRenderHealth({ env }).catch(() => ({ ok: false }));
+        const ping = await pingRenderHealth({ env }).catch(err => ({ ok: false, error: err?.message || String(err) }));
         beatSubsystem('render_bridge', { ok: Boolean(ping?.ok), latencyMs: ping?.latencyMs ?? null, error: ping?.error || null });
+        if (!ping?.ok) console.warn(JSON.stringify({ event: 'render_ping_failed', error: ping?.error || 'unreachable' }));
       } else {
         beatSubsystem('render_bridge', { ok: true });
       }
-      // 2. Sync dynamic catalog / Free Provider Scan + Watchdog Self-Heal + 6h Research Evolve
+      // 2. Throttle heavy external syncs: full scan every 6h, catalog sync hourly (not 144x/day)
       const nowUtc = new Date();
       const isResearchWindow = nowUtc.getUTCHours() % 6 === 0 && nowUtc.getUTCMinutes() < 12;
+      const isHourlySync = nowUtc.getUTCMinutes() < 10;
       if (isResearchWindow) {
-        await scanFreeProviders(env, ctx, { probeKeys: true }).catch(() => {});
-      } else {
-        await syncDynamicCatalog(env, ctx);
+        await scanFreeProviders(env, ctx, { probeKeys: true }).catch(err => logCronErr('scanFreeProviders', err));
+      } else if (isHourlySync) {
+        await syncDynamicCatalog(env, ctx).catch(err => logCronErr('syncDynamicCatalog', err));
       }
+      // Stop running LLM-based self-heal + cache flushes every 10m in fresh cron isolates
       await runWatchdogSelfHealCycle({
         env,
         ctx,
         trigger: isResearchWindow ? 'cron_research' : 'cron_heartbeat',
-        withAi: !isCodingLaneHot(),
+        withAi: isResearchWindow,
         withResearch: isResearchWindow
-      }).catch(() => {});
+      }).catch(err => logCronErr('watchdog', err));
       // Canary Healer: probe up to 3 parked models to un-park refilled buckets early
-      await runQuotaCanaryHealer(env, { maxProbes: 3 }).catch(() => {});
-      // 3. Execute due durable KV cron schedules (delegating heavy jobs to Render or running on Edge)
+      await runQuotaCanaryHealer(env, { maxProbes: 3 }).catch(err => logCronErr('canaryHealer', err));
+      // 3. Execute due durable KV cron schedules
       const due = getDueSchedules(nowUtc);
       for (const sched of due.slice(0, 5)) {
-        await executeScheduleItem({ env, ctx, sched }).catch(() => {});
+        await executeScheduleItem({ env, ctx, sched }).catch(err => logCronErr(`schedule:${sched?.id}`, err));
       }
-      // 4. Maintenance bots (Sentinel / Catalog Guardian / Router Tuner / Supervisor)
-      await runMaintenanceBots(env, ctx, { trigger: 'cron' }).catch(() => {});
+      // 4. Maintenance bots & D1 log pruning on hourly cadence
+      if (isHourlySync) {
+        await runMaintenanceBots(env, ctx, { trigger: 'cron' }).catch(err => logCronErr('maintenanceBots', err));
+        await pruneOldLogs(env, 2000).catch(err => logCronErr('pruneOldLogs', err));
+      }
+      await persistTelemetryAndLogsNow(env).catch(err => logCronErr('persistLogs', err));
     })());
     // PHASE 2: Check exhaustion alerts and send Telegram notifications
     const alerts = checkExhaustionAlerts();

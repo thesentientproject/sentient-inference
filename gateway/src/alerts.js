@@ -182,7 +182,8 @@ export function getTelegramBotCreds(env = null) {
 }
 
 export async function getTelegramWebhookSecret(env) {
-  const raw = String(env?.GATEWAY_TOKEN || alertsConfig.telegramBotToken || 'tg_gw_secret');
+  const raw = String(env?.GATEWAY_TOKEN || alertsConfig.telegramBotToken || '').trim();
+  if (!raw) return '';
   const data = new TextEncoder().encode(raw);
   const digest = await crypto.subtle.digest('SHA-256', data);
   return Array.from(new Uint8Array(digest)).slice(0, 20).map(b => b.toString(16).padStart(2, '0')).join('');
