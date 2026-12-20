@@ -936,12 +936,26 @@ export async function routeChatCompletion({
   // unless Track 1 already auto-swapped it to healthy fallbacks above.
   const explicitDirect = group === 'direct' && !swappedFrom;
 
+  // When EVERY candidate is parked, force-try the one closest to recovery
+  // (shortest remaining cooldown) instead of dead-ending the route. This is
+  // graceful degradation: a stale cooldown should never cause a hard 503 when
+  // the underlying quota may have already refilled.
+  let allParked = cappedCandidates.length > 0 && cappedCandidates.every(c => parkedCd.has(`${c.provider}::${c.model}`));
+  let forceUnparkKey = null;
+  if (allParked) {
+    let minUntil = Infinity;
+    for (const [k, e] of parkedCd) {
+      if (e.until < minUntil) { minUntil = e.until; forceUnparkKey = k; }
+    }
+  }
+
   let deadlineExceeded = false;
   for (let candIdx = 0; candIdx < cappedCandidates.length; candIdx++) {
     const cand = cappedCandidates[candIdx];
     const candKey = `${cand.provider}::${cand.model}`;
     const candParked = parkedCd.get(candKey);
-    if (candParked && freshAfter[candIdx] && !(explicitDirect && candIdx === 0)) {
+    const isForceUnpark = allParked && candKey === forceUnparkKey;
+    if (candParked && freshAfter[candIdx] && !(explicitDirect && candIdx === 0) && !isForceUnpark) {
       attempts.push({
         provider: cand.provider,
         model: cand.model,
@@ -951,6 +965,16 @@ export async function routeChatCompletion({
         resumeAt: new Date(candParked.until).toISOString()
       });
       continue;
+    }
+    if (isForceUnpark) {
+      // Clear the cooldown so pickAvailableKeys() will include this model.
+      await clearQuotaCooldown(env, cand.provider, cand.model, { soft: true });
+      attempts.push({
+        provider: cand.provider,
+        model: cand.model,
+        note: 'force_unpark_fallback',
+        reason: 'all_candidates_parked_fallback'
+      });
     }
     if (remainingMs() < 4000) {
       deadlineExceeded = true;
@@ -2357,7 +2381,10 @@ function pickProbeModelForProvider(provider) {
 export async function runQuotaCanaryHealer(env, { maxProbes = 3, maxRestProbes = 2 } = {}) {
   const cooldowns = getQuotaCooldowns();
   const now = Date.now();
-  const cappedProbes = Math.max(1, Math.min(6, Number(maxProbes) || 3));
+  // Scale probe budget with backlog: when many models are parked, probe more
+  // aggressively so refilled buckets are discovered sooner.
+  const backlogBoost = cooldowns.length > 5 ? 3 : 0;
+  const cappedProbes = Math.max(1, Math.min(10, Number(maxProbes) + backlogBoost));
   const candidates = cooldowns
     .filter(cd => !isFreeOnlyBlockedCandidate(cd.provider, cd.model) && !isModelDead(cd.provider, cd.model))
     .filter(cd => isCooldownDueForCanaryProbe(cd, now))

@@ -4276,8 +4276,11 @@ export default {
         withAi: isResearchWindow,
         withResearch: isResearchWindow
       }).catch(err => logCronErr('watchdog', err));
-      // Canary Healer: probe up to 3 parked models to un-park refilled buckets early
-      await runQuotaCanaryHealer(env, { maxProbes: 3 }).catch(err => logCronErr('canaryHealer', err));
+      // Canary Healer: probe parked models to un-park refilled buckets early.
+      // Scale probe count with backlog so mass-parked groups recover fast.
+      const activeCdCount = getQuotaCooldowns().length;
+      const cronMaxProbes = activeCdCount > 5 ? 8 : 3;
+      await runQuotaCanaryHealer(env, { maxProbes: cronMaxProbes }).catch(err => logCronErr('canaryHealer', err));
       // 3. Execute due durable KV cron schedules
       const due = getDueSchedules(nowUtc);
       for (const sched of due.slice(0, 5)) {
