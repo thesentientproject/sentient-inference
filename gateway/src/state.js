@@ -13,6 +13,9 @@ import {
   TTS_CANDIDATES
 } from './config.js';
 import { isSlotResting, isModelSlotExhausted, getSlotReqToday, getQuotaSnapshot, getKeyRpmLimit, setKeyRpmLimit, predictKeyExhaustion, getPredictedExhaustions, getUsageAnalytics, getProviderHealthReport, checkExhaustionAlerts, getAlertHistory, recordAnalytics, getAnalyticsHistory, setProviderBudget, recordBudgetUsage, getBudgetStatus, shouldDowngradeModel, setGlobalDailyBudget, getBudgetAlerts , kvWriteMaybe, noteKvRead } from './quota.js';
+import { hasD1, insertGatewayLog, checkD1RateLimit } from './store/d1.js';
+import { constantTimeStrEq } from './core/auth.js';
+export { constantTimeStrEq };
 
 const cooldowns = new Map();
 const rrCursor = new Map();
@@ -1442,6 +1445,11 @@ export function recordDebugLog(entry, env = null) {
     try { console.log(JSON.stringify({ event: 'gateway_log', ...item })); } catch {}
   }
 
+  // Dual-write into D1 gw_logs when bound (persistent, queryable, no 50-slot cap)
+  if (hasD1(env)) {
+    insertGatewayLog(env, item).catch(() => {});
+  }
+
   if (env?.GATEWAY_KV && (item.level === 'error' || Date.now() - lastLogsFlushAt > 120_000)) {
     if (Date.now() - lastLogsFlushAt > 60_000) {
       lastLogsFlushAt = Date.now();
@@ -1731,13 +1739,6 @@ export function stopABTest(testId) {
   return test;
 }
 
-export function constantTimeStrEq(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-
 export async function verifyClientToken(candidate, env) {
   const master = env?.GATEWAY_TOKEN;
   if (!master || !candidate) return { ok: false };
@@ -1768,6 +1769,14 @@ export async function verifyClientToken(candidate, env) {
 
   const rpm = Number(matched.rpmLimit || 60);
   if (rpm > 0) {
+    // Prefer atomic cross-isolate D1 rate limiting when SOUL_DB is bound
+    if (hasD1(env)) {
+      const rl = await checkD1RateLimit(env, `tok:${matched.id}`, rpm);
+      if (!rl.degraded) {
+        if (!rl.ok) return { ok: false, rateLimited: true, rpm };
+        return { ok: true, isAdmin: false, id: matched.id, label: matched.label, allowedGroups: matched.allowedGroups || null, profileId: matched.profileId || null };
+      }
+    }
     const now = Date.now();
     const b = tokenRateBuckets.get(matched.id) || { windowStart: now, count: 0 };
     if (now - b.windowStart > 60_000) {

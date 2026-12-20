@@ -3,7 +3,7 @@
  * Migrates high-write mutable state off KV (1k writes/day cap) onto `env.SOUL_DB`.
  * No module-level mutable request state.
  */
-import { logError } from './log.js';
+import { logError } from '../core/log.js';
 
 export function hasD1(env) {
   return Boolean(env?.SOUL_DB && typeof env.SOUL_DB.prepare === 'function');

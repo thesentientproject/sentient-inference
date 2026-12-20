@@ -17,6 +17,9 @@ const TMP_BUNDLE_DIR = join(TMP_DIR, 'bundle');
 const DEPLOY_DIR = join(ROOT, '.deploy');
 
 const MODULES = [
+  'core/log.js',
+  'core/auth.js',
+  'store/d1.js',
   'config.js',
   'horde.js',
   'guardrails.js',
@@ -45,10 +48,12 @@ const MODULES = [
 ];
 
 function stripModuleSyntax(code, filename) {
-  // Strip single-line and multi-line relative imports: import ... from './...';
-  let out = code.replace(/^import\s+[\s\S]*?from\s+['"]\.\/[^'"]+['"];?\s*$/gm, '');
+  // Strip single-line and multi-line relative imports: import ... from './...' or '../...';
+  let out = code.replace(/^import\s+[\s\S]*?from\s+['"]\.{1,2}\/[^'"]+['"];?\s*$/gm, '');
   // Strip leading `export ` on declarations (keep template-string contents untouched by matching start of line)
   out = out.replace(/^export\s+(?=(async\s+)?function\b|const\b|let\b|var\b|class\b)/gm, '');
+  // Strip bare re-export lists in bundled single-file scope
+  out = out.replace(/^export\s+\{[^}]+\}\s*;?\s*$/gm, '');
   // Strip stray CommonJS exports: the bundle is ESM and `module` does not
   // exist in a Cloudflare Worker module scope, so one would throw at startup.
   out = out.replace(/^\s*module\.exports\s*=\s*\{[^}]*\};?\s*$/gm, '');

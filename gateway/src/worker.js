@@ -258,6 +258,7 @@ import {
   buildMemorySystemMessage
 } from './memory.js';
 import { autoManageMemory, consolidateMemoryScope, listMemoryScopes } from './memory_manager.js';
+import { hasD1, queryRecentLogs, pruneOldLogs } from './store/d1.js';
 
 // Near-duplicate index persistence: isolates are ephemeral, so the index is
 // hydrated once per isolate from KV and re-snapshotted (coalesced writes) on
@@ -3129,14 +3130,33 @@ export default {
         const renderLogsRes = wantRender
           ? await tryOffloadToRender({ env, ctx, path: '/internal/logs', method: 'GET', timeoutMs: 4000 })
           : { offloaded: false };
-        const logs = getFilteredDebugLogs({
-          level: url.searchParams.get('level') || '',
-          source: url.searchParams.get('source') || '',
-          q: url.searchParams.get('q') || '',
-          limit: url.searchParams.get('limit') || 60,
-          extraLogs: renderLogsRes.offloaded ? (renderLogsRes.json?.logs || []) : []
-        });
-        return jsonResponse({ ok: true, count: logs.length, renderAttached: Boolean(renderLogsRes.offloaded), logs });
+        const lvl = url.searchParams.get('level') || '';
+        const src = url.searchParams.get('source') || '';
+        const q = (url.searchParams.get('q') || '').trim().toLowerCase();
+        const lim = Number(url.searchParams.get('limit') || 60) || 60;
+        let logs = [];
+        let backing = 'memory';
+        if (hasD1(env)) {
+          try {
+            const d1Rows = await queryRecentLogs(env, { level: lvl, source: src, limit: Math.min(200, lim) });
+            if (Array.isArray(d1Rows) && d1Rows.length > 0) {
+              const merged = [...d1Rows, ...(renderLogsRes.offloaded ? (renderLogsRes.json?.logs || []) : [])];
+              logs = q ? merged.filter(it => JSON.stringify(it).toLowerCase().includes(q)) : merged;
+              logs = logs.slice(0, lim);
+              backing = 'd1';
+            }
+          } catch {}
+        }
+        if (!logs.length) {
+          logs = getFilteredDebugLogs({
+            level: lvl,
+            source: src,
+            q,
+            limit: lim,
+            extraLogs: renderLogsRes.offloaded ? (renderLogsRes.json?.logs || []) : []
+          });
+        }
+        return jsonResponse({ ok: true, backing, count: logs.length, renderAttached: Boolean(renderLogsRes.offloaded), logs });
       }
       if (request.method === 'DELETE' && path === '/v1/admin/logs') {
         const out = await runServerManagerAction(env, 'flush_logs');
@@ -4263,9 +4283,10 @@ export default {
       for (const sched of due.slice(0, 5)) {
         await executeScheduleItem({ env, ctx, sched }).catch(err => logCronErr(`schedule:${sched?.id}`, err));
       }
-      // 4. Maintenance bots on hourly cadence to save KV writes & CPU
+      // 4. Maintenance bots & D1 log pruning on hourly cadence
       if (isHourlySync) {
         await runMaintenanceBots(env, ctx, { trigger: 'cron' }).catch(err => logCronErr('maintenanceBots', err));
+        await pruneOldLogs(env, 2000).catch(err => logCronErr('pruneOldLogs', err));
       }
       await persistTelemetryAndLogsNow(env).catch(err => logCronErr('persistLogs', err));
     })());
