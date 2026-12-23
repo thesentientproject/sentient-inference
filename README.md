@@ -2,9 +2,9 @@
 
 <img src="gateway/assets/logo-mark.png" alt="The Sentient Project" width="96" />
 
-<h1>The Sentient Project</h1>
+<h1>Sentient Inference</h1>
 
-<h3>One repository for resilient, zero-cost, edge-native AI infrastructure.</h3>
+<h3>Zero-cost, edge-native AI inference gateway, web client, and Android app.</h3>
 
 <p>
   <a href="https://thesentientproject.github.io/"><img src="https://img.shields.io/badge/Portal-thesentientproject.github.io-6366f1.svg" alt="Project Portal" /></a>
@@ -27,9 +27,9 @@
 
 ## What is this?
 
-**The Sentient Project** builds zero-cost, edge-native AI infrastructure and coding-agent tooling.
-This repository is the home of the whole stack: the gateway, the web frontend, and the mobile
-client, versioned, reviewed, and released together.
+**Sentient Inference** is the gateway package of The Sentient Project: an inference API and
+coding-agent router, its web frontend, and its Android app, versioned together.
+The browser extension lives in its own repository, [sentient-override](https://github.com/xyro-nyx/sentient-override).
 
 The core idea: eliminate single-provider bottlenecks so tools like **OpenCode**, **Claude Code**,
 **Codex CLI**, and **MCP clients** stay fast, autonomous, and resilient on free tiers.
@@ -42,7 +42,6 @@ The core idea: eliminate single-provider bottlenecks so tools like **OpenCode**,
 |---|---|---|---|
 | **Gateway** | [`gateway/`](gateway/) | JavaScript · Cloudflare Workers · Node ≥18 | Zero-pause free AI inference API & coding-agent router. OpenAI / Anthropic / Responses / MCP compatible across 20+ free providers, on Workers, Docker, Linux, macOS, Windows, Raspberry Pi & Termux. |
 | **Web** | [`web/`](web/) | React 18 · TypeScript · Vite · Tailwind | Chat, workspace & agent-studio frontend that streams from the gateway (OpenAI-compatible chat + MCP). |
-| **Mobile** | [`mobile/`](mobile/) | Expo · React Native · TypeScript | Cross-platform iOS/Android client for the gateway, with voice, notifications and Bluetooth device support. |
 | **Android** | [`android/`](android/) | Kotlin · Jetpack Compose · Material 3 | Native `Sentient AI` app ported from the Sentient Operator front end: streaming chat, provider switching, memory, voice input/output and a local activity log. |
 
 ---
@@ -50,10 +49,9 @@ The core idea: eliminate single-provider bottlenecks so tools like **OpenCode**,
 ## Repository Structure
 
 ```text
-sentient/
+sentient-inference/
 ├── gateway/     # Cloudflare Worker + Node runtime + deploy tooling
 ├── web/         # React + Vite + Tailwind web client
-├── mobile/      # Expo / React Native app
 ├── android/     # Kotlin + Jetpack Compose native app
 ├── config/      # Sanitized self-hosting templates
 ├── LICENSE
@@ -70,8 +68,8 @@ work on one package without touching the others.
 Clone the repository, then work inside the package you need.
 
 ```bash
-git clone https://github.com/xyro-nyx/sentient.git
-cd sentient
+git clone https://github.com/xyro-nyx/sentient-inference.git
+cd sentient-inference
 ```
 
 ### Gateway — run locally
@@ -94,14 +92,6 @@ npm run deploy:cf  # Cloudflare Workers (reads .env)
 cd web
 pnpm install
 pnpm dev           # Vite dev server
-```
-
-### Mobile — run locally
-
-```bash
-cd mobile
-pnpm install
-pnpm start         # Expo dev server (or: pnpm android / pnpm ios)
 ```
 
 ### Android — build the native APK
@@ -138,18 +128,22 @@ Copy a template, fill in your own values, and keep the filled file out of git.
 |---|---|---|
 | **Gateway** | Cloudflare Workers, Docker, Render, Linux/systemd, Termux | See `gateway/README.md` for the full "deploy anywhere" matrix. |
 | **Web** | Cloudflare Pages / any static host | `pnpm build` then serve `web/dist`. |
-| **Mobile** | Expo EAS / app stores | Configure in `mobile/app.json`. |
 | **Android** | GitHub Actions / local Gradle | JDK 17 + Android SDK 35; APK uploaded as a workflow artifact. |
 
 ---
 
-## Ecosystem
+## Related repositories
 
-- **Project Portal** — [thesentientproject.github.io](https://thesentientproject.github.io/)
-- **Organization** — [github.com/thesentientproject](https://github.com/thesentientproject)
-- **Security Policy** — see each package's `SECURITY.md`
-- **Contributing** — see each package's `CONTRIBUTING.md`
-- **Maintainer** — [@xyro-nyx](https://github.com/xyro-nyx)
+In order:
+
+1. [xyro-nyx](https://github.com/xyro-nyx) — profile and project index
+2. [thesentientproject.github.io](https://github.com/xyro-nyx/thesentientproject.github.io) — project website
+3. **This repository** — AI inference gateway, web, Android
+4. [sentient-override](https://github.com/xyro-nyx/sentient-override) — browser extension for AI agents
+5. [netmoat](https://github.com/xyro-nyx/netmoat) — no-root Android firewall
+
+Security policy and contributing guides live in each package (`SECURITY.md`, `CONTRIBUTING.md`).
+Maintainer: [@xyro-nyx](https://github.com/xyro-nyx).
 
 > The private credentials/source mirror (`sentient-config`) is intentionally **not** part of this
 > public repository. It holds secrets and stays private.
