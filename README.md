@@ -29,7 +29,7 @@
 
 **Sentient Inference** is the gateway package of The Sentient Project: an inference API and
 coding-agent router, its web frontend, and its Android app, versioned together.
-The browser extension lives in its own repository, [sentient-override](https://github.com/xyro-nyx/sentient-override).
+The browser extension lives in its own repository, [sentient-override](https://github.com/thesentientproject/sentient-override).
 
 The core idea: eliminate single-provider bottlenecks so tools like **OpenCode**, **Claude Code**,
 **Codex CLI**, and **MCP clients** stay fast, autonomous, and resilient on free tiers.
@@ -68,7 +68,7 @@ work on one package without touching the others.
 Clone the repository, then work inside the package you need.
 
 ```bash
-git clone https://github.com/xyro-nyx/sentient-inference.git
+git clone https://github.com/thesentientproject/sentient-inference.git
 cd sentient-inference
 ```
 
@@ -139,7 +139,7 @@ In order:
 1. [xyro-nyx](https://github.com/xyro-nyx) — profile and project index
 2. [thesentientproject.github.io](https://github.com/xyro-nyx/thesentientproject.github.io) — project website
 3. **This repository** — AI inference gateway, web, Android
-4. [sentient-override](https://github.com/xyro-nyx/sentient-override) — browser extension for AI agents
+4. [sentient-override](https://github.com/thesentientproject/sentient-override) — browser extension for AI agents
 5. [netmoat](https://github.com/xyro-nyx/netmoat) — no-root Android firewall
 
 Security policy and contributing guides live in each package (`SECURITY.md`, `CONTRIBUTING.md`).
