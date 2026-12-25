@@ -1,6 +1,6 @@
 /**
  * Cross-platform self-hosted Node.js runtime for Sentient Gateway.
- * Runs the complete Cloudflare Worker gateway (OpenAI / Anthropic / Responses / MCP / /app UI)
+ * Runs the complete Cloudflare Worker gateway (OpenAI / Anthropic / Gemini adapters, Command Center)
  * natively on Linux, macOS, Windows, Docker, Raspberry Pi, and Termux with zero dependencies.
  */
 import fs from 'node:fs';
@@ -8,7 +8,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import worker from '../src/worker.js';
-import { loadSecrets, buildWorkerEnv } from './env-helper.mjs';
+import { loadSecrets, buildWorkerEnv, loadDotEnvFile, updateDotEnvFile, collectProviderEnvNames } from './env-helper.mjs';
 import { createLocalKV } from './local-kv.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -39,9 +39,28 @@ function parseCliArgs(argv) {
 const opts = parseCliArgs(process.argv.slice(2));
 const secrets = loadSecrets({ rootDir: ROOT, dataDir: opts.dataDir });
 const localKv = createLocalKV(opts.dataDir);
+const dotenvPath = path.join(ROOT, '.env');
+const dotenv = loadDotEnvFile(dotenvPath);
 const env = {
   ...buildWorkerEnv(secrets),
+  LOCAL_MODE: '1',
   GATEWAY_KV: localKv
+};
+// CUSTOM_PROVIDERS_JSON may be supplied in .env, so collect any provider env
+// names it references after loadSecrets() has read .env.
+for (const name of collectProviderEnvNames(ROOT)) {
+  const raw = process.env[name] !== undefined && String(process.env[name]).trim() !== ''
+    ? process.env[name]
+    : dotenv[name];
+  if (raw !== undefined && String(raw).trim() !== '') env[name] = String(raw).trim();
+}
+// Injected only by the Node runtime: dashboard key saves write gateway/.env and
+// hot-reload the live env object (Cloudflare Workers never has this function).
+env.__writeEnv = async (name, value) => {
+  const text = String(value ?? '');
+  if (text) env[name] = text;
+  else env[name] = '';
+  updateDotEnvFile(dotenvPath, { [name]: text });
 };
 
 const ctx = {
@@ -115,7 +134,7 @@ server.listen(opts.port, opts.host, () => {
   const shownHost = opts.host === '0.0.0.0' ? 'localhost' : opts.host;
   console.log(`Sentient Gateway (${process.platform}/${process.arch}) listening on http://${opts.host}:${opts.port}`);
   console.log(`Local endpoint: http://${shownHost}:${opts.port}  |  Command Center: http://${shownHost}:${opts.port}/app`);
-  console.log(`KV storage: ${path.resolve(opts.dataDir)}  |  Canary cron: ${opts.cron ? 'enabled (10m)' : 'disabled'}`);
+  console.log(`KV storage: ${path.resolve(opts.dataDir)}`);
   if (!process.env.GATEWAY_TOKEN && !secrets.hasFileSecrets) {
     console.log(`Gateway Token: ${secrets.gatewayToken}`);
   }

@@ -4,7 +4,7 @@
 
 <h1>Sentient Inference</h1>
 
-<h3>Zero-cost, edge-native AI inference gateway, web client, and Android app.</h3>
+<h3>Clean, resilient multi-provider AI inference gateway — and companion app sources.</h3>
 
 <p>
   <a href="https://thesentientproject.github.io/"><img src="https://img.shields.io/badge/Portal-thesentientproject.github.io-6366f1.svg" alt="Project Portal" /></a>
@@ -27,12 +27,15 @@
 
 ## What is this?
 
-**Sentient Inference** is the gateway package of The Sentient Project: an inference API and
-coding-agent router, its web frontend, and its Android app, versioned together.
-The browser extension lives in its own repository, [sentient-override](https://github.com/thesentientproject/sentient-override).
+**Sentient Inference** is the clean routing engine of The Sentient Project: a small gateway with a
+Free/Paid model catalog, credential groups and stacked-key failover, OpenAI/Anthropic/Gemini protocol
+adapters, admin APIs, and a minimal built-in Command Center. It runs the same way on Cloudflare
+Workers, local Node, Docker, Render, Raspberry Pi, and Termux.
 
-The core idea: eliminate single-provider bottlenecks so tools like **OpenCode**, **Claude Code**,
-**Codex CLI**, and **MCP clients** stay fast, autonomous, and resilient on free tiers.
+Companion product features — chat, agents, memory, local tools, research, web, Android, and identity —
+live in the separate Sentient Companion project. The `web/` and `android/` directories remain here as
+legacy companion sources during the split and are not served by the gateway. The browser extension
+lives in its own repository, [sentient-override](https://github.com/thesentientproject/sentient-override).
 
 ---
 
@@ -40,9 +43,9 @@ The core idea: eliminate single-provider bottlenecks so tools like **OpenCode**,
 
 | Package | Path | Stack | Description |
 |---|---|---|---|
-| **Gateway** | [`gateway/`](gateway/) | JavaScript · Cloudflare Workers · Node ≥18 | Zero-pause free AI inference API & coding-agent router. OpenAI / Anthropic / Responses / MCP compatible across 20+ free providers, on Workers, Docker, Linux, macOS, Windows, Raspberry Pi & Termux. |
-| **Web** | [`web/`](web/) | React 18 · TypeScript · Vite · Tailwind | Chat, workspace & agent-studio frontend that streams from the gateway (OpenAI-compatible chat + MCP). |
-| **Android** | [`android/`](android/) | Kotlin · Jetpack Compose · Material 3 | Native `Sentient AI` app ported from the Sentient Operator front end: streaming chat, provider switching, memory, voice input/output and a local activity log. |
+| **Inference** | [`gateway/`](gateway/) | JavaScript · Cloudflare Workers · Node ≥18 | Clean multi-provider routing gateway: Free/Paid catalog, credential groups with failover, OpenAI/Anthropic/Gemini adapters, admin APIs, minimal Command Center. Runs on Workers, Docker, Render, Linux/macOS/Windows, Raspberry Pi & Termux. |
+| **Web** | [`web/`](web/) | React 18 · TypeScript · Vite · Tailwind | Companion chat/workspace frontend sources (legacy; not part of the Inference gateway). |
+| **Android** | [`android/`](android/) | Kotlin · Jetpack Compose · Material 3 | Companion native app sources (legacy; not part of the Inference gateway). |
 
 ---
 
@@ -116,8 +119,9 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk   # optional
 Ready-to-copy, secret-free templates live in [`config/`](config/) (canonical gateway templates also live in [`gateway/`](gateway/)):
 
 - `config/.env.example` — environment variables mirror, with placeholders only (canonical: `gateway/.env.example`)
-- `config/wrangler.toml.example` — Cloudflare Workers bindings (KV, D1, AI, cron)
-- `config/render.yaml.example` — Render Blueprint for the optional companion (`rootDir: gateway`; repo root also ships a ready `render.yaml`)
+- `config/wrangler.toml.example` — Cloudflare Workers bindings (KV)
+- `gateway/openapi.json` — OpenAPI 3.1 description of the gateway HTTP API (also served at `/openapi.json`)
+- `config/render.yaml.example` — Render Blueprint running the gateway directly (`rootDir: gateway`; repo root also ships a ready `render.yaml`)
 - `config/docker-compose.yml` — self-hosted Docker stack (builds `../gateway`; canonical: `gateway/docker-compose.yml`)
 
 Copy a template, fill in your own values, and keep the filled file out of git. Per-platform service files are in [`gateway/deploy/`](gateway/deploy/) (systemd + install script, macOS launchd + installer, Windows Task Scheduler PowerShell, Termux:Boot script).
@@ -128,9 +132,9 @@ Copy a template, fill in your own values, and keep the filled file out of git. P
 
 | Package | Target | Notes |
 |---|---|---|
-| **Gateway** | Cloudflare Workers, Docker/Compose, Render (optional companion), Linux/Raspberry Pi (systemd), macOS (launchd), Windows (Task Scheduler), Android/Termux (Termux:Boot), local Node | See `gateway/README.md` for the full "deploy anywhere" matrix with per-platform install commands. |
-| **Web** | Cloudflare Pages / any static host | `pnpm build` then serve `web/dist`. |
-| **Android** | GitHub Actions / local Gradle | JDK 17 + Android SDK 35; APK uploaded as a workflow artifact. |
+| **Inference** | Cloudflare Workers, Docker/Compose, Render, Linux/Raspberry Pi (systemd), macOS (launchd), Windows (Task Scheduler), Android/Termux (Termux:Boot), local Node | See `gateway/README.md` for the full "deploy anywhere" matrix with per-platform install commands. |
+| **Web** | Any static host (companion) | `pnpm build` then serve `web/dist`. |
+| **Android** | GitHub Actions / local Gradle (companion) | JDK 17 + Android SDK 35; APK uploaded as a workflow artifact. |
 
 ---
 

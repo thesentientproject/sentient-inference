@@ -2,7 +2,7 @@
 # In the monorepo, Render uses ../render.yaml with rootDir: gateway instead.
 services:
   - type: web
-    name: ai-gateway-render
+    name: sentient-inference
     runtime: node
     plan: free
     region: singapore
@@ -13,9 +13,7 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
-      - key: GATEWAY_URL
-        sync: false
       - key: GATEWAY_TOKEN
         sync: false
-      - key: RENDER_SHARED_SECRET
-        sync: false
+      - key: ENABLE_PAID
+        value: "0"

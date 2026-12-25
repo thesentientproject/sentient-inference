@@ -1,1319 +1,725 @@
 <!doctype html>
-<html lang="en" data-theme="dark" data-accent="indigo">
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-<title>Sentient Command Center · Material 3</title>
+<title>Sentient Command Center · Sentient Inference</title>
 <style>
-  /* Material Design 3 Tonal Token Series (matches soul-android M3 theme) */
   :root {
-    --md-primary: #80d4ff;
-    --md-on-primary: #003549;
-    --md-primary-container: #004d67;
-    --md-on-primary-container: #c5e7ff;
-    --md-secondary: #b6c9d8;
-    --md-on-secondary: #21333e;
-    --md-secondary-container: #374955;
-    --md-on-secondary-container: #d2e5f5;
-    --md-tertiary: #6ee7b7;
-    --md-on-tertiary: #003828;
-    --md-tertiary-container: #00513b;
-    --md-on-tertiary-container: #a7f3d0;
-    --md-error: #ffb4ab;
-    --md-on-error: #690005;
-    --md-error-container: #93000a;
-    --md-on-error-container: #ffdad6;
-    --md-warn: #fbbf24;
-    --md-warn-container: #451a03;
-    --md-on-warn-container: #fde68a;
-
-    --md-surface: #0f1419;
-    --md-surface-dim: #0a0e13;
-    --md-surface-container-lowest: #090d11;
-    --md-surface-container-low: #171c22;
-    --md-surface-container: #1b2028;
-    --md-surface-container-high: #252b34;
-    --md-surface-container-highest: #303742;
-    --md-on-surface: #e1e2e8;
-    --md-on-surface-variant: #c0c7d0;
-    --md-outline: #8a929a;
-    --md-outline-variant: #404850;
-    --md-radius-xl: 24px;
-    --md-radius-lg: 16px;
-    --md-radius-md: 12px;
-    --md-radius-pill: 9999px;
-    --md-shadow: 0 8px 28px rgba(0, 0, 0, .35);
-    --font-sans: "Inter", "Roboto", system-ui, -apple-system, Segoe UI, sans-serif;
-    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    color-scheme: dark;
+    --bg: #0c1117;
+    --panel: #141b24;
+    --panel-2: #1b2430;
+    --border: #2a3644;
+    --text: #e6ecf3;
+    --muted: #93a1b3;
+    --accent: #6cc7ff;
+    --accent-ink: #052033;
+    --good: #5ee1a4;
+    --warn: #f6c453;
+    --bad: #ff8b84;
+    --radius: 12px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
-
-  html[data-theme="light"] {
-    --md-primary: #006689;
-    --md-on-primary: #ffffff;
-    --md-primary-container: #c5e7ff;
-    --md-on-primary-container: #001e2b;
-    --md-secondary: #4e616e;
-    --md-on-secondary: #ffffff;
-    --md-secondary-container: #d2e5f5;
-    --md-on-secondary-container: #0a1d28;
-    --md-tertiary: #006c50;
-    --md-on-tertiary: #ffffff;
-    --md-tertiary-container: #8cf8cd;
-    --md-on-tertiary-container: #002116;
-    --md-error: #ba1a1a;
-    --md-on-error: #ffffff;
-    --md-error-container: #ffdad6;
-    --md-on-error-container: #410002;
-    --md-warn: #92400e;
-    --md-warn-container: #fef3c7;
-    --md-on-warn-container: #451a03;
-
-    --md-surface: #f7f9fc;
-    --md-surface-dim: #e8edf4;
-    --md-surface-container-lowest: #ffffff;
-    --md-surface-container-low: #f1f4f9;
-    --md-surface-container: #ebeef4;
-    --md-surface-container-high: #e4e8ef;
-    --md-surface-container-highest: #dce1e9;
-    --md-on-surface: #181c20;
-    --md-on-surface-variant: #41484f;
-    --md-outline: #717880;
-    --md-outline-variant: #c1c7cf;
-    --md-shadow: 0 6px 22px rgba(15, 23, 42, .08);
-  }
-
-  html[data-accent="emerald"][data-theme="dark"] {
-    --md-primary: #5eead4; --md-on-primary: #003731; --md-primary-container: #005048; --md-on-primary-container: #99f6e4;
-  }
-  html[data-accent="violet"][data-theme="dark"] {
-    --md-primary: #c4b5fd; --md-on-primary: #2e1065; --md-primary-container: #4c1d95; --md-on-primary-container: #ede9fe;
-  }
-  html[data-accent="emerald"][data-theme="light"] {
-    --md-primary: #0f766e; --md-primary-container: #ccfbf1; --md-on-primary-container: #042f2e;
-  }
-  html[data-accent="violet"][data-theme="light"] {
-    --md-primary: #6d28d9; --md-primary-container: #ede9fe; --md-on-primary-container: #2e1065;
-  }
-
   * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; background: var(--md-surface); color: var(--md-on-surface); font-family: var(--font-sans); min-height: 100vh; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 var(--sans); }
   button, input, select, textarea { font: inherit; color: inherit; }
-  code, pre, .mono { font-family: var(--font-mono); }
-
-  /* Login Gate */
-  .login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 20px; background: radial-gradient(circle at top right, rgba(128,212,255,.12), transparent 50%), var(--md-surface); }
-  .login-card { width: 100%; max-width: 460px; background: var(--md-surface-container); border-radius: var(--md-radius-xl); padding: 28px; box-shadow: var(--md-shadow); border: 1px solid var(--md-outline-variant); }
-  .brand-pill { display: inline-flex; align-items: center; gap: 8px; background: var(--md-tertiary-container); color: var(--md-on-tertiary-container); padding: 6px 12px; border-radius: var(--md-radius-pill); font-size: 12px; font-weight: 600; letter-spacing: .02em; }
-  .login-card h1 { margin: 14px 0 6px; font-size: 24px; font-weight: 700; letter-spacing: -.01em; }
-  .login-card p.sub { margin: 0 0 22px; color: var(--md-on-surface-variant); font-size: 14px; line-height: 1.45; }
-
-  /* M3 Fields & Controls */
-  .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
-  .field label { font-size: 12px; font-weight: 600; color: var(--md-on-surface-variant); letter-spacing: .02em; }
-  .input-row { position: relative; display: flex; align-items: center; }
-  .m3-input, .m3-select, .m3-textarea {
-    width: 100%; background: var(--md-surface-container-highest); border: 1px solid var(--md-outline-variant);
-    border-radius: var(--md-radius-md); padding: 11px 14px; font-size: 14px; outline: none; transition: border-color .15s, background .15s;
-  }
-  .m3-input:focus, .m3-select:focus, .m3-textarea:focus { border-color: var(--md-primary); background: var(--md-surface-container-high); }
-  .m3-textarea { min-height: 88px; resize: vertical; }
-  .eye-btn { position: absolute; right: 10px; background: none; border: none; color: var(--md-on-surface-variant); cursor: pointer; padding: 6px; font-size: 12px; }
-
-  .btn {
-    display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: none;
-    border-radius: var(--md-radius-pill); padding: 10px 18px; font-size: 13px; font-weight: 600; cursor: pointer; transition: transform .08s, filter .15s, background .15s;
-  }
-  .btn:active { transform: scale(.98); }
-  .btn:disabled { opacity: .55; cursor: not-allowed; }
-  .btn-filled { background: var(--md-primary); color: var(--md-on-primary); }
-  .btn-filled:hover:not(:disabled) { filter: brightness(1.06); }
-  .btn-tonal { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
-  .btn-tonal:hover:not(:disabled) { filter: brightness(1.08); }
-  .btn-outlined { background: transparent; border: 1px solid var(--md-outline-variant); color: var(--md-on-surface); }
-  .btn-outlined:hover:not(:disabled) { background: var(--md-surface-container-high); }
-  .btn-danger { background: var(--md-error-container); color: var(--md-on-error-container); }
-  .btn-sm { padding: 7px 12px; font-size: 12px; }
-  .btn-full { width: 100%; padding: 12px 18px; font-size: 14px; }
-
-  /* M3 App Shell: Rail + Top Bar + Main + Mobile Bottom Bar */
-  .app-shell { display: grid; grid-template-columns: 88px 1fr; min-height: 100vh; }
-  .nav-rail {
-    position: sticky; top: 0; height: 100vh; background: var(--md-surface-container-low);
-    border-right: 1px solid var(--md-outline-variant); display: flex; flex-direction: column; align-items: center; padding: 14px 8px; gap: 8px; z-index: 20;
-  }
-  .rail-fab {
-    width: 56px; height: 56px; border-radius: 16px; border: none; background: var(--md-primary-container); color: var(--md-on-primary-container);
-    font-size: 22px; font-weight: 700; cursor: pointer; display: grid; place-items: center; margin: 4px 0 10px; box-shadow: var(--md-shadow);
-  }
-  .rail-btn {
-    width: 72px; border: none; background: transparent; color: var(--md-on-surface-variant); cursor: pointer;
-    display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0;
-  }
-  .rail-pill {
-    width: 56px; height: 32px; border-radius: var(--md-radius-pill); display: grid; place-items: center; font-size: 16px; transition: background .15s;
-  }
-  .rail-btn.active .rail-pill { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
-  .rail-btn.active { color: var(--md-on-surface); font-weight: 600; }
-  .rail-lbl { font-size: 11px; text-align: center; line-height: 1.1; }
-  .rail-spacer { flex: 1; }
-
-  .main-area { display: flex; flex-direction: column; min-width: 0; padding-bottom: 84px; }
-  .top-bar {
-    position: sticky; top: 0; z-index: 15; background: rgba(15, 20, 25, .86); backdrop-filter: blur(12px);
-    border-bottom: 1px solid var(--md-outline-variant); padding: 12px 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
-  }
-  html[data-theme="light"] .top-bar { background: rgba(247, 249, 252, .88); }
-  .top-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .top-title h2 { margin: 0; font-size: 18px; font-weight: 700; }
-  .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-
-  .content { padding: 20px; max-width: 1380px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
-
-  /* M3 Principle Banner */
-  .principle-banner {
-    background: linear-gradient(135deg, var(--md-primary-container), var(--md-surface-container));
-    color: var(--md-on-surface); border-radius: var(--md-radius-xl); padding: 16px 20px;
-    border: 1px solid var(--md-outline-variant); display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
-  }
-  .principle-banner strong { color: var(--md-tertiary); }
-
-  /* M3 Cards & Bento Grid */
-  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 12px; }
-  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
-  .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; }
-  .card {
-    background: var(--md-surface-container); border-radius: var(--md-radius-xl); padding: 18px;
-    border: 1px solid var(--md-outline-variant); display: flex; flex-direction: column; gap: 12px;
-  }
-  .card-high { background: var(--md-surface-container-high); }
-  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-  .card-title { margin: 0; font-size: 15px; font-weight: 700; }
-  .kpi-val { font-size: 26px; font-weight: 800; letter-spacing: -.02em; }
-  .kpi-sub { font-size: 12px; color: var(--md-on-surface-variant); }
-
-  /* Badges / Chips */
-  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--md-radius-pill); font-size: 11px; font-weight: 600; background: var(--md-surface-container-highest); color: var(--md-on-surface-variant); }
-  .chip-ok { background: var(--md-tertiary-container); color: var(--md-on-tertiary-container); }
-  .chip-primary { background: var(--md-primary-container); color: var(--md-on-primary-container); }
-  .chip-warn { background: var(--md-warn-container); color: var(--md-on-warn-container); }
-  .chip-err { background: var(--md-error-container); color: var(--md-on-error-container); }
-
-  .filter-chips { display: flex; gap: 8px; flex-wrap: wrap; }
-  .fchip {
-    border: 1px solid var(--md-outline-variant); background: transparent; color: var(--md-on-surface-variant);
-    padding: 6px 14px; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer;
-  }
-  .fchip.active { background: var(--md-secondary-container); color: var(--md-on-secondary-container); border-color: transparent; }
-
-  .segmented { display: inline-flex; border: 1px solid var(--md-outline); border-radius: var(--md-radius-pill); overflow: hidden; }
-  .seg-btn { border: none; background: transparent; padding: 8px 14px; font-size: 12px; font-weight: 600; cursor: pointer; color: var(--md-on-surface-variant); }
-  .seg-btn + .seg-btn { border-left: 1px solid var(--md-outline-variant); }
-  .seg-btn.active { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
-
-  /* M3 Switch */
-  .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(138,146,154,.12); }
-  .switch-row:last-child { border-bottom: none; }
-  .m3-switch { position: relative; width: 48px; height: 28px; flex-shrink: 0; }
-  .m3-switch input { opacity: 0; width: 0; height: 0; }
-  .m3-slider {
-    position: absolute; inset: 0; border-radius: var(--md-radius-pill); background: var(--md-surface-container-highest);
-    border: 2px solid var(--md-outline); cursor: pointer; transition: .18s;
-  }
-  .m3-slider::before {
-    content: ""; position: absolute; width: 16px; height: 16px; left: 4px; top: 4px; border-radius: 50%;
-    background: var(--md-outline); transition: .18s;
-  }
-  .m3-switch input:checked + .m3-slider { background: var(--md-primary); border-color: var(--md-primary); }
-  .m3-switch input:checked + .m3-slider::before { transform: translateX(20px); background: var(--md-on-primary); width: 18px; height: 18px; top: 3px; }
-
-  /* Progress Bars & Tables */
-  .prog-track { width: 100%; height: 8px; border-radius: var(--md-radius-pill); background: var(--md-surface-container-highest); overflow: hidden; }
-  .prog-fill { height: 100%; border-radius: var(--md-radius-pill); background: var(--md-primary); transition: width .3s; }
-  .prog-fill.ok { background: var(--md-tertiary); }
-  .prog-fill.warn { background: var(--md-warn); }
-  .prog-fill.err { background: var(--md-error); }
-
-  .tbl-wrap { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid rgba(138,146,154,.16); white-space: nowrap; }
-  th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--md-on-surface-variant); }
-  .wrap-cell { white-space: normal; min-width: 180px; }
-
-  /* Bottom Nav for mobile */
-  .bottom-nav { display: none; }
-  @media (max-width: 820px) {
-    .app-shell { grid-template-columns: 1fr; }
-    .nav-rail { display: none; }
-    .bottom-nav {
-      position: fixed; bottom: 0; left: 0; right: 0; height: 68px; background: var(--md-surface-container);
-      border-top: 1px solid var(--md-outline-variant); display: flex; justify-content: space-around; align-items: center; z-index: 30; padding: 0 4px;
-    }
-    .bnav-btn { flex: 1; border: none; background: transparent; color: var(--md-on-surface-variant); display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 2px; cursor: pointer; }
-    .bnav-pill { padding: 3px 14px; border-radius: var(--md-radius-pill); font-size: 15px; }
-    .bnav-btn.active .bnav-pill { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
-    .bnav-btn.active { color: var(--md-on-surface); font-weight: 700; }
-    .bnav-lbl { font-size: 10px; }
-  }
-
-  /* Modal & Toast */
-  .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.62); display: none; place-items: center; padding: 16px; z-index: 50; }
-  .modal-backdrop.open { display: grid; }
-  .modal-card { width: 100%; max-width: 560px; max-height: 90vh; overflow-y: auto; background: var(--md-surface-container); border-radius: var(--md-radius-xl); padding: 22px; border: 1px solid var(--md-outline-variant); box-shadow: var(--md-shadow); }
-  .toast-stack { position: fixed; right: 16px; bottom: 82px; display: flex; flex-direction: column; gap: 8px; z-index: 60; max-width: 360px; }
-  .toast { background: var(--md-surface-container-highest); color: var(--md-on-surface); border-left: 4px solid var(--md-primary); padding: 11px 14px; border-radius: var(--md-radius-md); box-shadow: var(--md-shadow); font-size: 13px; }
-  .toast.ok { border-left-color: var(--md-tertiary); }
-  .toast.err { border-left-color: var(--md-error); }
+  button { cursor: pointer; }
+  a { color: var(--accent); }
+  code, pre { font-family: var(--mono); }
   .hidden { display: none !important; }
-  .log-list { display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow-y: auto; }
-  .log-item { background: var(--md-surface-container-low); padding: 10px 12px; border-radius: var(--md-radius-md); font-size: 12px; border: 1px solid rgba(138,146,154,.12); }
+  .login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+  .login-card { width: min(420px, 100%); background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 28px; }
+  .login-card h1 { margin: 0 0 6px; font-size: 21px; }
+  .login-card p { margin: 0 0 18px; color: var(--muted); }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 0 0 4px; }
+  input[type=text], input[type=password], input[type=number], select, textarea {
+    width: 100%; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 10px; outline: none;
+  }
+  textarea { min-height: 74px; font-family: var(--mono); font-size: 12px; resize: vertical; }
+  input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+  input[type=checkbox] { accent-color: var(--accent); }
+  .btn { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 8px; padding: 8px 12px; font-weight: 600; }
+  .btn.secondary { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+  .btn.danger { background: transparent; color: var(--bad); border: 1px solid #63312f; }
+  .btn.small { padding: 5px 9px; font-size: 12px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .grow { flex: 1; min-width: 140px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+  .stat { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; }
+  .stat b { display: block; font-size: 24px; margin-bottom: 2px; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  header.top { position: sticky; top: 0; z-index: 5; background: rgba(12,17,23,.96); border-bottom: 1px solid var(--border); padding: 12px 18px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  header.top h1 { font-size: 16px; margin: 0; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .badge.free { color: var(--good); border-color: #255a46; }
+  .badge.paid { color: var(--warn); border-color: #624f22; }
+  .badge.ok { color: var(--good); border-color: #255a46; }
+  .badge.warn { color: var(--warn); border-color: #624f22; }
+  .badge.bad { color: var(--bad); border-color: #63312f; }
+  nav.tabs { display: flex; gap: 6px; flex-wrap: wrap; padding: 12px 18px 0; max-width: 1280px; margin: 0 auto; }
+  nav.tabs button { background: transparent; border: 1px solid transparent; color: var(--muted); padding: 8px 11px; border-radius: 8px; }
+  nav.tabs button.active { background: var(--panel); border-color: var(--border); color: var(--text); }
+  main { max-width: 1280px; margin: 0 auto; padding: 14px 18px 60px; display: grid; gap: 14px; }
+  .notice { position: fixed; left: 50%; transform: translateX(-50%); bottom: 18px; max-width: min(680px, 92vw); background: var(--panel-2); border: 1px solid var(--border); padding: 10px 14px; border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,.45); z-index: 20; }
+  .notice.error { border-color: #63312f; color: var(--bad); }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; }
+  .card h2 { font-size: 15px; margin: 0 0 10px; }
+  .card h3 { font-size: 13px; margin: 0 0 8px; }
+  details.card > summary { cursor: pointer; list-style: none; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  details.card > summary::-webkit-details-marker { display: none; }
+  details.card[open] > summary { margin-bottom: 12px; }
+  .sub { color: var(--muted); font-size: 12px; }
+  .mono { font-family: var(--mono); font-size: 12px; word-break: break-all; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 9px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; font-weight: 600; }
+  tr:last-child td { border-bottom: 0; }
+  .table-wrap { overflow-x: auto; }
+  .group-box { border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-top: 10px; background: var(--panel-2); }
+  .group-box .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin: 8px 0; }
+  .kv { display: grid; grid-template-columns: 190px 1fr; gap: 6px 12px; font-size: 13px; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; }
+  .pill-row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .empty { color: var(--muted); padding: 10px 0; }
+  @media (max-width: 640px) { .kv { grid-template-columns: 1fr; } header.top { padding: 10px 12px; } main { padding: 10px 12px 50px; } nav.tabs { padding: 10px 12px 0; } }
 </style>
 </head>
 <body>
-
-<!-- LOGIN GATE -->
-<section id="loginView" class="login-wrap">
-  <div class="login-card">
-    <span class="brand-pill">100% FREE-AI PRINCIPLE · M3 CONTROL PLANE</span>
+<div id="login" class="login-wrap">
+  <form id="login-form" class="login-card">
     <h1>Sentient Command Center</h1>
-    <p class="sub">Connect to your Sentient Gateway (local Node or Cloudflare Workers) using the server endpoint address and admin gateway token.</p>
-    <form id="loginForm">
-      <div class="field">
-        <label for="loginEndpoint">Server Endpoint Address</label>
-        <input id="loginEndpoint" class="m3-input mono" type="url" required placeholder="http://127.0.0.1:8787 or https://ai-gateway.your-subdomain.workers.dev" />
-      </div>
-      <div class="field">
-        <label for="loginToken">Gateway Token (Admin Credentials)</label>
-        <div class="input-row">
-          <input id="loginToken" class="m3-input mono" type="password" required placeholder="gw_..." autocomplete="current-password" />
-          <button type="button" id="toggleLoginEye" class="eye-btn">Show</button>
-        </div>
-      </div>
-      <p class="sub" style="font-size:12px;margin:-8px 0 16px;">The token stays in this tab's session storage and is cleared when the browser closes.</p>
-      <div id="loginErr" class="chip chip-err hidden" style="margin-bottom:12px;width:100%;justify-content:center;padding:8px 12px;border-radius:12px;"></div>
-      <button id="loginBtn" type="submit" class="btn btn-filled btn-full">Authenticate &amp; Open Command Center</button>
-    </form>
-  </div>
-</section>
-
-<!-- APP SHELL -->
-<div id="appShell" class="app-shell hidden">
-  <aside class="nav-rail" aria-label="Primary Navigation">
-    <button class="rail-fab" id="fabAddProvider" title="Add Free Key / Provider">+</button>
-    <button class="rail-btn active" data-tab="overview"><span class="rail-pill">📊</span><span class="rail-lbl">Overview</span></button>
-    <button class="rail-btn" data-tab="scanner"><span class="rail-pill">🛰️</span><span class="rail-lbl">Free Scan</span></button>
-    <button class="rail-btn" data-tab="providers"><span class="rail-pill">🔑</span><span class="rail-lbl">Providers</span></button>
-    <button class="rail-btn" data-tab="manager"><span class="rail-pill">⚙️</span><span class="rail-lbl">Manager</span></button>
-    <button class="rail-btn" data-tab="watchdog"><span class="rail-pill">🛡️</span><span class="rail-lbl">Watchdog</span></button>
-    <button class="rail-btn" data-tab="console"><span class="rail-pill">💬</span><span class="rail-lbl">Console</span></button>
-    <div class="rail-spacer"></div>
-    <button class="rail-btn" id="railThemeBtn" title="Toggle Light/Dark M3"><span class="rail-pill">🌓</span><span class="rail-lbl">Theme</span></button>
-  </aside>
-
-  <div class="main-area">
-    <header class="top-bar">
-      <div class="top-title">
-        <h2>Sentient Gateway</h2>
-        <span id="topEndpointChip" class="chip chip-primary mono"></span>
-        <span id="topHealthChip" class="chip chip-ok">Connected</span>
-      </div>
-      <div class="top-actions">
-        <select id="accentSelect" class="m3-select" style="width:auto;padding:6px 10px;font-size:12px;" title="Material 3 Seed">
-          <option value="indigo">M3 Ocean Blue</option>
-          <option value="emerald">M3 Emerald</option>
-          <option value="violet">M3 Violet</option>
-        </select>
-        <button id="themeToggleBtn" class="btn btn-outlined btn-sm">🌓 M3 Theme</button>
-        <button id="refreshAllBtn" class="btn btn-tonal btn-sm">↻ Refresh</button>
-        <button id="logoutBtn" class="btn btn-outlined btn-sm">Lock</button>
-      </div>
-    </header>
-
-    <main class="content">
-      <div class="principle-banner">
-        <div>
-          <div style="font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;opacity:.85;">Immutable Server Principle</div>
-          <div id="principleText" style="font-size:14px;margin-top:3px;"><strong>100% Free AI for Free Use</strong> — Paid-only providers are blocked and unsubscribed providers are hidden automatically.</div>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button id="quickScanBtn" class="btn btn-filled btn-sm">🛰️ Scan Free Providers</button>
-          <button id="quickAddProvBtn" class="btn btn-tonal btn-sm">+ New Provider / Key</button>
-        </div>
-      </div>
-
-      <!-- TAB: OVERVIEW -->
-      <section id="tab-overview" class="tab-panel">
-        <div class="kpi-grid" id="kpiGrid"></div>
-        <div class="grid-2" style="margin-top:16px;">
-          <div class="card">
-            <div class="card-head">
-              <h3 class="card-title">Usage &amp; Latency by Routing Group</h3>
-              <span class="chip" id="kpiRefreshTime">-</span>
-            </div>
-            <div id="groupBarChart"></div>
-          </div>
-          <div class="card">
-            <div class="card-head">
-              <h3 class="card-title">Success, Failures &amp; Cache Ratio</h3>
-              <span class="chip chip-ok" id="cacheRatioChip">-</span>
-            </div>
-            <div id="donutAndGauges"></div>
-          </div>
-        </div>
-        <div class="grid-2" style="margin-top:16px;">
-          <div class="card">
-            <div class="card-head">
-              <h3 class="card-title">Live Model Leaderboard (EWMA)</h3>
-              <span class="chip">Free Routing</span>
-            </div>
-            <div class="tbl-wrap" id="leaderboardTable"></div>
-          </div>
-          <div class="card">
-            <div class="card-head">
-              <h3 class="card-title">Recent Gateway &amp; Watchdog Logs</h3>
-              <button class="btn btn-outlined btn-sm" onclick="runAction('flush_logs')">Clear</button>
-            </div>
-            <div class="log-list" id="recentLogsList"></div>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB: FREE SCANNER & MODELS -->
-      <section id="tab-scanner" class="tab-panel hidden">
-        <div class="card">
-          <div class="card-head">
-            <div>
-              <h3 class="card-title">Free-Only Provider Scanner &amp; Subscription Guard</h3>
-              <div class="kpi-sub" id="lastScanMeta">Scans community free-LLM directories and verifies active provider keys.</div>
-            </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button id="runFreeScanBtn" class="btn btn-filled btn-sm">🛰️ Scan &amp; Probe Now</button>
-              <button id="runSyncBtn" class="btn btn-tonal btn-sm">⟳ Sync Catalog</button>
-            </div>
-          </div>
-          <div class="grid-2">
-            <div class="card card-high">
-              <div class="card-head"><h4 class="card-title">Visible Active Free Providers</h4><span id="activeProvCountChip" class="chip chip-ok">0</span></div>
-              <div class="tbl-wrap" id="activeScanTable"></div>
-            </div>
-            <div class="card card-high">
-              <div class="card-head"><h4 class="card-title">Hidden / Paid / Unsubscribed Providers</h4><span id="hiddenProvCountChip" class="chip chip-warn">0</span></div>
-              <div class="tbl-wrap" id="hiddenScanTable"></div>
-            </div>
-          </div>
-        </div>
-
-        <div class="card" style="margin-top:16px;">
-          <div class="card-head">
-            <h3 class="card-title">Visible Free-Only Models Catalog</h3>
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-              <input id="modelSearchInput" class="m3-input" style="width:220px;padding:7px 12px;" placeholder="Filter free models..." />
-              <span id="visibleModelsCount" class="chip chip-primary">0 models</span>
-            </div>
-          </div>
-          <div class="filter-chips" id="modalityChips">
-            <button class="fchip active" data-mod="all">All</button>
-            <button class="fchip" data-mod="chat">Chat</button>
-            <button class="fchip" data-mod="vision">Vision</button>
-            <button class="fchip" data-mod="image">Image</button>
-            <button class="fchip" data-mod="embeddings">Embeddings</button>
-            <button class="fchip" data-mod="tts">TTS / Audio</button>
-          </div>
-          <div class="tbl-wrap" id="modelsCatalogTable"></div>
-        </div>
-
-        <div class="card" style="margin-top:16px;">
-          <div class="card-head">
-            <h3 class="card-title">Community Free-LLM Directories Discovered</h3>
-            <span class="chip">mnfst + Free-LLM</span>
-          </div>
-          <div class="tbl-wrap" id="communityDirsTable"></div>
-        </div>
-      </section>
-
-      <!-- TAB: PROVIDERS & KEYS -->
-      <section id="tab-providers" class="tab-panel hidden">
-        <div class="card">
-          <div class="card-head">
-            <div>
-              <h3 class="card-title">Providers &amp; Free API Key Vault</h3>
-              <div class="kpi-sub">Update keys on current providers, test keys live before saving, or register a brand-new OpenAI/Gemini-compatible free provider.</div>
-            </div>
-            <button id="openAddProviderBtn" class="btn btn-filled btn-sm">+ Add New Free Provider</button>
-          </div>
-          <div class="grid-3" id="providersGrid"></div>
-        </div>
-      </section>
-
-      <!-- TAB: SERVER MANAGER -->
-      <section id="tab-manager" class="tab-panel hidden">
-        <div class="grid-2">
-          <div class="card">
-            <div class="card-head"><h3 class="card-title">Routing &amp; Core Guardrails</h3><button id="saveManagerBtn" class="btn btn-filled btn-sm">Save Settings</button></div>
-            <div class="field">
-              <label>Routing Mode</label>
-              <div class="segmented" id="routingModeSeg">
-                <button type="button" class="seg-btn" data-mode="adaptive">Adaptive</button>
-                <button type="button" class="seg-btn" data-mode="quality">Quality</button>
-                <button type="button" class="seg-btn" data-mode="resilient">Resilient</button>
-              </div>
-            </div>
-            <div class="grid-2" style="gap:10px;">
-              <div class="field"><label>Max Candidates / Request</label><input id="mgrMaxCand" type="number" min="1" max="24" class="m3-input" /></div>
-              <div class="field"><label>Default Timeout (ms)</label><input id="mgrTimeout" type="number" min="5000" max="120000" class="m3-input" /></div>
-              <div class="field"><label>Global RPM Limit (0 = off)</label><input id="mgrGlobalRpm" type="number" min="0" class="m3-input" /></div>
-              <div class="field"><label>Provider Priority (comma-sep)</label><input id="mgrPriority" class="m3-input mono" placeholder="groq,workers_ai,openrouter" /></div>
-            </div>
-            <div id="mgrSwitches"></div>
-          </div>
-
-          <div class="card">
-            <div class="card-head"><h3 class="card-title">Endpoint Gates &amp; Quick Operations</h3></div>
-            <div class="grid-2" id="endpointSwitches" style="gap:6px 16px;"></div>
-            <hr style="border:none;border-top:1px solid var(--md-outline-variant);width:100%;" />
-            <div style="display:flex;flex-wrap:wrap;gap:8px;">
-              <button class="btn btn-tonal btn-sm" onclick="runAction('force_sync')">Sync Catalog</button>
-              <button class="btn btn-tonal btn-sm" onclick="runAction('clear_cooldowns')">Clear Cooldowns</button>
-              <button class="btn btn-tonal btn-sm" onclick="runAction('clear_dead_models')">Clear Dead Models</button>
-              <button class="btn btn-tonal btn-sm" onclick="runAction('clear_sticky_sessions')">Clear Sticky Pins</button>
-              <button class="btn btn-tonal btn-sm" onclick="runAction('flush_cache')">Flush Cache</button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB: WATCHDOG & BOTS -->
-      <section id="tab-watchdog" class="tab-panel hidden">
-        <div class="grid-2">
-          <div class="card">
-            <div class="card-head">
-              <h3 class="card-title">Maintenance Bots (Sentinel · Catalog · Tuner · Supervisor)</h3>
-              <button id="runBotsBtn" class="btn btn-filled btn-sm">▶ Run All Bots</button>
-            </div>
-            <div id="botsSummary"></div>
-            <h4 class="card-title" style="margin-top:6px;">Pending Optimization Proposals</h4>
-            <div id="proposalsList"></div>
-          </div>
-
-          <div class="card">
-            <div class="card-head">
-              <h3 class="card-title">Watchdog Subsystem Heartbeats</h3>
-              <div style="display:flex;gap:8px;">
-                <button id="runWatchdogBtn" class="btn btn-tonal btn-sm">Run Self-Heal</button>
-                <button id="reviveAllBtn" class="btn btn-outlined btn-sm">Revive All</button>
-              </div>
-            </div>
-            <div id="subsystemsList"></div>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB: CONSOLE / TOKENS / ALERTS / BACKUP -->
-      <section id="tab-console" class="tab-panel hidden">
-        <div class="grid-2">
-          <div class="card">
-            <div class="card-head"><h3 class="card-title">Live Free-AI Test Console</h3><span class="chip chip-ok">POST /v1/chat/completions</span></div>
-            <div class="grid-2" style="gap:10px;">
-              <div class="field"><label>Model</label><select id="testModelSelect" class="m3-select mono"><option value="auto">auto (Smart Router)</option></select></div>
-              <div class="field"><label>Max Tokens</label><input id="testMaxTok" type="number" class="m3-input" value="200" /></div>
-            </div>
-            <div class="field"><label>Prompt</label><textarea id="testPromptInput" class="m3-textarea">Reply with a one-sentence health confirmation and name which model answered.</textarea></div>
-            <button id="runChatTestBtn" class="btn btn-filled">Send Test Prompt</button>
-            <pre id="chatTestOut" class="mono" style="background:var(--md-surface-container-low);padding:12px;border-radius:12px;font-size:12px;overflow-x:auto;white-space:pre-wrap;margin:0;min-height:80px;"></pre>
-          </div>
-
-          <div class="card">
-            <div class="card-head"><h3 class="card-title">Virtual Client Tokens</h3><button id="createTokBtn" class="btn btn-tonal btn-sm">+ Create Token</button></div>
-            <div class="grid-3" style="gap:8px;">
-              <input id="tokLabel" class="m3-input" placeholder="Label (e.g. mobile-app)" />
-              <input id="tokGroups" class="m3-input mono" placeholder="Groups (e.g. assistant,coding)" />
-              <input id="tokRpm" type="number" class="m3-input" placeholder="RPM (e.g. 30)" value="30" />
-            </div>
-            <div id="createdTokBanner" class="chip chip-ok hidden mono" style="padding:8px 12px;border-radius:10px;word-break:break-all;white-space:normal;"></div>
-            <div class="tbl-wrap" id="tokensTable"></div>
-          </div>
-        </div>
-
-        <div class="grid-2" style="margin-top:16px;">
-          <div class="card">
-            <div class="card-head"><h3 class="card-title">Telegram &amp; Webhook Alerts</h3><button id="testAlertBtn" class="btn btn-outlined btn-sm">Send Test Alert</button></div>
-            <div class="field"><label>Telegram Bot Token (leave blank to keep existing)</label><input id="alTgToken" type="password" class="m3-input mono" placeholder="Optional new bot token" /></div>
-            <div class="grid-2" style="gap:10px;">
-              <div class="field"><label>Telegram Chat ID</label><input id="alTgChat" class="m3-input mono" /></div>
-              <div class="field"><label>Webhook URL</label><input id="alWebhook" class="m3-input mono" placeholder="https://..." /></div>
-            </div>
-            <button id="saveAlertsBtn" class="btn btn-filled btn-sm">Save Alert Settings</button>
-          </div>
-
-          <div class="card">
-            <div class="card-head"><h3 class="card-title">Cloudflare KV Backup &amp; Client Sync</h3><button id="loadBackupBtn" class="btn btn-tonal btn-sm">Inspect Backup</button></div>
-            <div id="backupInfo" class="kpi-sub">Check KV backup manifest freshness or copy synced client endpoint details.</div>
-            <pre id="backupJson" class="mono" style="background:var(--md-surface-container-low);padding:10px;border-radius:12px;font-size:11px;max-height:180px;overflow:auto;margin:0;"></pre>
-          </div>
-        </div>
-      </section>
-    </main>
-  </div>
-
-  <!-- MOBILE M3 BOTTOM BAR -->
-  <nav class="bottom-nav" aria-label="Mobile Navigation">
-    <button class="bnav-btn active" data-tab="overview"><span class="bnav-pill">📊</span><span class="bnav-lbl">Home</span></button>
-    <button class="bnav-btn" data-tab="scanner"><span class="bnav-pill">🛰️</span><span class="bnav-lbl">Scan</span></button>
-    <button class="bnav-btn" data-tab="providers"><span class="bnav-pill">🔑</span><span class="bnav-lbl">Keys</span></button>
-    <button class="bnav-btn" data-tab="manager"><span class="bnav-pill">⚙️</span><span class="bnav-lbl">Admin</span></button>
-    <button class="bnav-btn" data-tab="watchdog"><span class="bnav-pill">🛡️</span><span class="bnav-lbl">Bots</span></button>
-    <button class="bnav-btn" data-tab="console"><span class="bnav-pill">💬</span><span class="bnav-lbl">Test</span></button>
-  </nav>
+    <p>Enter the gateway admin token (<code>GATEWAY_TOKEN</code>). It is kept only in this tab's sessionStorage.</p>
+    <label for="token-input">Gateway token</label>
+    <input id="token-input" type="password" autocomplete="off" placeholder="gw_…" required />
+    <div style="height:12px"></div>
+    <button class="btn" type="submit" style="width:100%">Connect</button>
+    <p id="login-error" class="sub hidden" style="color:var(--bad);margin-top:12px"></p>
+  </form>
 </div>
 
-<!-- MODAL: MANAGE PROVIDER KEYS -->
-<div id="keyModal" class="modal-backdrop">
-  <div class="modal-card">
-    <div class="card-head" style="margin-bottom:12px;">
-      <h3 class="card-title" id="keyModalTitle">Manage Provider Keys</h3>
-      <button class="btn btn-outlined btn-sm" onclick="closeModal('keyModal')">Close</button>
-    </div>
-    <div id="keyModalMeta" class="kpi-sub" style="margin-bottom:12px;"></div>
-    <div class="field">
-      <label>KV Override API Keys (one per line — overrides/prepends to Worker env secrets; leave empty to clear KV overrides)</label>
-      <textarea id="keyModalTextarea" class="m3-textarea mono" placeholder="Paste free API key(s), one per line..."></textarea>
-    </div>
-    <div class="field">
-      <label>Quick Probe Key (test a key live against provider before saving)</label>
-      <div style="display:flex;gap:8px;">
-        <input id="keyProbeInput" class="m3-input mono" placeholder="Paste single key to probe..." />
-        <button id="keyProbeBtn" class="btn btn-tonal btn-sm" type="button">Probe</button>
-      </div>
-    </div>
-    <pre id="keyProbeOut" class="mono hidden" style="background:var(--md-surface-container-low);padding:10px;border-radius:10px;font-size:12px;white-space:pre-wrap;margin-bottom:12px;"></pre>
-    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
-      <button id="keyToggleDisableBtn" class="btn btn-outlined btn-sm" type="button"></button>
-      <button id="keyDeleteCustomBtn" class="btn btn-danger btn-sm hidden" type="button">Delete Provider</button>
-      <button id="keySaveBtn" class="btn btn-filled btn-sm" type="button">Save Keys to Gateway KV</button>
-    </div>
-  </div>
+<div id="app" class="hidden">
+  <header class="top">
+    <h1>Sentient Command Center</h1>
+    <span id="mode-badge" class="badge"></span>
+    <span id="base-url" class="sub mono"></span>
+    <span class="grow"></span>
+    <button class="btn secondary small" data-action="copy-base">Copy base URL</button>
+    <button class="btn secondary small" data-action="logout">Log out</button>
+  </header>
+  <nav class="tabs" id="tabs"></nav>
+  <main id="content"></main>
 </div>
-
-<!-- MODAL: ADD NEW FREE PROVIDER -->
-<div id="addProvModal" class="modal-backdrop">
-  <div class="modal-card">
-    <div class="card-head" style="margin-bottom:12px;">
-      <h3 class="card-title">Add New Free AI Provider</h3>
-      <button class="btn btn-outlined btn-sm" onclick="closeModal('addProvModal')">Close</button>
-    </div>
-    <div class="grid-2" style="gap:10px;">
-      <div class="field"><label>Provider ID (lowercase)</label><input id="npId" class="m3-input mono" placeholder="e.g. sambanova_free" /></div>
-      <div class="field"><label>Display Label</label><input id="npLabel" class="m3-input" placeholder="e.g. SambaNova Free" /></div>
-    </div>
-    <div class="field"><label>Base URL (OpenAI or Gemini v1beta)</label><input id="npBaseUrl" class="m3-input mono" placeholder="https://api.example.com/v1" /></div>
-    <div class="grid-2" style="gap:10px;">
-      <div class="field"><label>Protocol</label><select id="npProtocol" class="m3-select"><option value="openai">OpenAI-compatible (/chat/completions)</option><option value="gemini">Google Gemini (/models)</option></select></div>
-      <div class="field"><label>Default / Test Model ID</label><input id="npModel" class="m3-input mono" placeholder="e.g. Meta-Llama-3.3-70B-Instruct" /></div>
-    </div>
-    <div class="field"><label>Free API Key(s) (one per line)</label><textarea id="npKeys" class="m3-textarea mono" placeholder="Paste free API key..."></textarea></div>
-    <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:12px;"><input id="npTools" type="checkbox" checked /> Supports Tool Calling</label>
-    <pre id="npProbeOut" class="mono hidden" style="background:var(--md-surface-container-low);padding:10px;border-radius:10px;font-size:12px;white-space:pre-wrap;margin-bottom:12px;"></pre>
-    <div style="display:flex;gap:8px;justify-content:flex-end;">
-      <button id="npProbeBtn" class="btn btn-tonal btn-sm" type="button">Test Key &amp; Endpoint</button>
-      <button id="npSaveBtn" class="btn btn-filled btn-sm" type="button">Register Free Provider</button>
-    </div>
-  </div>
-</div>
-
-<div id="toastStack" class="toast-stack"></div>
+<div id="notice" class="notice hidden"></div>
 
 <script>
-const state = {
-  endpoint: '',
-  token: '',
-  status: null,
-  providers: [],
-  lastScan: null,
-  models: [],
-  manager: null,
-  maintenance: null,
-  watchdog: null,
-  tokens: [],
-  alerts: null,
-  modFilter: 'all',
-  activeModalProvider: null
-};
-
-const $ = id => document.getElementById(id);
-const escHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
-
-function toast(msg, kind = 'info') {
-  const el = document.createElement('div');
-  el.className = `toast ${kind}`;
-  el.textContent = msg;
-  $('toastStack').appendChild(el);
-  setTimeout(() => el.remove(), 4200);
-}
-
-async function api(path, opts = {}) {
-  const res = await fetch(`${state.endpoint}${path}`, {
-    method: opts.method || (opts.body ? 'POST' : 'GET'),
-    headers: {
-      Authorization: `Bearer ${state.token}`,
-      ...(opts.body ? { 'Content-Type': 'application/json' } : {}),
-      ...(opts.headers || {})
-    },
-    body: opts.body ? JSON.stringify(opts.body) : undefined
-  });
-  const text = await res.text();
-  let json = null;
-  try { json = JSON.parse(text); } catch {}
-  if (!res.ok) {
-    throw new Error(json?.error?.message || json?.message || `HTTP ${res.status}: ${text.slice(0, 140)}`);
-  }
-  return json ?? text;
-}
-
-function applyTheme(theme, accent) {
-  document.documentElement.setAttribute('data-theme', theme);
-  document.documentElement.setAttribute('data-accent', accent);
-  localStorage.setItem('sentient_m3_theme', theme);
-  localStorage.setItem('sentient_m3_accent', accent);
-}
-
-function openModal(id) { $(id).classList.add('open'); }
-function closeModal(id) { $(id).classList.remove('open'); }
-
-function switchTab(tab) {
-  document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
-  const target = $(`tab-${tab}`);
-  if (target) target.classList.remove('hidden');
-  document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
-}
-
-async function authenticate(endpoint, token) {
-  state.endpoint = endpoint.trim().replace(/\/+$/, '');
-  state.token = token.trim();
-  const [st, prov] = await Promise.all([api('/v1/status'), api('/v1/admin/providers')]);
-  state.status = st;
-  state.providers = prov.providers || [];
-  state.lastScan = prov.lastScan || st.freeScan || null;
-  $('loginView').classList.add('hidden');
-  $('appShell').classList.remove('hidden');
-  $('topEndpointChip').textContent = state.endpoint.replace(/^https?:\/\//, '');
-  await refreshAll();
-}
-
-async function refreshAll() {
-  const [st, prov, models, mgr, maint, wd, toks, al] = await Promise.all([
-    api('/v1/status'),
-    api('/v1/admin/providers'),
-    api('/v1/models'),
-    api('/v1/admin/manager'),
-    api('/v1/admin/maintenance'),
-    api('/v1/admin/watchdog'),
-    api('/v1/admin/tokens'),
-    api('/v1/admin/alerts')
-  ]);
-  state.status = st;
-  state.providers = prov.providers || [];
-  state.lastScan = prov.lastScan || st.freeScan || null;
-  state.models = models.data || [];
-  state.manager = mgr.manager || st.serverManager;
-  state.maintenance = maint.maintenance;
-  state.watchdog = wd.watchdog;
-  state.tokens = toks.tokens || [];
-  state.alerts = al.alerts;
-  renderAll();
-}
-
-function renderAll() {
-  renderOverview();
-  renderScanner();
-  renderProviders();
-  renderManager();
-  renderWatchdog();
-  renderConsole();
-}
-
-function renderOverview() {
-  const st = state.status || {};
-  const t = st.telemetry || {};
-  const total = t.totalRequests || 0;
-  const ok = t.ok || 0;
-  const fail = t.fail || 0;
-  const rate = total ? ((ok / total) * 100).toFixed(1) : '100.0';
-  const activeProvs = state.providers.filter(p => p.visibleAsFree).length;
-  const totalKeys = state.providers.reduce((n, p) => n + (p.status?.totalKeys || 0), 0);
-  const neurons = st.quota?.workersAiNeuronsToday || 0;
-  const softCap = st.quota?.workersAiSoftCap || 8500;
-  const sentinelScore = state.maintenance?.bots?.sentinel?.healthScore ?? '-';
-
-  $('kpiRefreshTime').textContent = new Date().toLocaleTimeString();
-  $('principleText').innerHTML = `<strong>${escHtml(st.principle?.name || '100% Free AI for Free Use')}</strong> — ${escHtml(st.principle?.policy || 'Only verified free models active; paid & unsubscribed providers hidden.')}`;
-  $('topHealthChip').textContent = `Health ${sentinelScore}/100`;
-  $('topHealthChip').className = `chip ${sentinelScore >= 90 ? 'chip-ok' : (sentinelScore >= 70 ? 'chip-warn' : 'chip-err')}`;
-
-  const kpis = [
-    { lbl: 'Total Requests', val: total.toLocaleString(), sub: `${ok.toLocaleString()} OK · ${fail} Fail` },
-    { lbl: 'Success Rate', val: `${rate}%`, sub: `Epoch v${st.evolution?.epoch || 1}` },
-    { lbl: 'Active Free Providers', val: `${activeProvs} / ${state.providers.length}`, sub: `${totalKeys} active key slots` },
-    { lbl: 'Visible Free Models', val: state.models.length, sub: 'Paid & 402 models hidden' },
-    { lbl: 'Cache & Token Savings', val: (t.cacheHits || 0).toLocaleString(), sub: `${(st.quota?.savedTokensToday || 0).toLocaleString()} tokens saved` },
-    { lbl: 'Workers AI Neurons', val: `${neurons} / ${softCap}`, sub: `KV reads/day: ${st.quota?.kv?.readsToday || 0}` }
-  ];
-  $('kpiGrid').innerHTML = kpis.map(k => `
-    <div class="card">
-      <div class="kpi-sub">${escHtml(k.lbl)}</div>
-      <div class="kpi-val">${escHtml(k.val)}</div>
-      <div class="kpi-sub">${escHtml(k.sub)}</div>
-    </div>`).join('');
-
-  // SVG Usage Bar Chart by Group
-  const groups = Object.entries(t.byGroup || {}).sort((a, b) => (b[1].requests || 0) - (a[1].requests || 0)).slice(0, 8);
-  const maxReq = Math.max(1, ...groups.map(([, g]) => g.requests || 0));
-  $('groupBarChart').innerHTML = groups.length ? groups.map(([name, g]) => {
-    const pct = Math.max(4, Math.round(((g.requests || 0) / maxReq) * 100));
-    const okPct = g.requests ? Math.round(((g.ok || 0) / g.requests) * 100) : 100;
-    return `
-      <div style="margin-bottom:10px;">
-        <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;">
-          <span class="mono"><strong>${escHtml(name)}</strong></span>
-          <span class="kpi-sub">${g.requests} req · ${okPct}% ok · ${g.avgLatencyMs || 0}ms</span>
-        </div>
-        <div class="prog-track"><div class="prog-fill ${okPct < 85 ? 'warn' : 'ok'}" style="width:${pct}%"></div></div>
-      </div>`;
-  }).join('') : '<div class="kpi-sub">No request telemetry recorded yet.</div>';
-
-  // Donut + Resource Meters
-  const cacheRate = total ? ((t.cacheHits || 0) / total) * 100 : 0;
-  $('cacheRatioChip').textContent = `${cacheRate.toFixed(1)}% Cache Hit`;
-  const okAngle = total ? (ok / total) * 360 : 360;
-  const r = 42, c = 2 * Math.PI * r;
-  const okDash = (okAngle / 360) * c;
-  const neuronPct = Math.min(100, Math.round((neurons / softCap) * 100));
-  const kvWritePct = Math.min(100, Math.round(((st.quota?.kv?.writesToday || 0) / (st.quota?.kv?.writeLimit || 1000)) * 100));
-  $('donutAndGauges').innerHTML = `
-    <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;">
-      <svg width="110" height="110" viewBox="0 0 110 110" style="flex-shrink:0;">
-        <circle cx="55" cy="55" r="${r}" fill="none" stroke="var(--md-error-container)" stroke-width="12"/>
-        <circle cx="55" cy="55" r="${r}" fill="none" stroke="var(--md-tertiary)" stroke-width="12"
-          stroke-dasharray="${okDash} ${c}" transform="rotate(-90 55 55)" stroke-linecap="round"/>
-        <text x="55" y="59" text-anchor="middle" fill="var(--md-on-surface)" font-size="16" font-weight="800">${rate}%</text>
-      </svg>
-      <div style="flex:1;min-width:190px;display:flex;flex-direction:column;gap:10px;">
-        <div>
-          <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;"><span>Workers AI Neurons</span><span>${neuronPct}%</span></div>
-          <div class="prog-track"><div class="prog-fill ${neuronPct > 85 ? 'warn' : ''}" style="width:${neuronPct}%"></div></div>
-        </div>
-        <div>
-          <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;"><span>KV Daily Writes</span><span>${st.quota?.kv?.writesToday || 0} / ${st.quota?.kv?.writeLimit || 1000}</span></div>
-          <div class="prog-track"><div class="prog-fill ${kvWritePct > 80 ? 'warn' : 'ok'}" style="width:${kvWritePct}%"></div></div>
-        </div>
-        <div class="kpi-sub">Prompt Tokens: ${(t.promptTokens || 0).toLocaleString()} · Completion: ${(t.completionTokens || 0).toLocaleString()}</div>
-      </div>
-    </div>`;
-
-  // Leaderboard
-  const lb = (st.modelLeaderboard || []).slice(0, 10);
-  $('leaderboardTable').innerHTML = lb.length ? `
-    <table><thead><tr><th>Model</th><th>Success</th><th>Latency</th><th>Samples</th></tr></thead><tbody>
-      ${lb.map(m => `<tr>
-        <td class="mono">${escHtml(m.target)}</td>
-        <td><span class="chip ${m.ewmaSuccess >= 0.8 ? 'chip-ok' : 'chip-warn'}">${Math.round((m.ewmaSuccess || 0) * 100)}%</span></td>
-        <td class="mono">${Math.round(m.ewmaLatencyMs || 0)}ms</td>
-        <td>${m.samples || 0}</td>
-      </tr>`).join('')}
-    </tbody></table>` : '<div class="kpi-sub">No leaderboard samples yet.</div>';
-
-  // Recent Logs
-  const logs = (st.recentLogs || []).slice(0, 12);
-  $('recentLogsList').innerHTML = logs.length ? logs.map(l => `
-    <div class="log-item">
-      <div style="display:flex;justify-content:space-between;gap:8px;">
-        <span class="chip ${l.level === 'error' ? 'chip-err' : 'chip-primary'}">${escHtml(l.source || l.group)}</span>
-        <span class="kpi-sub mono">${escHtml((l.ts || '').replace('T', ' ').slice(0, 19))}</span>
-      </div>
-      <div style="margin-top:5px;">${escHtml(l.message || '')}</div>
-      ${l.detail ? `<div class="kpi-sub" style="margin-top:3px;">${escHtml(l.detail)}</div>` : ''}
-    </div>`).join('') : '<div class="kpi-sub">No recent logs.</div>';
-}
-
-function renderScanner() {
-  const scan = state.lastScan;
-  if (scan) {
-    $('lastScanMeta').textContent = `Last free scan: ${scan.scannedAt} · Sources: ${(scan.sources || []).join(', ')}`;
-    const act = scan.activeFreeProviders || [];
-    const hid = scan.hiddenProviders || [];
-    $('activeProvCountChip').textContent = `${act.length} active`;
-    $('hiddenProvCountChip').textContent = `${hid.length} hidden`;
-
-    $('activeScanTable').innerHTML = `<table><thead><tr><th>Provider</th><th>Keys</th><th>Live Models</th><th>Type</th></tr></thead><tbody>
-      ${act.map(p => `<tr>
-        <td><strong>${escHtml(p.provider)}</strong><div class="kpi-sub">${escHtml(p.label)}</div></td>
-        <td>${p.keysCount}</td>
-        <td>${p.liveModelsCount}</td>
-        <td><span class="chip chip-ok">${p.custom ? 'Custom Free' : (p.keyless ? 'Keyless' : (p.binding ? 'CF Binding' : 'Free Key'))}</span></td>
-      </tr>`).join('')}
-    </tbody></table>`;
-
-    $('hiddenScanTable').innerHTML = `<table><thead><tr><th>Provider</th><th>Reason</th><th>Detail</th></tr></thead><tbody>
-      ${hid.map(p => `<tr>
-        <td><strong>${escHtml(p.provider)}</strong></td>
-        <td><span class="chip ${p.reason === 'paid_only_blocked' || p.reason === 'unsubscribed' ? 'chip-err' : 'chip-warn'}">${escHtml(p.reason)}</span></td>
-        <td class="wrap-cell kpi-sub">${escHtml(p.detail)}</td>
-      </tr>`).join('')}
-    </tbody></table>`;
-
-    const dirs = [
-      ...(scan.communityDirectories?.mnfstProviders || []).map(d => ({ src: 'mnfst', ...d })),
-      ...(scan.communityDirectories?.freeLlmProviders || []).map(d => ({ src: 'Free-LLM', ...d }))
-    ].slice(0, 25);
-    $('communityDirsTable').innerHTML = dirs.length ? `<table><thead><tr><th>Directory</th><th>Provider</th><th>Base URL</th><th>Models</th></tr></thead><tbody>
-      ${dirs.map(d => `<tr><td><span class="chip">${escHtml(d.src)}</span></td><td>${escHtml(d.name)}</td><td class="mono">${escHtml(d.baseUrl)}</td><td>${d.modelsCount}</td></tr>`).join('')}
-    </tbody></table>` : '<div class="kpi-sub">Run a scan to load community free-LLM directories.</div>';
-  }
-
-  renderModelsCatalog();
-}
-
-function renderModelsCatalog() {
-  const q = ($('modelSearchInput').value || '').trim().toLowerCase();
-  const filtered = state.models.filter(m => {
-    const mod = m.modality || 'chat';
-    if (state.modFilter !== 'all') {
-      if (state.modFilter === 'tts') { if (mod !== 'tts' && mod !== 'audio') return false; }
-      else if (mod !== state.modFilter) return false;
-    }
-    if (q && !m.id.toLowerCase().includes(q) && !(m.provider_label || '').toLowerCase().includes(q)) return false;
-    return true;
-  });
-  $('visibleModelsCount').textContent = `${filtered.length} free models`;
-  $('modelsCatalogTable').innerHTML = `<table><thead><tr><th>Model ID</th><th>Provider</th><th>Modality</th><th>Context</th><th>Tools / Reasoning</th></tr></thead><tbody>
-    ${filtered.slice(0, 120).map(m => `<tr>
-      <td class="mono">${escHtml(m.id)}</td>
-      <td>${escHtml(m.provider_label || m.owned_by)}</td>
-      <td><span class="chip chip-primary">${escHtml(m.modality || 'chat')}</span></td>
-      <td class="mono">${(m.context_length || 0).toLocaleString()}</td>
-      <td>${m.capabilities?.tool_use ? 'Tools ' : ''}${m.reasoning ? '· Reasoning' : ''}</td>
-    </tr>`).join('')}
-  </tbody></table>`;
-}
-
-function renderProviders() {
-  $('providersGrid').innerHTML = state.providers.map(p => {
-    const st = p.status || {};
-    const vis = p.visibleAsFree;
-    const subStatus = st.subscriptionStatus || p.subscription?.status || 'active';
-    const badgeClass = vis ? 'chip-ok' : (subStatus === 'unsubscribed' ? 'chip-err' : 'chip-warn');
-    const badgeText = vis ? 'Active Free' : (subStatus === 'unsubscribed' ? 'Hidden (No Sub/402)' : (st.totalKeys === 0 ? 'Hidden (No Key)' : 'Disabled'));
-    const canKey = Boolean(p.envKey || p.isCustom);
-    return `
-      <div class="card card-high">
-        <div class="card-head">
-          <div>
-            <div style="font-weight:700;font-size:15px;">${escHtml(p.label || p.id)}</div>
-            <div class="kpi-sub mono">${escHtml(p.id)} · ${escHtml(p.protocol || 'openai')}</div>
-          </div>
-          <span class="chip ${badgeClass}">${badgeText}</span>
-        </div>
-        <div class="kpi-sub">
-          Keys: <strong>${st.availableKeys ?? 0}/${st.totalKeys ?? 0}</strong> (KV overrides: ${(p.kvKeys || []).length}) · Live models: <strong>${st.liveCatalogModels ?? 0}</strong>
-        </div>
-        ${(p.kvKeys || []).length ? `<div class="mono kpi-sub">KV: ${p.kvKeys.map(escHtml).join(', ')}</div>` : ''}
-        ${st.lastError ? `<div class="kpi-sub" style="color:var(--md-error);">Last: ${escHtml(st.lastError.slice(0, 90))}</div>` : ''}
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:auto;">
-          ${canKey ? `<button class="btn btn-tonal btn-sm" onclick="openKeyModal('${escHtml(p.id)}')">Manage / Update Key</button>` : '<span class="chip">Binding / Keyless</span>'}
-        </div>
-      </div>`;
-  }).join('');
-}
-
-function openKeyModal(id) {
-  const p = state.providers.find(x => x.id === id);
-  if (!p) return;
-  state.activeModalProvider = p;
-  $('keyModalTitle').textContent = `Manage Keys · ${p.label || p.id}`;
-  $('keyModalMeta').textContent = `ID: ${p.id} · Base URL: ${p.baseUrl || 'binding'} · KV Overrides: ${(p.kvKeys || []).length} · Total Active Keys: ${p.status?.totalKeys || 0}`;
-  $('keyModalTextarea').value = '';
-  $('keyProbeInput').value = '';
-  $('keyProbeOut').classList.add('hidden');
-  const isDis = (state.manager?.disabledProviders || []).includes(p.id);
-  $('keyToggleDisableBtn').textContent = isDis ? 'Enable Provider' : 'Disable Provider';
-  $('keyDeleteCustomBtn').classList.toggle('hidden', !p.isCustom);
-  openModal('keyModal');
-}
-
-function renderManager() {
-  const m = state.manager || {};
-  document.querySelectorAll('#routingModeSeg .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === (m.routingMode || 'adaptive')));
-  $('mgrMaxCand').value = m.maxCandidatesPerRequest ?? 24;
-  $('mgrTimeout').value = m.defaultTimeoutMs ?? 60000;
-  $('mgrGlobalRpm').value = m.globalRpmLimit ?? 0;
-  $('mgrPriority').value = (m.providerPriority || []).join(',');
-
-  const switches = [
-    ['maintenanceMode', 'Maintenance Mode (blocks public traffic)'],
-    ['forceAutoMode', 'Force Auto-Router on all requests'],
-    ['edgeCacheEnabled', 'Edge Exact-Match Cache'],
-    ['semanticCacheEnabled', 'Semantic Prompt Cache'],
-    ['secretRedactionEnabled', 'Outbound Secret Redaction Guardrail'],
-    ['loopGuardEnabled', 'Tool-Call Loop Guard'],
-    ['verifiedToolsOnly', 'Prefer Verified Tool-Calling Models'],
-    ['autoReasoningLow', 'Auto Low Reasoning Effort on Tool Calls']
-  ];
-  $('mgrSwitches').innerHTML = switches.map(([k, lbl]) => `
-    <div class="switch-row">
-      <span style="font-size:13px;">${escHtml(lbl)}</span>
-      <label class="m3-switch"><input type="checkbox" data-mgr-bool="${k}" ${m[k] ? 'checked' : ''} /><span class="m3-slider"></span></label>
-    </div>`).join('');
-
-  const eps = m.enabledEndpoints || {};
-  $('endpointSwitches').innerHTML = Object.keys(eps).map(ep => `
-    <div class="switch-row">
-      <span class="mono" style="font-size:13px;">/${escHtml(ep)}</span>
-      <label class="m3-switch"><input type="checkbox" data-ep="${escHtml(ep)}" ${eps[ep] ? 'checked' : ''} /><span class="m3-slider"></span></label>
-    </div>`).join('');
-}
-
-function renderWatchdog() {
-  const bots = state.maintenance?.bots || {};
-  const s = bots.sentinel || {};
-  const c = bots.catalog || {};
-  const sup = bots.supervisor || {};
-  $('botsSummary').innerHTML = `
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-      <span class="chip ${s.healthScore >= 90 ? 'chip-ok' : 'chip-warn'}">Sentinel: ${s.healthScore ?? '-'} / 100</span>
-      <span class="chip ${c.freeOnlyOk ? 'chip-ok' : 'chip-err'}">Catalog Free-Only: ${c.freeOnlyOk ? 'COMPLIANT' : 'LEAK'}</span>
-      <span class="chip">KV Backup Age: ${s.metrics?.backupAgeHours ?? '-'}h</span>
-      <span class="chip">Dead Models: ${s.metrics?.deadModels ?? 0}</span>
-    </div>
-    ${(sup.issues || []).length ? `<div class="chip chip-warn" style="width:100%;white-space:normal;">Issues: ${escHtml(sup.issues.join(' | '))}</div>` : '<div class="kpi-sub">All maintenance bots report healthy status.</div>'}
-  `;
-
-  const props = (state.maintenance?.proposals || []).filter(p => p.status === 'pending');
-  $('proposalsList').innerHTML = props.length ? props.map(p => `
-    <div class="log-item" style="margin-top:8px;">
-      <div><strong>${escHtml(p.kind)}</strong> · <span class="kpi-sub">${escHtml(p.reason)}</span></div>
-      <div style="display:flex;gap:8px;margin-top:8px;">
-        <button class="btn btn-filled btn-sm" onclick="resolveProp('${escHtml(p.id)}','apply')">Approve</button>
-        <button class="btn btn-outlined btn-sm" onclick="resolveProp('${escHtml(p.id)}','dismiss')">Dismiss</button>
-      </div>
-    </div>`).join('') : '<div class="kpi-sub">No pending optimization proposals.</div>';
-
-  const subs = state.watchdog?.subsystems || {};
-  $('subsystemsList').innerHTML = Object.values(subs).map(sub => `
-    <div class="switch-row">
-      <div>
-        <div class="mono" style="font-size:13px;font-weight:700;">${escHtml(sub.name)}</div>
-        <div class="kpi-sub">Errors: ${sub.consecutiveErrors || 0} consec / ${sub.totalErrors || 0} total ${sub.isolatedReason ? '· ' + escHtml(sub.isolatedReason) : ''}</div>
-      </div>
-      <span class="chip ${sub.status === 'healthy' ? 'chip-ok' : 'chip-err'}">${escHtml(sub.status)}</span>
-    </div>`).join('');
-}
-
-function renderConsole() {
-  const chatModels = state.models.filter(m => !m.modality || m.modality === 'chat' || m.modality === 'vision').slice(0, 60);
-  $('testModelSelect').innerHTML = chatModels.map(m => `<option value="${escHtml(m.id)}">${escHtml(m.id)}</option>`).join('');
-
-  $('tokensTable').innerHTML = state.tokens.length ? `<table><thead><tr><th>Label</th><th>Groups</th><th>RPM</th><th></th></tr></thead><tbody>
-    ${state.tokens.map(t => `<tr>
-      <td>${escHtml(t.label)}</td>
-      <td class="mono">${escHtml((t.allowedGroups || ['all']).join(','))}</td>
-      <td>${t.rpmLimit || '∞'}</td>
-      <td><button class="btn btn-danger btn-sm" onclick="revokeTok('${escHtml(t.id)}')">Revoke</button></td>
-    </tr>`).join('')}
-  </tbody></table>` : '<div class="kpi-sub">No scoped virtual tokens created.</div>';
-
-  if (state.alerts) {
-    $('alTgChat').value = state.alerts.telegramChatId || '';
-  }
-}
-
-async function runAction(action) {
-  try {
-    await api('/v1/admin/manager/action', { body: { action } });
-    toast(`Executed ${action}`, 'ok');
-    await refreshAll();
-  } catch (e) { toast(e.message, 'err'); }
-}
-
-async function resolveProp(proposalId, act) {
-  try {
-    await api(`/v1/admin/maintenance/${act}`, { body: { proposalId } });
-    toast(`Proposal ${act}d`, 'ok');
-    await refreshAll();
-  } catch (e) { toast(e.message, 'err'); }
-}
-
-async function revokeTok(id) {
-  try {
-    await api(`/v1/admin/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    toast('Virtual token revoked', 'ok');
-    await refreshAll();
-  } catch (e) { toast(e.message, 'err'); }
-}
-
-// Event Wiring
-$('toggleLoginEye').onclick = () => {
-  const inp = $('loginToken');
-  const show = inp.type === 'password';
-  inp.type = show ? 'text' : 'password';
-  $('toggleLoginEye').textContent = show ? 'Hide' : 'Show';
-};
-
-$('loginForm').onsubmit = async (e) => {
-  e.preventDefault();
-  $('loginErr').classList.add('hidden');
-  $('loginBtn').disabled = true;
-  $('loginBtn').textContent = 'Connecting...';
-  try {
-    const ep = $('loginEndpoint').value;
-    const tok = $('loginToken').value;
-    await authenticate(ep, tok);
-    localStorage.setItem('sentient_cc_endpoint', state.endpoint);
-    sessionStorage.setItem('sentient_cc_token', state.token);
-    localStorage.removeItem('sentient_cc_token');
-    toast('Authenticated to gateway', 'ok');
-  } catch (err) {
-    $('loginErr').textContent = err.message;
-    $('loginErr').classList.remove('hidden');
-  } finally {
-    $('loginBtn').disabled = false;
-    $('loginBtn').textContent = 'Authenticate & Open Command Center';
-  }
-};
-
-document.querySelectorAll('[data-tab]').forEach(btn => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
-
-$('themeToggleBtn').onclick = $('railThemeBtn').onclick = () => {
-  const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-  applyTheme(next, $('accentSelect').value);
-};
-$('accentSelect').onchange = () => applyTheme(document.documentElement.getAttribute('data-theme'), $('accentSelect').value);
-$('refreshAllBtn').onclick = () => refreshAll().then(() => toast('Refreshed', 'ok')).catch(e => toast(e.message, 'err'));
-$('logoutBtn').onclick = () => {
-  sessionStorage.removeItem('sentient_cc_token');
-  state.token = '';
-  $('loginToken').value = '';
-  $('appShell').classList.add('hidden');
-  $('loginView').classList.remove('hidden');
-};
-
-$('fabAddProvider').onclick = $('quickAddProvBtn').onclick = $('openAddProviderBtn').onclick = () => {
-  $('npProbeOut').classList.add('hidden');
-  openModal('addProvModal');
-};
-
-$('quickScanBtn').onclick = $('runFreeScanBtn').onclick = async () => {
-  try {
-    toast('Scanning free providers & verifying subscriptions...');
-    const res = await api('/v1/admin/providers/scan', { body: { probeKeys: true } });
-    state.lastScan = res.report;
-    await refreshAll();
-    switchTab('scanner');
-    toast(`Scan complete: ${res.report.activeFreeCount} free active, ${res.report.hiddenCount} hidden`, 'ok');
-  } catch (e) { toast(e.message, 'err'); }
-};
-
-$('runSyncBtn').onclick = async () => {
-  try {
-    await api('/v1/sync', { body: {} });
-    await refreshAll();
-    toast('Catalog synced & free-only filter updated', 'ok');
-  } catch (e) { toast(e.message, 'err'); }
-};
-
-$('modelSearchInput').oninput = renderModelsCatalog;
-document.querySelectorAll('#modalityChips .fchip').forEach(ch => ch.onclick = () => {
-  document.querySelectorAll('#modalityChips .fchip').forEach(x => x.classList.remove('active'));
-  ch.classList.add('active');
-  state.modFilter = ch.dataset.mod;
-  renderModelsCatalog();
-});
-
-// Key Modal Actions
-$('keyProbeBtn').onclick = async () => {
-  const p = state.activeModalProvider;
-  const apiKey = $('keyProbeInput').value.trim();
-  if (!p || !apiKey) return toast('Enter an API key to probe', 'err');
-  $('keyProbeOut').classList.remove('hidden');
-  $('keyProbeOut').textContent = 'Probing from Cloudflare edge...';
-  try {
-    const r = await api('/v1/admin/keys/probe', { body: { provider: p.id, baseUrl: p.baseUrl, protocol: p.protocol, apiKey, model: p.defaultModel } });
-    $('keyProbeOut').textContent = JSON.stringify(r, null, 2);
-  } catch (e) { $('keyProbeOut').textContent = e.message; }
-};
-
-$('keySaveBtn').onclick = async () => {
-  const p = state.activeModalProvider;
-  if (!p) return;
-  const keys = $('keyModalTextarea').value.split('\n').map(s => s.trim()).filter(Boolean);
-  try {
-    await api('/v1/admin/keys', { body: { provider: p.id, keys } });
-    closeModal('keyModal');
-    toast(`Saved ${keys.length} KV key(s) for ${p.id}`, 'ok');
-    await refreshAll();
-  } catch (e) { toast(e.message, 'err'); }
-};
-
-$('keyToggleDisableBtn').onclick = async () => {
-  const p = state.activeModalProvider;
-  if (!p) return;
-  const cur = new Set(state.manager?.disabledProviders || []);
-  if (cur.has(p.id)) cur.delete(p.id); else cur.add(p.id);
-  try {
-    await api('/v1/admin/manager', { body: { disabledProviders: [...cur] } });
-    closeModal('keyModal');
-    toast(`Updated ${p.id} availability`, 'ok');
-    await refreshAll();
-  } catch (e) { toast(e.message, 'err'); }
-};
-
-$('keyDeleteCustomBtn').onclick = async () => {
-  const p = state.activeModalProvider;
-  if (!p?.isCustom) return;
-  try {
-    await api(`/v1/admin/providers/${encodeURIComponent(p.id)}`, { method: 'DELETE' });
-    closeModal('keyModal');
-    toast(`Deleted custom provider ${p.id}`, 'ok');
-    await refreshAll();
-  } catch (e) { toast(e.message, 'err'); }
-};
-
-// New Provider Modal Actions
-$('npProbeBtn').onclick = async () => {
-  const keys = $('npKeys').value.split('\n').map(s => s.trim()).filter(Boolean);
-  if (!keys.length) return toast('Enter a free API key first', 'err');
-  $('npProbeOut').classList.remove('hidden');
-  $('npProbeOut').textContent = 'Probing endpoint & key...';
-  try {
-    const r = await api('/v1/admin/keys/probe', {
-      body: {
-        provider: $('npId').value.trim(),
-        baseUrl: $('npBaseUrl').value.trim(),
-        protocol: $('npProtocol').value,
-        apiKey: keys[0],
-        model: $('npModel').value.trim()
-      }
-    });
-    $('npProbeOut').textContent = JSON.stringify(r, null, 2);
-  } catch (e) { $('npProbeOut').textContent = e.message; }
-};
-
-$('npSaveBtn').onclick = async () => {
-  const keys = $('npKeys').value.split('\n').map(s => s.trim()).filter(Boolean);
-  try {
-    await api('/v1/admin/providers', {
-      body: {
-        id: $('npId').value.trim(),
-        label: $('npLabel').value.trim(),
-        baseUrl: $('npBaseUrl').value.trim(),
-        protocol: $('npProtocol').value,
-        defaultModel: $('npModel').value.trim(),
-        supportsTools: $('npTools').checked,
-        keys
-      }
-    });
-    closeModal('addProvModal');
-    toast('Registered new free provider!', 'ok');
-    await refreshAll();
-  } catch (e) { toast(e.message, 'err'); }
-};
-
-// Manager Save
-document.querySelectorAll('#routingModeSeg .seg-btn').forEach(b => b.onclick = () => {
-  document.querySelectorAll('#routingModeSeg .seg-btn').forEach(x => x.classList.remove('active'));
-  b.classList.add('active');
-});
-
-$('saveManagerBtn').onclick = async () => {
-  const mode = document.querySelector('#routingModeSeg .seg-btn.active')?.dataset.mode || 'adaptive';
-  const patch = {
-    routingMode: mode,
-    maxCandidatesPerRequest: Number($('mgrMaxCand').value) || 24,
-    defaultTimeoutMs: Number($('mgrTimeout').value) || 60000,
-    globalRpmLimit: Number($('mgrGlobalRpm').value) || 0,
-    providerPriority: $('mgrPriority').value.split(',').map(s => s.trim()).filter(Boolean),
-    enabledEndpoints: {}
-  };
-  document.querySelectorAll('[data-mgr-bool]').forEach(el => { patch[el.dataset.mgrBool] = el.checked; });
-  document.querySelectorAll('[data-ep]').forEach(el => { patch.enabledEndpoints[el.dataset.ep] = el.checked; });
-  try {
-    await api('/v1/admin/manager', { body: patch });
-    toast('Server Manager settings saved', 'ok');
-    await refreshAll();
-  } catch (e) { toast(e.message, 'err'); }
-};
-
-// Watchdog & Bots
-$('runBotsBtn').onclick = () => api('/v1/admin/maintenance/run', { body: { bot: 'all' } }).then(() => refreshAll()).then(() => toast('Maintenance bots completed', 'ok')).catch(e => toast(e.message, 'err'));
-$('runWatchdogBtn').onclick = () => api('/v1/admin/watchdog/run', { body: { withAi: true } }).then(() => refreshAll()).then(() => toast('Watchdog cycle complete', 'ok')).catch(e => toast(e.message, 'err'));
-$('reviveAllBtn').onclick = () => api('/v1/admin/watchdog/revive', { body: { subsystem: 'all' } }).then(() => refreshAll()).then(() => toast('All subsystems revived', 'ok')).catch(e => toast(e.message, 'err'));
-
-// Console / Tokens / Alerts / Backup
-$('runChatTestBtn').onclick = async () => {
-  $('chatTestOut').textContent = 'Sending...';
-  try {
-    const r = await fetch(`${state.endpoint}/v1/chat/completions`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${state.token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: $('testModelSelect').value || 'auto',
-        messages: [{ role: 'user', content: $('testPromptInput').value }],
-        max_tokens: Number($('testMaxTok').value) || 200
-      })
-    });
-    const j = await r.json();
-    const hdrs = {
-      provider: r.headers.get('x-gateway-provider'),
-      model: r.headers.get('x-gateway-model'),
-      group: r.headers.get('x-gateway-group'),
-      latencyMs: r.headers.get('x-gateway-latency-ms')
-    };
-    $('chatTestOut').textContent = `Headers: ${JSON.stringify(hdrs)}\n\nReply: ${j.choices?.[0]?.message?.content || JSON.stringify(j)}`;
-  } catch (e) { $('chatTestOut').textContent = e.message; }
-};
-
-$('createTokBtn').onclick = async () => {
-  try {
-    const groups = $('tokGroups').value.split(',').map(s => s.trim()).filter(Boolean);
-    const r = await api('/v1/admin/tokens', {
-      body: { label: $('tokLabel').value.trim() || 'client', allowedGroups: groups.length ? groups : null, rpmLimit: Number($('tokRpm').value) || 0 }
-    });
-    $('createdTokBanner').textContent = `New Token (copy now): ${r.created?.token}`;
-    $('createdTokBanner').classList.remove('hidden');
-    await refreshAll();
-  } catch (e) { toast(e.message, 'err'); }
-};
-
-$('saveAlertsBtn').onclick = async () => {
-  try {
-    const body = { telegramChatId: $('alTgChat').value.trim(), webhookUrl: $('alWebhook').value.trim() };
-    if ($('alTgToken').value.trim()) body.telegramBotToken = $('alTgToken').value.trim();
-    await api('/v1/admin/alerts', { body });
-    toast('Alerts updated', 'ok');
-  } catch (e) { toast(e.message, 'err'); }
-};
-
-$('testAlertBtn').onclick = () => api('/v1/admin/alerts/test', { body: {} }).then(r => toast(`Alert dispatched: ${JSON.stringify(r.results)}`, 'ok')).catch(e => toast(e.message, 'err'));
-$('loadBackupBtn').onclick = () => api('/v1/admin/backup').then(r => { $('backupJson').textContent = JSON.stringify(r, null, 2); }).catch(e => toast(e.message, 'err'));
-
-// Boot
 (() => {
-  const savedTheme = localStorage.getItem('sentient_m3_theme') || 'dark';
-  const savedAccent = localStorage.getItem('sentient_m3_accent') || 'indigo';
-  $('accentSelect').value = savedAccent;
-  applyTheme(savedTheme, savedAccent);
+  const TOKEN_KEY = 'sentient_cc_token';
+  const TABS = [
+    ['overview', 'Overview'],
+    ['providers', 'Providers & Groups'],
+    ['keys', 'API Keys'],
+    ['catalog', 'Model Catalog'],
+    ['routing', 'Routing'],
+    ['quota', 'Quota & Health'],
+    ['settings', 'Settings']
+  ];
+  const store = {
+    token: sessionStorage.getItem(TOKEN_KEY) || '',
+    tab: 'overview',
+    mode: 'cloudflare',
+    baseUrl: location.origin,
+    catalogTier: 'all',
+    providers: [],
+    keysMode: 'cloudflare'
+  };
+  const $ = sel => document.querySelector(sel);
+  const content = () => $('#content');
 
-  const ep = localStorage.getItem('sentient_cc_endpoint');
-  const tok = sessionStorage.getItem('sentient_cc_token');
-  localStorage.removeItem('sentient_cc_token');
-  if (ep) {
-    $('loginEndpoint').value = ep;
-  } else if (/^https?:$/.test(location.protocol) && location.port !== '4311') {
-    $('loginEndpoint').value = location.origin;
+  function esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[ch]);
   }
-  if (ep && tok) {
-    $('loginToken').value = tok;
-    authenticate(ep, tok).catch(() => {
-      sessionStorage.removeItem('sentient_cc_token');
+  function notice(message, isError = false) {
+    const el = $('#notice');
+    el.textContent = message;
+    el.className = 'notice' + (isError ? ' error' : '');
+    clearTimeout(notice.timer);
+    notice.timer = setTimeout(() => el.classList.add('hidden'), isError ? 6000 : 3000);
+  }
+  function badge(text, cls = '') { return `<span class="badge ${cls}">${esc(text)}</span>`; }
+  function keyStateBadge(state) {
+    const cls = state === 'active' ? 'ok' : state === 'cooldown' ? 'warn' : 'bad';
+    return badge(state || 'unknown', cls);
+  }
+
+  async function api(path, opts = {}) {
+    const headers = { ...(store.token ? { Authorization: `Bearer ${store.token}` } : {}), ...(opts.headers || {}) };
+    let body = opts.body;
+    if (body !== undefined && typeof body !== 'string') {
+      headers['Content-Type'] = 'application/json';
+      body = JSON.stringify(body);
+    }
+    const res = await fetch(path, { method: opts.method || 'GET', headers, body });
+    if (res.status === 401) {
+      logout();
+      throw new Error('Unauthorized — check GATEWAY_TOKEN');
+    }
+    const text = await res.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch {}
+    if (!res.ok || (json && json.ok === false)) {
+      throw new Error(json?.error?.message || `HTTP ${res.status}`);
+    }
+    return json;
+  }
+
+  function logout() {
+    store.token = '';
+    sessionStorage.removeItem(TOKEN_KEY);
+    $('#app').classList.add('hidden');
+    $('#login').classList.remove('hidden');
+  }
+
+  function showApp() {
+    $('#login').classList.add('hidden');
+    $('#app').classList.remove('hidden');
+    $('#base-url').textContent = store.baseUrl;
+    renderTabs();
+    selectTab(store.tab);
+  }
+
+  function renderTabs() {
+    $('#tabs').innerHTML = TABS.map(([id, label]) =>
+      `<button data-tab="${id}" class="${store.tab === id ? 'active' : ''}">${esc(label)}</button>`
+    ).join('');
+    $('#tabs').querySelectorAll('button').forEach(btn => {
+      btn.addEventListener('click', () => selectTab(btn.dataset.tab));
     });
   }
+
+  async function selectTab(id) {
+    store.tab = id;
+    renderTabs();
+    content().innerHTML = '<div class="card empty">Loading…</div>';
+    try {
+      await loaders[id]();
+    } catch (err) {
+      content().innerHTML = `<div class="card"><p style="color:var(--bad)">${esc(err.message || err)}</p></div>`;
+    }
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => notice('Copied'), () => notice(text));
+    } else {
+      notice(text);
+    }
+  }
+
+  const loaders = {
+    async overview() {
+      const data = await api('/v1/admin/overview');
+      store.mode = data.mode;
+      store.baseUrl = data.baseUrl;
+      $('#mode-badge').textContent = data.mode;
+      $('#mode-badge').className = 'badge ' + (data.mode === 'local' ? 'free' : 'paid');
+      $('#base-url').textContent = data.baseUrl;
+      content().innerHTML = `
+        <div class="grid-4">
+          <div class="stat"><b>${esc(data.providers.enabled)} / ${esc(data.providers.total)}</b><span>Providers enabled</span></div>
+          <div class="stat"><b>${esc(data.groups)}</b><span>Credential groups</span></div>
+          <div class="stat"><b>${esc(data.models.visible)} / ${esc(data.models.total)}</b><span>Visible / total models</span></div>
+          <div class="stat"><b>${esc(data.keyStates.active)} / ${esc(data.keyStates.total)}</b><span>Active / total keys</span></div>
+        </div>
+        <div class="card">
+          <h2>Routing status</h2>
+          <div class="row">
+            ${badge(data.routing.enablePaid ? 'Paid enabled' : 'Paid disabled', data.routing.enablePaid ? 'paid' : 'ok')}
+            ${badge(data.routing.autoFallback ? 'Auto-fallback on' : 'Auto-fallback off', data.routing.autoFallback ? 'ok' : 'warn')}
+            ${badge(data.routing.paidTokenSet ? 'PAID_TOKEN set' : 'No PAID_TOKEN', data.routing.paidTokenSet ? 'ok' : '')}
+            ${badge('Version ' + data.version)}
+          </div>
+          <p class="sub" style="margin:12px 0 0">Base URL for OpenAI-compatible clients: <span class="mono">${esc(data.baseUrl)}/v1</span></p>
+        </div>
+        <div class="card">
+          <h2>Catalog snapshot</h2>
+          <div class="kv">
+            <dt>Free models (all / visible)</dt><dd>${esc(data.models.free)} / ${esc(data.models.visibleFree)}</dd>
+            <dt>Paid models (all / visible)</dt><dd>${esc(data.models.paid)} / ${esc(data.models.visiblePaid)}</dd>
+            <dt>Unclassified models</dt><dd>${esc(data.models.unknown)}</dd>
+            <dt>Keys cooldown / exhausted</dt><dd>${esc(data.keyStates.cooldown)} / ${esc(data.keyStates.exhausted)}</dd>
+            <dt>Custom providers</dt><dd>${esc(data.providers.custom)}</dd>
+            <dt>Last config update</dt><dd>${esc(data.updatedAt || '—')}</dd>
+          </div>
+        </div>`;
+    },
+
+    async providers() {
+      const data = await api('/v1/admin/providers');
+      store.providers = data.providers || [];
+      const cards = store.providers.map(p => `
+        <details class="card" data-provider="${esc(p.id)}">
+          <summary>
+            <strong>${esc(p.label || p.id)}</strong>
+            <span class="sub mono">${esc(p.id)}</span>
+            ${badge(p.protocol)}
+            ${badge(p.enabled ? 'enabled' : 'disabled', p.enabled ? 'ok' : 'bad')}
+            ${p.custom ? badge('custom') : ''}
+            <span class="sub">${esc(p.groups.length)} group(s)</span>
+          </summary>
+          <div class="fields row">
+            <div class="grow"><label>Base URL</label><input type="text" data-field="baseUrl" value="${esc(p.baseUrl)}" /></div>
+            <div><label>Timeout ms</label><input type="number" min="1000" data-field="timeoutMs" value="${esc(p.timeoutMs)}" style="width:120px" /></div>
+            <div><label>Enabled</label><input type="checkbox" data-field="enabled" ${p.enabled ? 'checked' : ''} /></div>
+            <div style="align-self:end"><button class="btn small" data-action="save-provider">Save provider</button></div>
+          </div>
+          ${(p.groups || []).map(g => `
+            <div class="group-box" data-group-box data-provider="${esc(p.id)}" data-group="${esc(g.name)}">
+              <div class="row">
+                <strong>${esc(g.name)}</strong>
+                ${g.keyless ? badge('keyless') : badge(g.keySource || 'env')}
+                <span class="sub mono">${esc(g.env || 'no env')}</span>
+                <span class="sub">${esc(g.availableKeys)} available / ${esc(g.keyCount)} keys</span>
+              </div>
+              <div class="fields">
+                <div><label>Env var</label><input type="text" data-field="env" value="${esc(g.env || '')}" ${g.keyless ? 'disabled' : ''} /></div>
+                <div><label>Allowed tiers</label><select data-field="allowedTiers">
+                  ${['free', 'paid', 'both'].map(t => `<option value="${t}" ${g.allowedTiers === t ? 'selected' : ''}>${t}</option>`).join('')}
+                </select></div>
+                <div><label>Quota limit</label><input type="number" min="0" data-field="quotaLimit" value="${g.quotaLimit ?? ''}" placeholder="unlimited" /></div>
+                <div><label>RPM limit</label><input type="number" min="0" data-field="rpmLimit" value="${g.rpmLimit ?? ''}" placeholder="none" /></div>
+                <div><label>TPM limit</label><input type="number" min="0" data-field="tpmLimit" value="${g.tpmLimit ?? ''}" placeholder="none" /></div>
+              </div>
+              <button class="btn small" data-action="save-group">Save group</button>
+            </div>`).join('')}
+        </details>`).join('');
+      content().innerHTML = `
+        <div class="card">
+          <h2>Add custom endpoint</h2>
+          <p class="sub">OpenAI, Anthropic or Gemini-compatible URL. Cloud mode requires https:// unless ALLOW_INSECURE_CUSTOM=1.</p>
+          <form id="add-provider-form" class="row">
+            <div class="grow"><label>ID</label><input type="text" name="id" placeholder="my-endpoint" required pattern="[A-Za-z0-9][A-Za-z0-9_-]*" /></div>
+            <div class="grow"><label>Label</label><input type="text" name="label" placeholder="My Endpoint" /></div>
+            <div><label>Protocol</label><select name="protocol"><option value="openai">openai</option><option value="anthropic">anthropic</option><option value="gemini">gemini</option></select></div>
+            <div class="grow" style="min-width:240px"><label>Base URL</label><input type="text" name="baseUrl" placeholder="https://api.example.com/v1" required /></div>
+          </form>
+          <div class="row" style="margin-top:8px">
+            <div class="grow"><label>Free models (comma-separated)</label><input type="text" name="freeModels" id="add-free-models" placeholder="model-a, model-b" /></div>
+            <div class="grow"><label>Paid models (comma-separated)</label><input type="text" name="paidModels" id="add-paid-models" placeholder="model-pro" /></div>
+            <div style="align-self:end"><button class="btn" id="add-provider-btn" type="button">Add endpoint</button></div>
+          </div>
+        </div>
+        <div class="sub">${esc(store.providers.length)} providers — expand to edit.</div>
+        ${cards || '<div class="card empty">No providers configured.</div>'}`;
+      const form = $('#add-provider-form');
+      const addProvider = async () => {
+        if (!form) return;
+        const fd = new FormData(form);
+        const parseList = raw => String(raw || '').split(/[,\n]/).map(s => s.trim()).filter(Boolean);
+        const models = [
+          ...parseList($('#add-free-models')?.value).map(id => ({ id, tier: 'free' })),
+          ...parseList($('#add-paid-models')?.value).map(id => ({ id, tier: 'paid' }))
+        ];
+        try {
+          await api('/v1/admin/providers', {
+            method: 'PUT',
+            body: {
+              id: String(fd.get('id') || '').trim(),
+              label: String(fd.get('label') || '').trim() || undefined,
+              protocol: String(fd.get('protocol') || 'openai'),
+              baseUrl: String(fd.get('baseUrl') || '').trim(),
+              enabled: true,
+              models
+            }
+          });
+          notice('Custom endpoint added');
+          await loaders.providers();
+        } catch (err) { notice(err.message, true); }
+      };
+      if (form) form.addEventListener('submit', ev => { ev.preventDefault(); addProvider(); });
+      const addBtn = $('#add-provider-btn');
+      if (addBtn) addBtn.addEventListener('click', addProvider);
+    },
+
+    async keys() {
+      const data = await api('/v1/admin/keys');
+      store.keysMode = data.mode;
+      const groups = data.groups || [];
+      const rows = groups.map(g => `
+        <details class="card" data-key-group data-provider="${esc(g.provider)}" data-group="${esc(g.group)}" data-env="${esc(g.env || '')}">
+          <summary>
+            <strong>${esc(g.providerLabel || g.provider)} · ${esc(g.group)}</strong>
+            <span class="sub mono">${esc(g.env || 'keyless')}</span>
+            ${badge(g.keySource || 'none')}
+            <span class="sub">${esc(g.keys.length)} key(s)</span>
+          </summary>
+          ${g.keyless ? '<p class="sub">Keyless group — no credential required.</p>' : `
+            <div class="grid-4">
+              ${(g.keys || []).map(k => `
+                <div class="stat" style="padding:10px">
+                  <div class="row" style="justify-content:space-between">${keyStateBadge(k.state)}<span class="mono">${esc(k.masked)}</span></div>
+                  <div class="sub" style="margin-top:6px">rpm ${esc(k.usage?.rpm ?? 0)} · tpm ${esc(k.usage?.tpm ?? 0)} · errors ${esc(k.errors ?? 0)}</div>
+                  ${k.reason ? `<div class="sub">reason: ${esc(k.reason)}</div>` : ''}
+                  ${k.cooldownUntil ? `<div class="sub">cooldown until ${esc(new Date(k.cooldownUntil).toLocaleString())}</div>` : ''}
+                </div>`).join('') || '<div class="sub">No keys configured for this group.</div>'}
+            </div>
+            <div style="height:10px"></div>
+            <label>Set keys (comma or newline separated; replaces current list)</label>
+            <textarea data-field="keys" placeholder="key1,key2,key3"></textarea>
+            <div class="row" style="margin-top:8px">
+              <button class="btn small" data-action="save-keys">Save keys</button>
+              <button class="btn danger small" data-action="clear-keys">Clear keys</button>
+            </div>`}
+        </details>`).join('');
+      content().innerHTML = `
+        <div class="card">
+          <h2>API Keys</h2>
+          <p class="sub">Storage mode: <strong>${esc(data.mode)}</strong>. ${data.mode === 'local'
+            ? 'Saving writes the env var into gateway/.env and hot-reloads it.'
+            : 'Saving stores a masked KV override (sentient:v1:keys); Worker env bindings stay untouched.'} Full keys are never returned.</p>
+        </div>
+        ${rows || '<div class="card empty">No credential groups.</div>'}`;
+    },
+
+    async catalog() {
+      const data = await api('/v1/admin/catalog');
+      const all = data.models || [];
+      const tier = store.catalogTier;
+      const filtered = tier === 'all' ? all : all.filter(m => m.tier === tier);
+      const rows = filtered.map(m => `
+        <tr data-model-row data-provider="${esc(m.provider)}" data-model="${esc(m.id)}">
+          <td><div class="mono">${esc(m.id)}</div><div class="sub">${esc(m.providerLabel || m.provider)}</div></td>
+          <td>${badge(m.tier, m.tier)}${m.visible ? '' : `<div class="sub" style="color:var(--warn)">hidden: ${esc(m.hiddenReason)}</div>`}</td>
+          <td><div>${esc(m.classification?.source || 'unknown')}</div><div class="sub">${esc(m.classification?.checkedAt || '')}</div></td>
+          <td><select data-field="tier" style="min-width:90px">
+            <option value="free" ${m.tier === 'free' ? 'selected' : ''}>free</option>
+            <option value="paid" ${m.tier === 'paid' ? 'selected' : ''}>paid</option>
+          </select></td>
+          <td><input type="checkbox" data-field="enabled" ${m.enabled !== false ? 'checked' : ''} /></td>
+          <td><button class="btn small" data-action="save-model">Save</button></td>
+        </tr>`).join('');
+      content().innerHTML = `
+        <div class="card">
+          <div class="row" style="justify-content:space-between">
+            <div class="pill-row">
+              ${['all', 'free', 'paid'].map(t => `<button class="btn small ${tier === t ? '' : 'secondary'}" data-action="filter-catalog" data-tier="${t}">${t === 'all' ? 'All' : t === 'free' ? 'Free' : 'Paid'} (${t === 'all' ? all.length : all.filter(m => m.tier === t).length})</button>`).join('')}
+            </div>
+            <div class="row">
+              <button class="btn small secondary" data-action="discover">Discover models</button>
+              <button class="btn small secondary" data-action="classify">Classify untagged</button>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Model / Provider</th><th>Tier</th><th>Classification</th><th>Manual tier</th><th>Enabled</th><th></th></tr></thead>
+              <tbody>${rows || '<tr><td colspan="6" class="empty">No models in this tier.</td></tr>'}</tbody>
+            </table>
+          </div>
+        </div>`;
+    },
+
+    async routing() {
+      const data = await api('/v1/admin/routing');
+      const r = data.routing;
+      content().innerHTML = `
+        <div class="card">
+          <h2>Routing</h2>
+          <div class="row">
+            <label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="routing-paid" ${r.enablePaid ? 'checked' : ''} /> Enable paid models</label>
+            <label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="routing-fallback" ${r.autoFallback ? 'checked' : ''} /> Auto-fallback to visible model in same tier</label>
+          </div>
+          <div style="height:12px"></div>
+          <label>PAID_TOKEN ${r.paidTokenSet ? '(currently set — leave blank to keep)' : '(not set)'} — clients send it as <code>X-Paid-Token</code> (or Authorization) for paid models</label>
+          <div class="row">
+            <input type="password" id="routing-paid-token" class="grow" autocomplete="off" placeholder="${r.paidTokenSet ? '••••••••' : 'optional paid access token'}" />
+            <button class="btn danger small" data-action="clear-paid-token">Clear PAID_TOKEN</button>
+          </div>
+          <div style="height:12px"></div>
+          <label>Provider order (comma-separated provider ids, first tried first)</label>
+          <input type="text" id="routing-order" value="${esc((r.providerOrder || []).join(', '))}" placeholder="groq, gemini, openrouter" />
+          <div class="sub" style="margin-top:4px">Known providers: ${esc((data.providers || []).join(', '))}</div>
+          <div style="height:12px"></div>
+          <label>Aliases (JSON object: name → "model-id" or {"model":"…","tier":"free|paid"})</label>
+          <textarea id="routing-aliases" style="min-height:110px">${esc(JSON.stringify(r.aliases || {}, null, 2))}</textarea>
+          <div style="height:12px"></div>
+          <label>Probe classification TTL (ms)</label>
+          <input type="number" id="routing-probe-ttl" min="1000" value="${esc(r.probeTtlMs)}" style="max-width:180px" />
+          <div style="height:14px"></div>
+          <button class="btn" data-action="save-routing">Save routing</button>
+        </div>`;
+    },
+
+    async quota() {
+      const data = await api('/v1/admin/quota');
+      const groups = data.groups || [];
+      content().innerHTML = `
+        <div class="card">
+          <div class="row" style="justify-content:space-between">
+            <h2 style="margin:0">Quota & Health</h2>
+            <div class="row">
+              <button class="btn small secondary" data-action="reset-state">Reset cooldown / runtime state</button>
+              <button class="btn danger small" data-action="reset-overrides">Reset overrides</button>
+            </div>
+          </div>
+          <p class="sub">Counters are best-effort per isolate; provider rate-limit headers are authoritative. Hard spend caps belong on the provider side.</p>
+        </div>
+        ${groups.filter(g => (g.keys || []).length || g.quotaLimit || g.rpmLimit || g.tpmLimit || g.quotaUsed).map(g => `
+          <div class="card">
+            <h3>${esc(g.providerLabel || g.provider)} · ${esc(g.group)} <span class="sub mono">${esc(g.env || 'keyless')}</span></h3>
+            <div class="kv">
+              <dt>Tiers</dt><dd>${esc(g.allowedTiers)}</dd>
+              <dt>Quota used / limit / remaining</dt><dd>${esc(g.quotaUsed)} / ${g.quotaLimit == null ? 'untracked' : esc(g.quotaLimit)} / ${g.quotaRemaining == null ? '∞' : esc(g.quotaRemaining)}</dd>
+              <dt>Window RPM / TPM</dt><dd>${esc(g.rpm)}${g.rpmLimit != null ? ' / ' + esc(g.rpmLimit) : ''} · ${esc(g.tpm)}${g.tpmLimit != null ? ' / ' + esc(g.tpmLimit) : ''}</dd>
+              <dt>Reset at</dt><dd>${g.resetAt ? esc(new Date(g.resetAt).toLocaleString()) : '—'}</dd>
+              ${g.lastError ? `<dt>Last error</dt><dd>${esc(g.lastError)}</dd>` : ''}
+            </div>
+            ${(g.keys || []).length ? `<div class="table-wrap" style="margin-top:10px"><table>
+              <thead><tr><th>Key</th><th>State</th><th>RPM</th><th>TPM</th><th>Requests / tokens</th><th>Cooldown</th></tr></thead>
+              <tbody>${g.keys.map(k => `<tr>
+                <td class="mono">${esc(k.masked)}</td><td>${keyStateBadge(k.state)}</td>
+                <td>${esc(k.usage?.rpm ?? 0)}</td><td>${esc(k.usage?.tpm ?? 0)}</td>
+                <td>${esc(k.usage?.requests ?? 0)} / ${esc(k.usage?.tokens ?? 0)}</td>
+                <td>${k.cooldownUntil ? esc(new Date(k.cooldownUntil).toLocaleString()) : '—'}</td>
+              </tr>`).join('')}</tbody>
+            </table></div>` : ''}
+          </div>`).join('') || '<div class="card empty">No quota or key activity yet.</div>'}
+        <div class="card">
+          <h3>Hidden models (${esc((data.hiddenModels || []).length)})</h3>
+          ${(data.hiddenModels || []).length ? `<div class="table-wrap"><table>
+            <thead><tr><th>Model</th><th>Provider</th><th>Tier</th><th>Reason</th></tr></thead>
+            <tbody>${data.hiddenModels.map(m => `<tr><td class="mono">${esc(m.id)}</td><td>${esc(m.provider)}</td><td>${badge(m.tier, m.tier)}</td><td>${esc(m.hiddenReason)}</td></tr>`).join('')}</tbody>
+          </table></div>` : '<p class="sub">All known models are visible.</p>'}
+        </div>`;
+    },
+
+    async settings() {
+      const data = await api('/v1/admin/settings');
+      const s = data.settings || {};
+      content().innerHTML = `
+        <div class="card">
+          <h2>Settings</h2>
+          <div class="kv">
+            <dt>Runtime mode</dt><dd>${esc(s.mode)}</dd>
+            <dt>Version</dt><dd>${esc(s.version)}</dd>
+            <dt>Base URL</dt><dd class="mono">${esc(s.baseUrl)}</dd>
+            <dt>Gateway token</dt><dd>${s.tokenConfigured ? 'configured (not shown)' : 'missing'}</dd>
+            <dt>Probe TTL</dt><dd>${esc(s.probeTtlMs)} ms</dd>
+            <dt>Allowed origins</dt><dd>${esc(s.allowedOrigins || '* (open)')}</dd>
+            <dt>Insecure custom endpoints</dt><dd>${s.allowInsecureCustom ? 'allowed' : 'blocked (https only)'}</dd>
+            <dt>Paid models in catalog</dt><dd>${s.paidModelsConfigured ? 'yes' : 'no'}</dd>
+            <dt>Key storage</dt><dd>${esc(store.mode === 'local' ? 'gateway/.env' : 'KV overlay sentient:v1:keys')}</dd>
+          </div>
+          <div class="row" style="margin-top:14px">
+            <button class="btn small secondary" data-action="copy-base">Copy base URL</button>
+            <button class="btn small secondary" data-action="copy-settings">Copy config JSON</button>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Environment</h2>
+          <p class="sub">Configure providers, keys, routing and catalog from their tabs. Reset actions:</p>
+          <div class="row">
+            <button class="btn small secondary" data-action="reset-state">Reset cooldown / runtime state</button>
+            <button class="btn danger small" data-action="reset-overrides">Reset overrides to providers.json + env</button>
+          </div>
+          <pre class="mono" style="margin-top:12px;white-space:pre-wrap">GATEWAY_TOKEN=&lt;your-token&gt;
+ENABLE_PAID=0
+# Provider keys (comma-separated, unlimited stacking):
+GROQ_KEYS=
+GEMINI_KEYS=
+OPENROUTER_KEYS=
+ANTHROPIC_KEYS=</pre>
+        </div>`;
+    }
+  };
+
+  async function handleAction(action, el) {
+    if (action === 'logout') { logout(); return; }
+    if (action === 'copy-base') { copyText(store.baseUrl); return; }
+    if (action === 'copy-settings') {
+      const data = await api('/v1/admin/settings');
+      copyText(JSON.stringify(data.settings, null, 2));
+      return;
+    }
+    if (action === 'filter-catalog') {
+      store.catalogTier = el.dataset.tier;
+      await loaders.catalog();
+      return;
+    }
+    if (action === 'save-provider') {
+      const box = el.closest('[data-provider]');
+      const id = box.dataset.provider;
+      const baseUrl = box.querySelector('[data-field="baseUrl"]').value.trim();
+      const timeoutMs = Number(box.querySelector('[data-field="timeoutMs"]').value);
+      const enabled = box.querySelector('[data-field="enabled"]').checked;
+      await api('/v1/admin/providers', { method: 'PUT', body: { id, baseUrl, timeoutMs, enabled } });
+      notice('Provider saved');
+      await loaders.providers();
+      return;
+    }
+    if (action === 'save-group') {
+      const box = el.closest('[data-group-box]');
+      const provider = box.dataset.provider;
+      const group = box.dataset.group;
+      const envInput = box.querySelector('[data-field="env"]');
+      const numOrNull = v => (v === '' ? null : Number(v));
+      const body = {
+        provider,
+        group,
+        allowedTiers: box.querySelector('[data-field="allowedTiers"]').value,
+        quotaLimit: numOrNull(box.querySelector('[data-field="quotaLimit"]').value),
+        rpmLimit: numOrNull(box.querySelector('[data-field="rpmLimit"]').value),
+        tpmLimit: numOrNull(box.querySelector('[data-field="tpmLimit"]').value)
+      };
+      if (envInput && !envInput.disabled) body.env = envInput.value.trim();
+      await api('/v1/admin/groups', { method: 'PUT', body });
+      notice('Group saved');
+      await loaders.providers();
+      return;
+    }
+    if (action === 'save-keys') {
+      const box = el.closest('[data-key-group]');
+      const raw = box.querySelector('[data-field="keys"]').value;
+      const keys = raw.split(/[,\n]/).map(v => v.trim()).filter(Boolean);
+      if (!keys.length) { notice('Enter at least one key', true); return; }
+      const res = await api('/v1/admin/keys', {
+        method: 'PUT',
+        body: { provider: box.dataset.provider, group: box.dataset.group, keys }
+      });
+      notice(`Saved ${res.count} key(s) (${res.mode})`);
+      await loaders.keys();
+      return;
+    }
+    if (action === 'clear-keys') {
+      const box = el.closest('[data-key-group]');
+      await api(`/v1/admin/keys/${encodeURIComponent(box.dataset.provider)}/${encodeURIComponent(box.dataset.group)}`, { method: 'DELETE' });
+      notice('Keys cleared');
+      await loaders.keys();
+      return;
+    }
+    if (action === 'discover') {
+      notice('Discovering provider models…');
+      const res = await api('/v1/admin/discover', { method: 'POST', body: {} });
+      const ok = (res.results || []).filter(r => r.ok).length;
+      const found = (res.results || []).reduce((sum, r) => sum + (r.discovered || 0), 0);
+      notice(`Discovery finished: ${ok}/${res.results.length} providers reachable, ${found} models seen`);
+      await loaders.catalog();
+      return;
+    }
+    if (action === 'classify') {
+      notice('Probing untagged models…');
+      const res = await api('/v1/admin/classify', { method: 'POST', body: {} });
+      const results = res.results || [];
+      notice(`Classified ${results.length} model(s): ${results.filter(r => r.tier === 'free').length} free, ${results.filter(r => r.tier === 'paid').length} paid, ${results.filter(r => !['free', 'paid'].includes(r.tier)).length} unresolved`);
+      await loaders.catalog();
+      return;
+    }
+    if (action === 'save-model') {
+      const row = el.closest('[data-model-row]');
+      const provider = row.dataset.provider;
+      const model = row.dataset.model;
+      await api(`/v1/admin/catalog/${encodeURIComponent(provider)}/${encodeURIComponent(model)}`, {
+        method: 'PUT',
+        body: {
+          tier: row.querySelector('[data-field="tier"]').value,
+          enabled: row.querySelector('[data-field="enabled"]').checked
+        }
+      });
+      notice('Model saved');
+      await loaders.catalog();
+      return;
+    }
+    if (action === 'save-routing') {
+      let aliases;
+      try {
+        aliases = JSON.parse($('#routing-aliases').value || '{}');
+      } catch {
+        notice('Aliases must be valid JSON', true);
+        return;
+      }
+      const body = {
+        enablePaid: $('#routing-paid').checked,
+        autoFallback: $('#routing-fallback').checked,
+        providerOrder: $('#routing-order').value.split(',').map(s => s.trim()).filter(Boolean),
+        aliases,
+        probeTtlMs: Number($('#routing-probe-ttl').value)
+      };
+      const tokenValue = $('#routing-paid-token').value;
+      if (tokenValue) body.paidToken = tokenValue;
+      await api('/v1/admin/routing', { method: 'PUT', body });
+      notice('Routing saved');
+      await loaders.routing();
+      return;
+    }
+    if (action === 'clear-paid-token') {
+      await api('/v1/admin/routing', { method: 'PUT', body: { paidToken: '' } });
+      notice('PAID_TOKEN cleared');
+      await loaders.routing();
+      return;
+    }
+    if (action === 'reset-state') {
+      if (!confirm('Reset all key/group cooldown and usage counters?')) return;
+      await api('/v1/admin/reset-state', { method: 'POST', body: {} });
+      notice('Runtime state reset');
+      await selectTab(store.tab);
+      return;
+    }
+    if (action === 'reset-overrides') {
+      if (!confirm('Reset dashboard overrides, custom endpoints, catalog and cloud key overrides back to env/providers.json defaults?')) return;
+      await api('/v1/admin/reset-overrides', { method: 'POST', body: {} });
+      notice('Overrides reset');
+      await selectTab(store.tab);
+      return;
+    }
+  }
+
+  $('#content').addEventListener('click', async ev => {
+    const btn = ev.target.closest('[data-action]');
+    if (!btn) return;
+    try {
+      await handleAction(btn.dataset.action, btn);
+    } catch (err) {
+      notice(err.message || String(err), true);
+    }
+  });
+
+  $('#login-form').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const token = $('#token-input').value.trim();
+    if (!token) return;
+    store.token = token;
+    try {
+      await api('/auth/token', { method: 'POST', body: { token } });
+      sessionStorage.setItem(TOKEN_KEY, token);
+      $('#login-error').classList.add('hidden');
+      $('#token-input').value = '';
+      showApp();
+    } catch (err) {
+      store.token = '';
+      sessionStorage.removeItem(TOKEN_KEY);
+      const el = $('#login-error');
+      el.textContent = err.message || 'Login failed';
+      el.classList.remove('hidden');
+    }
+  });
+
+  async function boot() {
+    if (!store.token) return;
+    try {
+      const me = await api('/auth/me');
+      store.mode = me.mode || 'cloudflare';
+      showApp();
+    } catch {
+      logout();
+    }
+  }
+  boot();
 })();
 </script>
 </body>

@@ -133,19 +133,14 @@ for (const dir of ['.github', 'assets', 'deploy']) {
 // 2. Scripts (curated standalone + deploy + autopilot helpers)
 const KEEP_SCRIPTS = new Set([
   'bundle.mjs',
-  'command-center.mjs',
-  'deploy-and-backup.mjs',
   'deploy-cf.mjs',
-  'backup-to-cloudflare.mjs',
   'local-kv.mjs',
   'local-server.mjs',
-  'model-autopilot.mjs',
-  'nove-pipeline.mjs',
-  'probe-keys.mjs',
   'setup.mjs',
   'sync-command-center.mjs',
-  'test-gateway.mjs',
-  'test-research-upgrades.mjs',
+  'sync-providers.mjs',
+  'sync-openapi.mjs',
+  'test-core.mjs',
   'env-helper.mjs',
   'prepare-github.mjs'
 ]);
@@ -156,7 +151,7 @@ for (const f of walk(join(ROOT, 'scripts'))) {
 console.log(`  scripts/   ${readdirSync(join(OUT, 'scripts')).length} files (curated)`);
 
 // 3. Templates, Container Files, Contributing Guide, Security Policy & Render Blueprint
-for (const t of ['.gitignore', '.dockerignore', '.env.example', 'Dockerfile', 'docker-compose.yml', 'render.yaml', 'wrangler.toml.example', 'CONTRIBUTING.md', 'SECURITY.md']) {
+for (const t of ['.gitignore', '.dockerignore', '.env.example', 'providers.json', 'openapi.json', 'Dockerfile', 'docker-compose.yml', 'render.yaml', 'wrangler.toml.example', 'CONTRIBUTING.md', 'SECURITY.md']) {
   if (existsSync(join(ROOT, t))) {
     copyFileSync(join(ROOT, t), join(OUT, t));
     console.log(`  ${t}`);
@@ -218,45 +213,40 @@ if (existsSync(join(ROOT, 'LICENSE'))) {
 
 writeFileSync(join(OUT, 'package.json'), JSON.stringify({
   name: 'sentient-gateway',
-  version: '2.1.0',
+  version: '3.0.0',
   private: true,
   type: 'module',
-  description: 'Zero-pause free-tier AI inference gateway for Cloudflare Workers, Docker, Linux, macOS, Windows, Raspberry Pi & Termux — 20+ free providers, OpenAI/Anthropic/Responses/MCP compatible.',
+  description: 'Sentient Inference — clean multi-provider AI routing gateway with Free/Paid catalog, credential groups, protocol adapters (OpenAI, Anthropic, Gemini) and minimal Command Center.',
   scripts: {
     start: 'node render/server.mjs',
     serve: 'node scripts/local-server.mjs',
     setup: 'node scripts/setup.mjs',
     render: 'node render/server.mjs',
-    'command-center': 'node scripts/command-center.mjs',
-    autopilot: 'node scripts/model-autopilot.mjs',
     bundle: 'node scripts/bundle.mjs',
-    deploy: 'node scripts/deploy-and-backup.mjs',
     'deploy:cf': 'node scripts/deploy-cf.mjs',
-    backup: 'node scripts/backup-to-cloudflare.mjs',
     prepare: 'node scripts/prepare-github.mjs',
-    test: 'node scripts/test-gateway.mjs',
-    'test:unit': 'node scripts/test-research-upgrades.mjs'
+    test: 'node scripts/test-core.mjs',
+    'test:unit': 'node scripts/test-core.mjs',
+    'sync-providers': 'node scripts/sync-providers.mjs',
+    'sync-command-center': 'node scripts/sync-command-center.mjs',
+    'sync-openapi': 'node scripts/sync-openapi.mjs'
   },
   engines: {
     node: '>=18.0.0'
   },
   keywords: [
-    'free-ai-inference',
-    'cloudflare-workers-ai',
     'ai-gateway',
-    'free-llm-api',
-    'docker',
-    'self-hosted',
-    'cross-platform',
-    'raspberry-pi',
-    'termux',
-    'android',
-    'opencode',
-    'claude-code',
+    'llm-router',
     'openai-compatible',
     'anthropic-compatible',
-    'mcp',
-    'llm-router'
+    'gemini',
+    'cloudflare-workers',
+    'free-llm-api',
+    'self-hosted',
+    'docker',
+    'termux',
+    'raspberry-pi',
+    'render'
   ],
   license: 'MIT',
   repository: { 'type': 'git', 'url': 'git+https://github.com/thesentientproject/sentient-inference.git' },
@@ -267,5 +257,5 @@ console.log('  package.json');
 console.log(`\nReady to push: ${OUT}`);
 console.log('Next:');
 console.log(`  cd ${OUT}`);
-console.log('  git init && git add -A && git commit -m "The Sentient Project — free-tier router with analytics, budgets and Puter.js fallback"');
+console.log('  git init && git add -A && git commit -m "Sentient Inference — clean multi-provider AI routing gateway"');
 console.log('  git remote add origin https://github.com/<you>/sentient-gateway.git && git push -u origin main');

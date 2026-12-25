@@ -1,0 +1,429 @@
+/**
+ * Single routing algorithm:
+ * resolve model/alias -> tier filter -> provider -> group -> healthiest key -> dispatch/failover.
+ */
+import { getRuntimeConfig } from './config.js';
+import {
+  availableKeys,
+  groupAllowsTier,
+  groupQuotaRemaining,
+  isGroupUsable,
+  markKeyCooldown,
+  markKeyExhausted,
+  parseRetryAfter,
+  recordGroupUsage,
+  recordKeySuccess,
+  selectKey
+} from './keys.js';
+import {
+  anthropicToOpenAIResponse,
+  buildProviderRequest,
+  openAIToAnthropicResponse,
+  openAIStreamToAnthropicStream,
+  parseProviderJsonResponse,
+  transformProviderStream
+} from './adapters.js';
+import { errorResponse, jsonResponse, constantTimeEqual } from './http.js';
+import { saveState } from './state.js';
+
+function hiddenReasonForModel(provider, model, config, store, now) {
+  if (!provider.enabled) return 'provider_disabled';
+  if (model.enabled === false) return 'disabled';
+  if (!['free', 'paid'].includes(model.tier)) return 'unclassified';
+  if (model.tier === 'paid' && !config.routing.enablePaid) return 'paid_disabled';
+  const matching = provider.groups.filter(g => groupAllowsTier(g, model.tier));
+  if (!matching.length) return 'no_group_for_tier';
+  for (const group of matching) {
+    if (isGroupUsable(group, model.tier, store, now)) return null;
+  }
+  const hasKeys = matching.some(g => g.keyless || g.keys.length > 0);
+  if (!hasKeys) return 'no_keys';
+  if (matching.some(g => groupQuotaRemaining(g, store, now) <= 0)) return 'quota_exhausted';
+  return 'keys_unavailable';
+}
+
+export function buildCatalogEntries(env, store, { now = Date.now(), config = null } = {}) {
+  const runtimeConfig = config || getRuntimeConfig(env, store);
+  const entries = [];
+  for (const provider of runtimeConfig.providers) {
+    for (const model of provider.models) {
+      const hiddenReason = hiddenReasonForModel(provider, model, runtimeConfig, store, now);
+      entries.push({
+        providerId: provider.id,
+        providerLabel: provider.label,
+        protocol: provider.protocol,
+        providerOrder: runtimeConfig.providers.indexOf(provider),
+        model,
+        tier: model.tier,
+        visible: hiddenReason === null,
+        hiddenReason,
+        groups: provider.groups
+          .filter(g => groupAllowsTier(g, model.tier))
+          .map(g => ({
+            name: g.name,
+            id: g.id,
+            availableKeys: availableKeys(g, store, now).length,
+            quotaRemaining: groupQuotaRemaining(g, store, now)
+          }))
+      });
+    }
+  }
+  return { entries, config: runtimeConfig };
+}
+
+function pickBestModel(entries, tier) {
+  const visible = entries.filter(e => e.visible && (!tier || e.tier === tier));
+  if (!visible.length) return null;
+  // Prefer entries with more available keys/capacity, then provider order.
+  return [...visible].sort((a, b) => {
+    const ac = a.groups.reduce((sum, g) => sum + (g.availableKeys || 0), 0);
+    const bc = b.groups.reduce((sum, g) => sum + (g.availableKeys || 0), 0);
+    return bc - ac || a.providerOrder - b.providerOrder || String(a.model.id).localeCompare(String(b.model.id));
+  })[0];
+}
+
+export function listVisibleModels(env, store, { tier = null } = {}) {
+  const { entries } = buildCatalogEntries(env, store);
+  const byId = new Map();
+  for (const entry of entries) {
+    if (!entry.visible) continue;
+    if (tier && entry.tier !== tier) continue;
+    const existing = byId.get(entry.model.id);
+    const winner = !existing || (existing.tier === 'paid' && entry.tier === 'free');
+    if (winner) {
+      byId.set(entry.model.id, {
+        id: entry.model.id,
+        object: 'model',
+        created: 0,
+        owned_by: entry.providerId,
+        tier: entry.tier,
+        context_length: entry.model.context || undefined,
+        providers: [
+          ...(existing && existing.id === entry.model.id ? existing.providers.filter(p => !(p.provider === entry.providerId)) : []),
+          { provider: entry.providerId, id: entry.model.id, tier: entry.tier }
+        ]
+      });
+    } else {
+      existing.providers.push({ provider: entry.providerId, id: entry.model.id, tier: entry.tier });
+    }
+  }
+  const data = [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
+  return { object: 'list', data };
+}
+
+export function getCatalogView(env, store, { tier = null } = {}) {
+  const { entries } = buildCatalogEntries(env, store);
+  return entries
+    .filter(e => !tier || e.tier === tier)
+    .map(e => ({
+      provider: e.providerId,
+      providerLabel: e.providerLabel,
+      id: e.model.id,
+      tier: e.tier,
+      enabled: e.model.enabled !== false,
+      visible: e.visible,
+      hiddenReason: e.hiddenReason,
+      classification: e.model.classification,
+      context: e.model.context,
+      capabilities: e.model.capabilities,
+      price: e.model.price,
+      groups: e.groups
+    }));
+}
+
+function resolveRequestedModel(requested, config, entries, tierPin) {
+  const routing = config.routing;
+  let modelId = requested;
+  let aliasTier = null;
+  const seen = new Set();
+  for (let depth = 0; depth < 5; depth++) {
+    const alias = routing.aliases[modelId];
+    if (alias === undefined || alias === null || seen.has(modelId)) break;
+    seen.add(modelId);
+    if (typeof alias === 'string') {
+      if (alias === 'free' || alias === 'paid') { aliasTier = alias; modelId = alias; break; }
+      modelId = alias;
+    } else if (typeof alias === 'object') {
+      if (alias.tier === 'free' || alias.tier === 'paid') aliasTier = alias.tier;
+      if (alias.model) modelId = String(alias.model); else if (aliasTier) modelId = aliasTier;
+    }
+  }
+  const effectiveTier = tierPin || aliasTier || null;
+
+  if (modelId === 'auto' || modelId === 'free' || modelId === 'paid') {
+    const wantedTier = effectiveTier || (modelId === 'auto' ? null : modelId);
+    const best = pickBestModel(entries, wantedTier);
+    if (!best) return { error: errorResponse(503, 'No visible model available', 'no_models_available') };
+    return { candidateEntries: [best], qualified: false, requestedModel: requested, resolvedModel: best.model.id, tier: best.tier };
+  }
+
+  // Qualified provider/model targeting.
+  const providerIds = [...config.providerById.keys()].sort((a, b) => b.length - a.length);
+  for (const providerId of providerIds) {
+    const prefix = `${providerId}/`;
+    if (modelId.startsWith(prefix)) {
+      const rest = modelId.slice(prefix.length);
+      const provider = config.providerById.get(providerId);
+      if (provider.models.some(m => m.id === rest)) {
+        const entry = entries.find(e => e.providerId === providerId && e.model.id === rest);
+        if (entry) {
+          if (effectiveTier && entry.tier !== effectiveTier) {
+            return { error: errorResponse(400, `Model ${providerId}/${rest} is ${entry.tier}, conflicts with requested tier ${effectiveTier}`, 'tier_conflict') };
+          }
+          return { candidateEntries: [entry], qualified: true, requestedModel: requested, resolvedModel: rest, tier: entry.tier };
+        }
+      }
+    }
+  }
+
+  let matches = entries.filter(e => e.model.id === modelId);
+  if (!matches.length) {
+    return { error: errorResponse(404, `Model not found: ${modelId}`, 'model_not_found') };
+  }
+  if (effectiveTier) {
+    const filtered = matches.filter(e => e.tier === effectiveTier);
+    if (!filtered.length) {
+      return { error: errorResponse(400, `Model ${modelId} is ${matches[0].tier}, conflicts with requested tier ${effectiveTier}`, 'tier_conflict') };
+    }
+    matches = filtered;
+  } else if (matches.some(e => e.tier === 'free')) {
+    matches = matches.filter(e => e.tier === 'free');
+  } else {
+    matches = matches.filter(e => e.tier === 'paid');
+  }
+  if (!matches.length) {
+    return { error: errorResponse(404, `Model not found: ${modelId}`, 'model_not_found') };
+  }
+  return { candidateEntries: matches, qualified: false, requestedModel: requested, resolvedModel: matches[0].model.id, tier: matches[0].tier };
+}
+
+function mergeResponseHeaders(response, extra) {
+  const headers = new Headers(response.headers);
+  for (const [key, value] of Object.entries(extra || {})) {
+    if (value !== undefined && value !== null && value !== '') headers.set(key, String(value));
+  }
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+async function fetchWithTimeout(fetchImpl, url, init, timeoutMs) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let timer = null;
+  if (controller && timeoutMs > 0) {
+    timer = setTimeout(() => controller.abort(), timeoutMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    init = { ...init, signal: controller.signal };
+  }
+  try {
+    return await fetchImpl(url, init);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function attemptCandidate(candidate, { env, store, body, clientFormat, fetchImpl, now, attempts, maxAttempts }) {
+  const provider = candidate.provider;
+  const groupList = provider.groups
+    .filter(g => groupAllowsTier(g, candidate.model.tier))
+    .sort((a, b) => {
+      const ar = groupQuotaRemaining(a, store, now);
+      const br = groupQuotaRemaining(b, store, now);
+      if (ar === Infinity && br === Infinity) return 0;
+      if (ar === Infinity) return -1;
+      if (br === Infinity) return 1;
+      return br - ar;
+    });
+  const stream = Boolean(body.stream);
+  const sendBody = { ...body };
+  delete sendBody.tier;
+
+  for (const group of groupList) {
+    if (!isGroupUsable(group, candidate.model.tier, store, now)) continue;
+    const tried = new Set();
+    while (attempts.length < maxAttempts) {
+      const key = selectKey(group, store, now, tried);
+      if (!key) break;
+      tried.add(key.id);
+      const built = buildProviderRequest(provider, key, { body: sendBody, modelId: candidate.model.id, stream });
+      let res;
+      const startedAt = Date.now();
+      try {
+        res = await fetchWithTimeout(fetchImpl, built.url, {
+          method: 'POST',
+          headers: built.headers,
+          body: JSON.stringify(built.payload)
+        }, Number(provider.timeoutMs) || 60000);
+      } catch (err) {
+        attempts.push({
+          provider: provider.id,
+          model: candidate.model.id,
+          group: group.name,
+          keyIndex: key.index,
+          status: 0,
+          error: String(err?.name === 'AbortError' ? 'timeout' : (err?.message || err)).slice(0, 200)
+        });
+        markKeyCooldown(store, key, 5000, 'network_error', now);
+        continue;
+      }
+
+      if (res.ok) {
+        const metaHeaders = {
+          'X-Sentient-Provider': provider.id,
+          'X-Sentient-Model': candidate.model.id,
+          'X-Sentient-Group': group.name,
+          'X-Sentient-Key-Index': key.index,
+          'X-Sentient-Latency-Ms': String(Date.now() - startedAt)
+        };
+        let canonicalUsage = { prompt_tokens: 0, completion_tokens: 0 };
+        if (stream) {
+          let outStream;
+          if (clientFormat === 'anthropic' && provider.protocol === 'anthropic') {
+            outStream = res;
+          } else {
+            const canonical = transformProviderStream(provider, res, candidate.model.id);
+            outStream = clientFormat === 'anthropic'
+              ? openAIStreamToAnthropicStream(canonical, candidate.model.id)
+              : canonical;
+          }
+          recordKeySuccess(store, key, { headers: res.headers, now });
+          recordGroupUsage(store, group, { headers: res.headers, tokens: 0, now });
+          await saveState(env, { immediate: false });
+          return { response: mergeResponseHeaders(outStream, metaHeaders) };
+        }
+
+        let rawForAnthropicPass = null;
+        if (clientFormat === 'anthropic' && provider.protocol === 'anthropic') {
+          try { rawForAnthropicPass = await res.clone().json(); } catch { rawForAnthropicPass = null; }
+        }
+        const canonical = await parseProviderJsonResponse(provider, res, candidate.model.id);
+        if (canonical?.usage) {
+          canonicalUsage = {
+            prompt_tokens: canonical.usage.prompt_tokens || 0,
+            completion_tokens: canonical.usage.completion_tokens || 0
+          };
+        }
+        let outJson;
+        if (clientFormat === 'anthropic') {
+          outJson = provider.protocol === 'anthropic' && rawForAnthropicPass
+            ? rawForAnthropicPass
+            : openAIToAnthropicResponse(canonical, candidate.model.id);
+        } else {
+          outJson = canonical;
+        }
+        recordKeySuccess(store, key, {
+          headers: res.headers,
+          promptTokens: canonicalUsage.prompt_tokens,
+          completionTokens: canonicalUsage.completion_tokens,
+          now
+        });
+        recordGroupUsage(store, group, {
+          headers: res.headers,
+          tokens: canonicalUsage.prompt_tokens + canonicalUsage.completion_tokens,
+          now
+        });
+        await saveState(env, { immediate: false });
+        return { response: jsonResponse(outJson, 200, metaHeaders) };
+      }
+
+      const errorText = await res.text().catch(() => '');
+      attempts.push({
+        provider: provider.id,
+        model: candidate.model.id,
+        group: group.name,
+        keyIndex: key.index,
+        status: res.status,
+        error: errorText.slice(0, 240)
+      });
+      if (res.status === 429) {
+        markKeyCooldown(store, key, parseRetryAfter(res.headers, now), 'rate_limit', now);
+        continue;
+      }
+      if (res.status === 401 || res.status === 402 || res.status === 403) {
+        markKeyExhausted(store, key, `http_${res.status}`, now);
+        continue;
+      }
+      // Request/model errors and upstream 5xx: move to next group/provider rather than retrying identical key.
+      break;
+    }
+  }
+  return null;
+}
+
+export async function routeChat({
+  env,
+  store,
+  body,
+  clientFormat = 'openai',
+  presentedToken = '',
+  fetchImpl = fetch,
+  now = Date.now(),
+  allowFallback = true
+}) {
+  const { entries, config } = buildCatalogEntries(env, store, { now });
+  const requestedModel = String(body?.model || '').trim();
+  if (!requestedModel) return errorResponse(400, 'Missing model', 'missing_model');
+  const tierPin = body?.tier === 'free' || body?.tier === 'paid' ? body.tier : null;
+  const resolved = resolveRequestedModel(requestedModel, config, entries, tierPin);
+  if (resolved.error) return resolved.error;
+
+  const tier = resolved.tier;
+  if (tier === 'paid') {
+    if (!config.routing.enablePaid) {
+      return errorResponse(403, 'Paid models are disabled. Set ENABLE_PAID=1 or enable paid routing in Command Center.', 'paid_disabled');
+    }
+    if (config.routing.paidToken && !constantTimeEqual(presentedToken, config.routing.paidToken)) {
+      return errorResponse(403, 'Paid model requires PAID_TOKEN', 'paid_token_required');
+    }
+  }
+
+  const visibleCandidates = resolved.candidateEntries.filter(e => e.visible);
+  if (!visibleCandidates.length) {
+    const reasons = resolved.candidateEntries.map(e => `${e.providerId}: ${e.hiddenReason}`);
+    return errorResponse(503, `Model ${resolved.resolvedModel} is not currently servable`, 'model_unavailable', { reasons });
+  }
+
+  const attempts = [];
+  const maxAttempts = 24;
+  for (const entry of visibleCandidates) {
+    const provider = config.providerById.get(entry.providerId);
+    if (!provider) continue;
+    const result = await attemptCandidate(
+      { provider, model: entry.model },
+      { env, store, body, clientFormat, fetchImpl, now, attempts, maxAttempts }
+    );
+    if (result?.response) return result.response;
+  }
+
+  if (allowFallback && config.routing.autoFallback) {
+    const triedModels = new Set(visibleCandidates.map(e => e.model.id));
+    const fallback = entries.find(e =>
+      e.visible &&
+      e.tier === tier &&
+      !triedModels.has(e.model.id) &&
+      (tier !== 'paid' || config.routing.paidToken ? true : true)
+    );
+    if (fallback) {
+      const fallbackResponse = await routeChat({
+        env,
+        store,
+        body: { ...body, model: `${fallback.providerId}/${fallback.model.id}`, tier: undefined },
+        clientFormat,
+        presentedToken,
+        fetchImpl,
+        now,
+        allowFallback: false
+      });
+      if (fallbackResponse.ok) {
+        const headers = new Headers(fallbackResponse.headers);
+        headers.set('X-Sentient-Swapped-From', resolved.resolvedModel);
+        return new Response(fallbackResponse.body, {
+          status: fallbackResponse.status,
+          statusText: fallbackResponse.statusText,
+          headers
+        });
+      }
+    }
+  }
+
+  return errorResponse(503, 'All providers failed', 'all_providers_failed', { attempts });
+}
+

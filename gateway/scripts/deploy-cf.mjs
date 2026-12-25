@@ -20,8 +20,9 @@ async function cfRequest(url, headers, opts = {}) {
 }
 
 async function main() {
-  // Keep the Worker-served Command Center in sync before uploading src/*.js.
+  // Keep the Worker-served Command Center and OpenAPI spec in sync before uploading src/*.js.
   execSync(`"${process.execPath}" "${path.join(__dirname, 'sync-command-center.mjs')}"`, { stdio: 'inherit' });
+  execSync(`"${process.execPath}" "${path.join(__dirname, 'sync-openapi.mjs')}"`, { stdio: 'inherit' });
   const secrets = loadSecrets();
   const accountId = secrets.cloudflare?.accountId;
   if (!accountId) throw new Error('Missing CF_ACCOUNT_ID (set in .env, environment, or .secrets.local.json)');
@@ -100,7 +101,23 @@ async function main() {
 
   // 1. Upload multi-module ESM Worker with AI + KV + D1 bindings
   const srcDir = path.resolve(process.cwd(), 'src');
-  const files = fs.readdirSync(srcDir).filter(f => f.endsWith('.js'));
+  const files = [
+    'worker.js',
+    'command-center-html.js',
+    'openapi-json.js',
+    'core/http.js',
+    'core/state.js',
+    'core/keys.js',
+    'core/providers-seed.js',
+    'core/config.js',
+    'core/adapters.js',
+    'core/catalog.js',
+    'core/router.js',
+    'core/keystore.js'
+  ];
+  for (const file of files) {
+    if (!fs.existsSync(path.join(srcDir, file))) throw new Error(`Missing module for upload: src/${file}`);
+  }
   const form = new FormData();
   const bindings = [
     { type: 'ai', name: 'AI' },
@@ -160,19 +177,7 @@ async function main() {
     console.log('✓ Enabled workers.dev route');
   }
 
-  // 4. Configure Cron Trigger (every 10 min — keeps single Render Free service warm + runs KV schedules)
-  const cronRes = await cfRequest(`${uploadUrl}/schedules`, authHeaders, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify([{ cron: '*/10 * * * *' }])
-  });
-  if (!cronRes.ok) {
-    console.warn('Warning: could not set cron trigger:', cronRes.status, cronRes.text);
-  } else {
-    console.log('✓ Set Cron Trigger (*/10 * * * *) for catalog sync, Render keep-warm & schedules');
-  }
-
-  // 5. Resolve live workers.dev URL
+  // 4. Resolve live workers.dev URL
   const subInfo = await cfRequest(
     `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/subdomain`,
     authHeaders

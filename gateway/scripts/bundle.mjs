@@ -1,5 +1,5 @@
 /**
- * Bundle src/*.js (17 gateway modules) into a single deployable Cloudflare Worker ESM file.
+ * Bundle src/*.js (gateway modules) into a single deployable Cloudflare Worker ESM file.
  * Outputs to BOTH .deploy/worker-bundled.js and $TMPDIR/bundle/worker-bundled.js.
  */
 
@@ -17,39 +17,23 @@ const TMP_BUNDLE_DIR = join(TMP_DIR, 'bundle');
 const DEPLOY_DIR = join(ROOT, '.deploy');
 
 const MODULES = [
-  'core/log.js',
-  'core/auth.js',
-  'store/d1.js',
-  'config.js',
-  'horde.js',
-  'guardrails.js',
-  'alerts.js',
-  'anthropic.js',
-  'providers.js',
-  'quota.js',
-  'state.js',
-  'maintenance.js',
-  'sync.js',
-  'skills.js',
-  'structured.js',
-  'output.js',
-  'websearch.js',
-  'jobs.js',
-  'repomap.js',
-  'agent.js',
-  'research.js',
-  'mcp.js',
-  'router.js',
-  'dashboard.js',
+  'core/http.js',
+  'core/state.js',
+  'core/keys.js',
+  'core/providers-seed.js',
+  'core/config.js',
+  'core/adapters.js',
+  'core/catalog.js',
+  'core/router.js',
+  'core/keystore.js',
   'command-center-html.js',
-  'semcache.js',
-  'memory.js',
-  'memory_manager.js',
+  'openapi-json.js',
   'worker.js'
 ];
 
 const syncArgs = process.argv.includes('--check') ? ' --check' : '';
 execSync(`"${process.execPath}" "${join(__dirname, 'sync-command-center.mjs')}"${syncArgs}`, { stdio: 'inherit' });
+execSync(`"${process.execPath}" "${join(__dirname, 'sync-openapi.mjs')}"${syncArgs}`, { stdio: 'inherit' });
 
 function stripModuleSyntax(code, filename) {
   // Strip single-line and multi-line relative imports: import ... from './...' or '../...';

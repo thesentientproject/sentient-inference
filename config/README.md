@@ -6,8 +6,8 @@ placeholder — no account IDs, tokens, or keys are included.
 | File | Use it for |
 |---|---|
 | [`.env.example`](.env.example) | Environment variables for the gateway — mirror of [`../gateway/.env.example`](../gateway/.env.example) |
-| [`wrangler.toml.example`](wrangler.toml.example) | Cloudflare Workers bindings: KV, optional D1, Workers AI, cron trigger |
-| [`render.yaml.example`](render.yaml.example) | Optional Render companion service for probe offload (`rootDir: gateway`) |
+| [`wrangler.toml.example`](wrangler.toml.example) | Cloudflare Workers bindings: KV namespace |
+| [`render.yaml.example`](render.yaml.example) | Render Blueprint running the gateway directly (`rootDir: gateway`) |
 | [`docker-compose.yml`](docker-compose.yml) | Self-hosted Docker stack building from `../gateway` |
 
 The canonical templates for a gateway-only checkout live in [`../gateway/`](../gateway/):
@@ -60,25 +60,25 @@ see `docker compose logs sentient-gateway`). Paths in `config/docker-compose.yml
 `config/` directory: build context `../gateway`, optional env files `config/.env` and
 `gateway/.env`.
 
-## Quick start — Render (optional companion)
+## Quick start — Render
 
 Render Blueprints must be named `render.yaml` at the repository root (or supplied explicitly in the
 dashboard). The repository root already ships one with `rootDir: gateway`; `gateway/render.yaml`
-covers a standalone gateway checkout. The Render service is the probe/pipeline companion, not the
-main gateway: set `GATEWAY_URL`, `GATEWAY_TOKEN`, and matching `RENDER_SHARED_SECRET` in Render and
-the Worker. Render free instances spin down on idle and have an ephemeral filesystem.
+covers a standalone gateway checkout. Render runs the same Node runtime as local/Docker via
+`node render/server.mjs`; set `GATEWAY_TOKEN` in the Render dashboard. Render free instances spin
+down on idle and have an ephemeral filesystem, so use Workers, Docker, or a persistent host for
+durable state.
 
 ## Environment variables
 
 | Group | Variables |
 |---|---|
-| Cloudflare | `CF_ACCOUNT_ID`, `CF_EMAIL`, `CF_API_TOKEN`, `CF_GLOBAL_API_KEY`, `CF_KV_NAMESPACE_ID` |
-| Gateway | `GATEWAY_TOKEN`, `NOVE_GATEWAY_TOKEN` |
-| Providers | `GROQ_KEYS`, `GEMINI_KEYS`, `OPENROUTER_KEYS`, `NVIDIA_KEYS`, `MISTRAL_KEYS`, `GITHUB_KEYS`, `COHERE_KEYS`, `XKIRO_KEYS`, `FREEMODEL_KEYS`, `OPENCODE_KEYS`, `KILO_KEYS`, `POLLINATIONS_KEYS`, `ANYAPI_KEYS` |
-| Puter.js | `PUTER_TOKENS` |
-| Web search | `TAVILY_API_KEY`, `BRAVE_SEARCH_API_KEY`, `SERPER_API_KEY`, `EXA_API_KEY`, `SEARXNG_URL`, `JINA_READER_URL`, `CRAWL4AI_URL` |
+| Cloudflare deploy | `CF_ACCOUNT_ID`, `CF_EMAIL`, `CF_API_TOKEN`, `CF_GLOBAL_API_KEY`, `CF_WORKER_NAME` |
+| Gateway | `GATEWAY_TOKEN`, `ENABLE_PAID`, `PAID_TOKEN`, `ALLOWED_ORIGINS`, `PROBE_TTL_MS`, `ALLOW_INSECURE_CUSTOM` |
+| Providers | One env var per credential group in `gateway/providers.json`, e.g. `GROQ_KEYS`, `GROQ_PAID_KEYS`, `GEMINI_KEYS`, `OPENROUTER_KEYS`, `NVIDIA_KEYS`, `MISTRAL_KEYS`, `GITHUB_KEYS`, `CEREBRAS_KEYS`, `ANTHROPIC_KEYS`; optional base URL overrides like `GROQ_BASE_URL` |
+| Custom providers | `CUSTOM_PROVIDERS_JSON` and whatever group env vars it references |
 
-Provider keys accept comma-separated values; multiple keys are load-balanced with failover.
+Provider keys accept comma-separated values or JSON arrays; stack more keys per group with `_2`, `_3`, ... suffixes.
 
 ## Security
 

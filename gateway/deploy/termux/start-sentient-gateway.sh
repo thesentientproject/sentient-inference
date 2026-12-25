@@ -33,4 +33,3 @@ export HOST="${HOST:-127.0.0.1}"
 export PORT="${PORT:-8787}"
 
 nohup node scripts/local-server.mjs >> "$TMP_LOG_DIR/sentient-gateway.log" 2>&1 &
-node scripts/model-autopilot.mjs --ensure --quiet >/dev/null 2>&1 || true

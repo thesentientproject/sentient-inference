@@ -1,8 +1,8 @@
 # Render Blueprint for the monorepo root (Render looks for render.yaml here).
-# Deploys the optional Render companion runner (see gateway/render/README notes in gateway/README.md).
+# Runs the Sentient Inference gateway directly (same behavior as Workers/Docker/local).
 services:
   - type: web
-    name: sentient-render-companion
+    name: sentient-inference
     runtime: node
     plan: free
     region: singapore
@@ -14,9 +14,7 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
-      - key: GATEWAY_URL
-        sync: false
       - key: GATEWAY_TOKEN
         sync: false
-      - key: RENDER_SHARED_SECRET
-        sync: false
+      - key: ENABLE_PAID
+        value: "0"

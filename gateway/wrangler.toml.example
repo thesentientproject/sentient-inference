@@ -1,23 +1,14 @@
-# Copy to wrangler.toml (never commit wrangler.toml with real IDs) and run:
+# Copy to gateway/wrangler.toml (never commit real IDs) and run from gateway/:
 #   npx wrangler deploy
 
-name = "sentient-gateway"
+name = "ai-gateway"
 main = "src/worker.js"
 compatibility_date = "2026-12-01"
 compatibility_flags = ["streams_enable_constructors"]
-
-[ai]
-binding = "AI"
 
 [[kv_namespaces]]
 binding = "GATEWAY_KV"
 id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
 
-# Optional D1 database (free tier: 5 GB) for Soul memory/planning persistence
-# [[d1_databases]]
-# binding = "SOUL_DB"
-# database_name = "ai-gateway-soul"
-# database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
-
-[triggers]
-crons = ["*/10 * * * *"]
+# Set secrets with: npx wrangler secret put GATEWAY_TOKEN
+# (and one env var per provider group, e.g. GROQ_KEYS)

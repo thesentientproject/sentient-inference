@@ -68,6 +68,42 @@ function safeChmod600(filePath) {
   try { fs.chmodSync(filePath, 0o600); } catch {}
 }
 
+function formatEnvValue(value) {
+  const text = String(value ?? '').replace(/[\r\n]+/g, ' ');
+  if (text === '' || /^[A-Za-z0-9_.,:@/+\-=]+$/.test(text)) return text;
+  return `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+/**
+ * Insert or replace env vars in a .env file while preserving comments and
+ * unrelated lines/order. An empty value writes `KEY=`.
+ */
+export function updateDotEnvFile(envPath, updates = {}) {
+  const existing = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8') : '';
+  const lines = existing ? existing.split(/\r?\n/) : [];
+  if (lines.length && lines[lines.length - 1] === '') lines.pop();
+  const pending = new Map();
+  for (const [name, value] of Object.entries(updates)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`Invalid env var name: ${name}`);
+    pending.set(name, formatEnvValue(value));
+  }
+  const seen = new Set();
+  const out = lines.map(line => {
+    const match = line.match(/^(\s*(?:export\s+)?)([A-Za-z_][A-Za-z0-9_]*)(\s*=).*$/);
+    if (!match || !pending.has(match[2])) return line;
+    seen.add(match[2]);
+    return `${match[1]}${match[2]}${match[3]}${pending.get(match[2])}`;
+  });
+  for (const [name, value] of pending) {
+    if (!seen.has(name)) out.push(`${name}=${value}`);
+  }
+  fs.mkdirSync(path.dirname(envPath), { recursive: true });
+  const tmpPath = `${envPath}.${process.pid}.tmp`;
+  fs.writeFileSync(tmpPath, out.join('\n') + '\n', 'utf8');
+  safeChmod600(tmpPath);
+  fs.renameSync(tmpPath, envPath);
+}
+
 export function loadSecrets(options = {}) {
   const rootDir = options.rootDir || process.cwd();
   const dataDir = options.dataDir || process.env.DATA_DIR || path.join(rootDir, '.data');
@@ -128,6 +164,8 @@ export function loadSecrets(options = {}) {
   const fcf = fileSecrets?.cloudflare || {};
   return {
     gatewayToken,
+    dotenv,
+    rootDir,
     gatewayUrl: getEnv('GATEWAY_URL') || fileSecrets?.gatewayUrl || '',
     providers: mergedProviders,
     hasFileSecrets: Boolean(fileSecrets),
@@ -147,6 +185,51 @@ export function loadSecrets(options = {}) {
   };
 }
 
+const CONFIG_ENV_NAMES = [
+  'ENABLE_PAID',
+  'PAID_TOKEN',
+  'ALLOWED_ORIGINS',
+  'CUSTOM_PROVIDERS_JSON',
+  'ALLOW_INSECURE_CUSTOM',
+  'PROBE_TTL_MS'
+];
+
+export function collectProviderEnvNames(rootDir) {
+  const names = new Set(CONFIG_ENV_NAMES);
+  const addCustomEnvs = raw => {
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw);
+      const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.providers) ? parsed.providers : Object.values(parsed || {}));
+      for (const provider of list) {
+        if (!provider || typeof provider !== 'object') continue;
+        const groups = Array.isArray(provider.groups) && provider.groups.length
+          ? provider.groups
+          : [{ env: `${String(provider.id || '').toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_KEYS` }];
+        for (const group of groups) {
+          if (group && /^[A-Za-z_][A-Za-z0-9_]*$/.test(String(group.env || ''))) names.add(group.env);
+        }
+      }
+    } catch {}
+  };
+  try {
+    const seed = JSON.parse(fs.readFileSync(path.join(rootDir, 'providers.json'), 'utf8'));
+    for (const provider of seed.providers || []) {
+      if (provider.baseUrlEnv) names.add(provider.baseUrlEnv);
+      const groups = Array.isArray(provider.groups) && provider.groups.length
+        ? provider.groups
+        : [{ env: `${String(provider.id || '').toUpperCase()}_KEYS` }];
+      for (const group of groups) if (group?.env) names.add(group.env);
+    }
+  } catch {}
+  addCustomEnvs(process.env.CUSTOM_PROVIDERS_JSON);
+  try {
+    const dotenv = loadDotEnvFile(path.join(rootDir, '.env'));
+    addCustomEnvs(dotenv.CUSTOM_PROVIDERS_JSON);
+  } catch {}
+  return names;
+}
+
 export function buildWorkerEnv(secrets) {
   const p = secrets.providers || {};
   // Exclude legacy revoked indices only when coming directly from local secrets file without env override
@@ -158,7 +241,7 @@ export function buildWorkerEnv(secrets) {
     : (p.nvidia || []);
   const geminiKeys = [...(p.gemini || []), ...(p.gemini_alt || [])].filter(Boolean);
 
-  return {
+  const out = {
     GATEWAY_TOKEN: secrets.gatewayToken,
     GROQ_KEYS: JSON.stringify(p.groq || []),
     GEMINI_KEYS: JSON.stringify(geminiKeys),
@@ -177,4 +260,22 @@ export function buildWorkerEnv(secrets) {
     ...(secrets.render?.url ? { RENDER_URL: secrets.render.url } : {}),
     ...(secrets.render?.sharedSecret ? { RENDER_SHARED_SECRET: secrets.render.sharedSecret } : {})
   };
+  const raw = { ...(secrets.dotenv || {}) };
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined && String(value).trim() !== '') raw[key] = value;
+  }
+  const rootDir = secrets.rootDir || process.cwd();
+  const names = collectProviderEnvNames(rootDir);
+  const sources = [...names];
+  for (const name of names) {
+    for (const key of Object.keys(raw)) {
+      if (key.startsWith(`${name}_`) && /^\d+$/.test(key.slice(name.length + 1))) sources.push(key);
+    }
+  }
+  for (const name of sources) {
+    const value = raw[name];
+    if (value === undefined || String(value).trim() === '') continue;
+    out[name] = String(value).trim();
+  }
+  return out;
 }

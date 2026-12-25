@@ -1,283 +1,172 @@
-<div align="center">
+# Sentient Inference
 
-<img src="assets/logo-mark.png" alt="Sentient — The Sentient Project" width="84" />
+A clean, small multi-provider AI routing gateway. It routes OpenAI-compatible and Anthropic-compatible chat requests across providers with a Free/Paid model catalog, credential groups with stacked-key failover, protocol adapters (OpenAI, Anthropic, Gemini upstreams), admin APIs, and a minimal built-in Command Center.
 
-<h1>Sentient Gateway</h1>
+It is the reusable inference engine. Chat, agents, memory, research, local tools, web and Android experiences belong to the companion project.
 
-<picture>
-  <img src="assets/banner.svg" alt="Sentient Gateway — Zero-Pause Free AI Inference API on Cloudflare Workers" width="100%" />
-</picture>
+## What it does
 
-<h3>Zero-Pause Free AI Inference API &amp; Coding-Agent Router (<code>OpenAI</code> · <code>Anthropic</code> · <code>MCP</code>)</h3>
+- **One API surface**: `POST /v1/chat/completions` (OpenAI format) and `POST /v1/messages` (Anthropic format). Upstream providers can speak OpenAI, Anthropic, or Gemini; requests, responses, and SSE streams are translated.
+- **Free / Paid catalog**: models are classified by provider tags, pricing metadata, or a real 1-token probe (`200` without cost = free, `402/403` or non-zero cost = paid), and can be overridden manually. Paid routing is off unless `ENABLE_PAID=1`.
+- **Credential groups and failover**: every provider has one or more groups (typically `free` / `paid`) with env-var-backed keys. Keys are tried least-used first; `429` cools a key down using `Retry-After`, `401/402/403` exhausts it, and the router fails over key -> group -> provider -> optional same-tier model.
+- **Seeded provider catalog**: `providers.json` ships 49 chat providers and 51 seed models (Groq, Gemini, OpenRouter, NVIDIA, Mistral, GitHub, Cerebras, Together, Anthropic, and more). `src/core/providers-seed.js` is generated from it.
+- **Custom endpoints**: add any OpenAI/Anthropic/Gemini-compatible endpoint at runtime (https required on Workers unless `ALLOW_INSECURE_CUSTOM=1`).
+- **Minimal Command Center**: served by the gateway at `/` (browser) and `/app`; the admin token lives only in `sessionStorage`.
+- **Same runtime everywhere**: Cloudflare Workers, local Node, Docker, Render, Raspberry Pi and Termux.
 
-<p>
-  <a href="https://github.com/thesentientproject/sentient-inference/actions/workflows/gateway-ci.yml"><img src="https://github.com/thesentientproject/sentient-inference/actions/workflows/gateway-ci.yml/badge.svg" alt="CI" /></a>
-  <a href="https://github.com/thesentientproject/sentient-inference/releases"><img src="https://img.shields.io/github/v/release/thesentientproject/sentient-inference?color=7c3aed" alt="Release" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f59e0b.svg" alt="License: MIT" /></a>
-  <a href="https://workers.cloudflare.com"><img src="https://img.shields.io/badge/Edge-Cloudflare%20Workers-f38020?logo=cloudflare&logoColor=white" alt="Cloudflare Workers" /></a>
-  <a href="#deploy-anywhere"><img src="https://img.shields.io/badge/Platforms-Linux%20%7C%20macOS%20%7C%20Windows%20%7C%20Docker%20%7C%20RPi%20%7C%20Termux-0ea5e9" alt="Cross-Platform" /></a>
-  <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/Policy-100%25%20Free--Only-10b981" alt="100% Free-Only" /></a>
-  <a href="https://thesentientproject.github.io/"><img src="https://img.shields.io/badge/Portal-thesentientproject.github.io-6366f1" alt="Project Portal" /></a>
-</p>
+## Quick start
 
-<p>
-  <a href="#why-sentient-gateway">Why Sentient Gateway</a> ·
-  <a href="#architecture">Architecture</a> ·
-  <a href="#coding-agents">Coding Agents</a> ·
-  <a href="#virtual-models--endpoints">Virtual Models &amp; API</a> ·
-  <a href="#quick-start">Quick Start</a> ·
-  <a href="#deploy-anywhere">Deploy Anywhere</a> ·
-  <a href="https://github.com/thesentientproject/sentient-inference/tree/main/web">Web UI</a>
-</p>
+```bash
+cd gateway
+npm run setup      # creates .env with a generated GATEWAY_TOKEN and verifies the bundle
+npm run serve      # http://127.0.0.1:8787/
+```
 
-</div>
+Open `http://127.0.0.1:8787/`, log in with `GATEWAY_TOKEN` from `gateway/.env`, then add provider keys or a custom endpoint in the Command Center. Local key saves are written back to `gateway/.env` and hot-reloaded.
 
----
+Fill in provider keys in `.env` (comma-separated, or JSON arrays; stack more with `_2`, `_3`, ...):
 
-## Why Sentient Gateway?
+```env
+GATEWAY_TOKEN=gw_...
+GROQ_KEYS=key1,key2
+GEMINI_KEYS=key1
+OPENROUTER_KEYS=key1
+```
 
-Single free-tier API keys break long coding sessions with `429` rate limits, context overflows, or truncated code blocks. **Sentient Gateway** acts as a resilient routing plane on **Cloudflare Workers** that keeps **OpenCode**, **Claude Code**, **Codex**, **Cline**, **Cursor**, **Aider**, and **MCP** clients running smoothly across 20+ zero-cost inference tiers.
+Provider ids, base URLs and group env names are listed in `gateway/providers.json`. See `.env.example` for all settings.
 
-| Capability | How It Keeps Coding Sessions Unbroken |
+## API
+
+All `/v1/*` endpoints except discovery/auth require `Authorization: Bearer $GATEWAY_TOKEN` (or `X-API-Key`). `GET /` returns JSON health for non-browser clients and the Command Center HTML when `Accept: text/html`; `GET /app` always returns the HTML; `GET /health` returns JSON health.
+
+| Endpoint | Purpose |
 |---|---|
-| **Zero-Pause Model Auto-Swap** | Transparently swaps exhausted pinned models to healthy equivalents with `X-Gateway-Model-Swapped`, `X-Gateway-Swapped-From`, and `X-Gateway-Swap-Reason` headers. |
-| **Warm-Baton Headroom Spreader** | Reads `x-ratelimit-*` headers and balances dispatches across healthy free provider keys *before* hitting `429` exhaustion. |
-| **10-Min Cron Canary Healer** | Cloudflare Cron (`*/10 * * * *`) probes parked providers with 1-token pings and automatically restores refilled quota buckets. |
-| **Adaptive Runway Stretcher** | Dynamically tightens middle-turn compaction and tool selection caps (`selectEffectiveTools`) when pool headroom drops to `conserving` or `critical`. |
-| **Mid-Stream Continuation Shield** | Stitches non-tool SSE responses across `finish_reason: "length"` or premature drops cleanly up to 2 continuations. |
-| **Coding-Agent Native Protocols** | Serves OpenAI `/v1/chat/completions`, Anthropic `/v1/messages`, OpenAI `/v1/responses`, and MCP `/mcp` (`18` tools) from one worker. |
-| **Zero-Touch Client Sync** | `GET /v1/sync/clients` and `scripts/model-autopilot.mjs --ensure` keep local agent configs synchronized automatically. |
-| **Built-In Agent Infrastructure** | Ships Deep Research (`/v1/research`), Subagents (`/v1/agent/subagent`), Async Jobs &amp; Checkpoints (`/v1/agent/jobs`), Repo-Map (`/v1/context/outline`), and Artifacts Canvas (`/app`). |
+| `GET /v1/models?tier=free\|paid` | Visible model list (free models preferred when ids collide) |
+| `GET /v1/models/:id` | Model detail; accepts `provider/model` for a specific provider |
+| `POST /v1/chat/completions` | OpenAI-compatible chat (streaming supported) |
+| `POST /v1/messages` | Anthropic Messages-compatible chat (streaming supported) |
+| `POST /auth/token` | Validate the admin token for the Command Center |
+| `GET /auth/me` | Auth/runtime mode check |
+| `GET /openapi.json` | OpenAPI 3.1 description of the public and admin API |
+| `GET /v1/status` | Compact status summary (models, keys, routing) |
 
----
-
-## Architecture
-
-```mermaid
-flowchart LR
-  Clients["Coding Agents\nOpenCode · Claude Code · Codex\nCline · Aider · Web UI"]
-  Gateway["Cloudflare Worker (sentient-gateway)\nWarm-Baton Spreader · Auto-Swap\nAdaptive Compaction · Stream Shield\nMCP Server (18 Tools) · /app UI"]
-  KV[("Cloudflare KV + D1\nQuota Telemetry · Skills · Backups")]
-
-  P1["Groq / Cerebras\nLow-Latency Free Pool"]
-  P2["Gemini / NVIDIA / OpenRouter :free\nReasoning · Tool Calling · Vision"]
-  P3["Cloudflare Workers AI\n10,000 Free Neurons / Day"]
-
-  Clients -->|"/v1/chat/completions · /v1/messages\n/v1/responses · /mcp"| Gateway
-  Gateway <--> KV
-  Gateway --> P1
-  Gateway --> P2
-  Gateway --> P3
-```
-
----
-
-## Coding Agents
-
-| Client | Protocol Surface | Recommended Model | Setup Helper |
-|---|---|---|---|
-| **OpenCode** | OpenAI `/v1/chat/completions` | `gateway-coder` | `GET /v1/sync/clients` / `npm run autopilot -- --sync-opencode` |
-| **Claude Code** | Anthropic `/v1/messages` | `gateway-coder` | `ANTHROPIC_BASE_URL=https://YOUR-WORKER.workers.dev` |
-| **Codex CLI** | OpenAI `/v1/responses` | `gateway-agent` | `GET /v1/sync/clients` |
-| **Cline / Roo Code / Cursor** | OpenAI `/v1` | `gateway-coder` | Point base URL to `https://YOUR-WORKER.workers.dev/v1` |
-| **Aider** | OpenAI `/v1` | `gateway-coder` | `OPENAI_API_BASE=https://YOUR-WORKER.workers.dev/v1` |
-| **AntiGem / MCP Clients** | JSON-RPC `POST /mcp` | `18` native tools | Connect remote MCP endpoint `/mcp` |
-
----
-
-## Virtual Models &amp; Endpoints
-
-Use stable virtual model IDs so client configs never break when individual free-tier upstream models rotate or cool down:
-
-| Virtual Alias | Intended Workload | Behavior |
-|---|---|---|
-| `auto` | Mixed chat &amp; agent workflows | Task-aware classifier (`coding`, `agent`, `text`, `assistant`) |
-| `gateway-coder` / `coding` | Multi-file edits &amp; tool calling | Prioritizes strong tool-calling coding models |
-| `gateway-agent` / `agent` | Architecture &amp; deep planning | Prioritizes reasoning and long-context models |
-| `gateway-fast` / `text` | Summaries &amp; quick utilities | Routes to lowest-latency free inference providers |
-| `gateway-assistant` | General assistant Q&amp;A | Balanced quality and headroom across pools |
-
-<details>
-<summary><strong>Discovery, Quota &amp; Agent API Endpoints</strong></summary>
-
-- `GET /v1/models` — Live catalog of verified free models with availability visibility
-- `GET /v1/quota/recommend?group=coding&tools=1` — Best healthy model, ordered fallbacks, and live runway status
-- `GET /v1/sync/clients` — Copy-ready configuration payloads for OpenCode, Claude Code, Codex, Cline, Aider, and MCP
-- `POST /v1/admin/quota/canary` — Probe parked models on demand and restore recovered capacity
-- `POST /v1/research` — Multi-source deep research synthesis
-- `POST /v1/context/outline` — Compact repository symbol/outline mapper for coding agents
-- `POST /v1/agent/subagent` &amp; `/v1/agent/jobs` — Background agent orchestration &amp; checkpointing
-- `GET /` (browsers) &amp; `GET /app` — Sentient Command Center web interface (same page locally and on Workers)
-- `GET /dashboard` — Legacy Studio &amp; Artifacts Canvas shell
-
-</details>
-
----
-
-## Quick Start
-
-### 1. Chat &amp; Coding Completion
+### Chat example
 
 ```bash
-curl https://YOUR-WORKER.workers.dev/v1/chat/completions \
-  -H "Authorization: Bearer YOUR_GATEWAY_TOKEN" \
+curl http://127.0.0.1:8787/v1/chat/completions \
+  -H "Authorization: Bearer $GATEWAY_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{
-    "model": "gateway-coder",
-    "messages": [
-      {"role": "user", "content": "Write a TypeScript retry helper with exponential backoff."}
-    ]
-  }'
+  -d '{"model":"auto","messages":[{"role":"user","content":"Hello"}]}'
 ```
 
-### 2. Sync OpenCode &amp; Check Live Runway
+Model resolution:
+
+- bare model id, or qualified `provider/model` to force a provider
+- `auto` picks the best visible free model; `free` / `paid` pick by tier
+- aliases configured in routing (e.g. `fast` -> `groq/llama-...` or `{"tier":"free"}`)
+- a request can also pass `"tier":"free"` / `"tier":"paid"`; conflicting tiers return `400 tier_conflict`
+
+Response headers include `X-Sentient-Provider`, `X-Sentient-Model`, `X-Sentient-Group`, `X-Sentient-Key-Index`, `X-Sentient-Latency-Ms`; fallback swaps add `X-Sentient-Swapped-From`.
+
+Paid behavior: with `ENABLE_PAID=0`, paid models are hidden and requests return `403 paid_disabled`. With paid enabled and `PAID_TOKEN` set, paid requests must present that token (sent as `X-Paid-Token`, or as the Bearer token). Free requests still use `GATEWAY_TOKEN`.
+
+### Admin API
+
+Requires `Authorization: Bearer $GATEWAY_TOKEN`. Secrets are never returned unmasked.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /v1/admin/overview` | Provider/model/key counts and routing snapshot |
+| `GET /v1/admin/providers` | Providers and group health (masked) |
+| `PUT /v1/admin/providers` | Update a provider, or add/update a custom endpoint (`{id,label,protocol,baseUrl,groups,models,headers,timeoutMs,enabled}`) |
+| `GET /v1/admin/groups` | Credential groups with runtime quota/usage |
+| `PUT /v1/admin/groups` | Update a group (`{provider,group,env,allowedTiers,quotaLimit,rpmLimit,tpmLimit}`) |
+| `GET /v1/admin/keys` | Masked key list, state, and monthly/daily usage |
+| `PUT /v1/admin/keys` | Replace keys for a group (`{provider,group,keys}` or `{env,keys}`) |
+| `DELETE /v1/admin/keys/:provider/:group` | Clear keys for a group |
+| `GET /v1/admin/catalog` | Full catalog with classification and hidden reasons (`?tier=`) |
+| `PUT /v1/admin/catalog/:provider/:model` | Manual override (`tier`, `enabled`, `context`, `capabilities`, `price`) |
+| `POST /v1/admin/discover` | Query provider `/models` endpoints and merge discovered models |
+| `POST /v1/admin/classify` | Probe untagged models (`{provider?, force?}`) |
+| `GET/PUT /v1/admin/routing` | Aliases, provider order, `enablePaid`, `autoFallback`, `paidToken`, `probeTtlMs` |
+| `GET /v1/admin/quota` | Group/key usage, cooldowns, hidden models |
+| `POST /v1/admin/reset-state` | Clear cooldowns, exhaustion, and runtime usage counters |
+| `POST /v1/admin/reset-overrides` | Clear dashboard overrides, custom endpoints, catalog and key overrides |
+| `GET /v1/admin/settings` | Safe runtime settings (no secrets) |
+
+Key storage differs by runtime:
+
+- **Local Node / Docker / Render / Termux**: saving keys writes the env var into `gateway/.env` (atomic update, mode `600`) and updates the live env object.
+- **Cloudflare Workers**: the Worker cannot mutate bindings, so saving keys stores a KV override (`sentient:v1:keys`). Clearing the override falls back to the Worker env secret.
+
+## Deployment
+
+### Cloudflare Workers
 
 ```bash
-node scripts/model-autopilot.mjs --canary --sync-opencode
-```
-
----
-
-## Deploy Anywhere
-
-Zero third-party npm dependencies (`Node.js 18+`). Deploy on Cloudflare's edge or self-host across **Linux, macOS, Windows, Docker, Raspberry Pi (`arm64`/`armv7`), and Termux (Android)** with persistent file-backed KV state (`.data/gateway-kv.json`) and built-in 10-minute canary recovery.
-
-```bash
-git clone https://github.com/thesentientproject/sentient-inference.git
-cd sentient-inference/gateway
-npm run setup   # Creates .env with auto-generated GATEWAY_TOKEN & verifies bundle
-npm run serve   # http://127.0.0.1:8787/ (Command Center at / and /app)
-```
-
-The Command Center is served by the gateway itself in every mode: open `http://127.0.0.1:8787/` locally or `https://YOUR-WORKER.workers.dev/` on Cloudflare, then log in with `GATEWAY_TOKEN`. The token is kept only in `sessionStorage` and cleared when the tab closes. API clients and `curl` still get JSON health from `GET /`; `/app` always returns the Command Center, and `/dashboard` keeps the legacy Studio UI.
-
-### Cloudflare Workers (Edge Serverless)
-
-```bash
-# Option A: Cross-platform API deployer (reads .env / env vars — no wrangler binary required)
-npm run deploy:cf   # or npm run deploy
-
-# Option B: Wrangler CLI (requires a platform Wrangler supports, e.g. desktop OS or CI)
-cp wrangler.toml.example wrangler.toml
-# replace REPLACE_WITH_YOUR_KV_NAMESPACE_ID (npx wrangler kv namespace create GATEWAY_KV)
-npx wrangler deploy
-```
-
-### Docker &amp; Docker Compose (`x86_64`, Apple Silicon `arm64`, Raspberry Pi `arm64/armv7`)
-
-```bash
-npm run setup                 # ensures .env exists with a token (or copy .env.example -> .env)
-docker compose up -d --build  # optional .env via env_file (Compose 2.24+); state in sentient_data volume
-```
-
-Docker loads `.env` automatically when present (optional `env_file`), maps host `${PORT:-8787}` to container `8787`, and persists KV state in the `sentient_data` volume. If you did not run `npm run setup`, the gateway generates a token into the volume and prints it in `docker compose logs sentient-gateway`.
-
-### Linux &amp; Raspberry Pi (Bare-Metal + `systemd`)
-
-```bash
-# Run directly on port 8787 (bind 0.0.0.0 for LAN access)
-HOST=0.0.0.0 PORT=8787 npm run serve
-
-# Or install as a boot-time systemd service (generates a unit for your user + checkout path)
-npm run setup
-sudo sh deploy/systemd/install.sh
-# If node is only on your user's PATH (nvm/asdf): sudo NODE_BIN="$(command -v node)" sh deploy/systemd/install.sh
-systemctl status sentient-gateway
-journalctl -u sentient-gateway -f
-```
-
-The `EnvironmentFile` is optional (`-` prefix), so the service still starts without `.env` and writes a generated token to `.data/.gateway-token`.
-
-### macOS &amp; Windows
-
-```bash
-# macOS (Terminal): run in foreground, or install a launchd agent for login startup
 cd gateway
-npm run setup && npm run serve
-sh deploy/macos/install-launchd.sh
-# logs: ~/Library/Logs/sentient-gateway.{out,err}.log
+npm run deploy:cf   # reads .env / env vars, no wrangler binary needed (works on Termux/arm64)
 ```
 
-```powershell
-# Windows (PowerShell)
+The deployer creates/reuses the `ai-gateway-state` KV namespace, uploads all `src/**/*.js` modules, and syncs known env values/secrets. Alternatively use Wrangler from `wrangler.toml.example`.
+
+### Docker
+
+```bash
 cd gateway
 npm run setup
-npm run serve
-# Optional: start at logon via Task Scheduler
-powershell -ExecutionPolicy Bypass -File deploy\windows\install-task.ps1
-# Status: Get-ScheduledTask -TaskName SentientGateway | Get-ScheduledTaskInfo
+docker compose up -d --build
 ```
 
-On Windows PowerShell, override settings with `$env:HOST="0.0.0.0"; $env:PORT="8787"; npm run serve`.
+State persists in the `sentient_data` volume (`/data`). `.env` is optional; if absent a token is generated into the volume.
 
-### Render (Optional Companion Service)
+### Render
 
-Render Blueprints must live at the repository root (`render.yaml`). This repo's root `render.yaml` sets `rootDir: gateway` and runs `node render/server.mjs`; `gateway/render.yaml` is the equivalent for a standalone gateway checkout. The Render service is the optional probe/pipeline companion (requires `GATEWAY_URL`, `GATEWAY_TOKEN`, and a matching `RENDER_SHARED_SECRET` in both Render and the Worker). Render free instances spin down on idle and have an ephemeral filesystem, so deploy the main gateway on Cloudflare Workers or a persistent self-hosted host and point the companion at it. The Command Center itself is served by the main gateway.
+The root `render.yaml` (and `gateway/render.yaml` for a standalone gateway checkout) runs `node render/server.mjs`, which is the same Node runtime binding to `0.0.0.0:$PORT` with `/health` for checks. Set `GATEWAY_TOKEN` in the Render dashboard. Render's free filesystem is ephemeral; use Workers, Docker, or a persistent Node host for durable state.
 
-### Android / Termux (Zero-Root, Pure Node Deploy)
+### Linux, macOS, Windows, Termux
 
 ```bash
-pkg install -y nodejs git
-git clone https://github.com/thesentientproject/sentient-inference.git
-cd sentient-inference/gateway
-
-# Initialize .env, resolve Termux $PREFIX/tmp safely, and start local gateway
+cd gateway
 npm run setup && npm run serve
-
-# Optional: run OpenCode quota auto-sync daemon & deploy to Cloudflare without wrangler native binaries
-npm run autopilot -- --ensure
-npm run deploy:cf
-
-# Optional: auto-start at device boot with Termux:Boot (install the Termux:Boot app and open it once)
-mkdir -p ~/.termux/boot
-cp deploy/termux/start-sentient-gateway.sh ~/.termux/boot/
-chmod +x ~/.termux/boot/start-sentient-gateway.sh
+# optional: HOST=0.0.0.0 PORT=8787 npm run serve
 ```
 
-The boot script uses Termux's `sh` shebang, takes `termux-wake-lock`, and auto-detects common clone paths (`~/sentient-inference/gateway`, `~/sentient/gateway`, `~/projects/...`, etc.). If your checkout is elsewhere, edit `GATEWAY_DIR` at the top of the copied boot script. Logs go to `$TMPDIR/sentient-gateway.log` (usually `$PREFIX/tmp`).
+Per-platform service templates live in `gateway/deploy/` (systemd, launchd, Windows Task Scheduler, Termux:Boot).
 
-<details>
-<summary><strong>Repository Layout</strong></summary>
+## Development
 
-```text
-gateway/
-├── assets/                 # Vector banner and documentation visuals
-├── command-center/         # Localhost Material 3 management console
-├── deploy/
-│   ├── systemd/            # Linux / Raspberry Pi unit template + install.sh
-│   ├── macos/              # LaunchAgent template + install-launchd.sh
-│   ├── windows/            # Task Scheduler logon installer (PowerShell)
-│   └── termux/             # Android Termux:Boot startup script
-├── render/                 # Optional Render companion runner
-├── scripts/
-│   ├── bundle.mjs          # Zero-dependency Worker module bundler
-│   ├── sync-command-center.mjs # Generates src/command-center-html.js from command-center/index.html
-│   ├── deploy-cf.mjs       # Cross-platform Cloudflare Workers + KV/D1 deployer
-│   ├── local-kv.mjs        # File-backed Cloudflare KV shim for self-hosting
-│   ├── local-server.mjs    # Standalone HTTP/SSE server + 10m canary cron
-│   ├── model-autopilot.mjs # Headroom monitor & OpenCode auto-sync daemon
-│   ├── prepare-github.mjs  # Sanitised public build + hard secret scanner
-│   ├── setup.mjs           # Cross-platform bootstrapper & syntax verifier
-│   └── test-research-upgrades.mjs
-├── src/                    # Modular Cloudflare Worker runtime
-├── Dockerfile              # Multi-arch Alpine container image
-├── docker-compose.yml      # One-command container stack with persistent KV volume
-├── render.yaml             # Render Blueprint for a standalone gateway checkout
-└── wrangler.toml.example   # Wrangler deployment template
+```bash
+cd gateway
+npm run test:unit              # core tests with a fake upstream HTTP server, no network
+node scripts/setup.mjs --check # syntax + bundle verification
+node scripts/setup.mjs --smoke # boot local server and verify HTTP surface
+npm run bundle                 # single-file bundle at .deploy/worker-bundled.js
 ```
 
-</details>
+When editing providers, update `providers.json` then run `npm run sync-providers` to regenerate `src/core/providers-seed.js`. When editing `command-center/index.html`, run `npm run sync-command-center` to regenerate `src/command-center-html.js`. When editing `openapi.json`, run `npm run sync-openapi` to regenerate `src/openapi-json.js` (served at `/openapi.json`).
 
----
+Core layout:
 
-## Ecosystem
+- `src/core/http.js` — auth, CORS, JSON/error helpers
+- `src/core/state.js` — KV state and key override storage
+- `src/core/config.js` — seed + env + override + key config merge
+- `src/core/keys.js` — key/group state machine, cooldowns, usage, selection
+- `src/core/adapters.js` — OpenAI / Anthropic / Gemini request, response, SSE translation
+- `src/core/catalog.js` — discovery and Free/Paid classification/probing
+- `src/core/router.js` — model resolution, visibility catalog, failover
+- `src/core/keystore.js` — local `.env` vs cloud KV key persistence
+- `src/worker.js` — HTTP routing and admin API
+- `providers.json` — seeded provider and model catalog
+- `openapi.json` — OpenAPI 3.1 description of the HTTP API
+- `command-center/index.html` — minimal Command Center UI
 
-- **Project Portal**: [thesentientproject.github.io](https://thesentientproject.github.io/)
-- **Web Frontend**: [sentient-inference/web](https://github.com/thesentientproject/sentient-inference/tree/main/web) — React + TypeScript + Vite + Tailwind web client
-- **Security Policy**: [SECURITY.md](SECURITY.md)
-- **Contributing**: [CONTRIBUTING.md](CONTRIBUTING.md)
-- **Maintainer**: [@thesentientproject](https://github.com/thesentientproject)
+## Notes and limits
+
+- Quota counters are best-effort per isolate and reset with the usage window; upstream rate-limit headers are authoritative. Hard spend caps belong on the provider side.
+- API keys are sent upstream of course; responses and admin APIs mask secrets, and the Command Center never stores the admin token in `localStorage`.
+- The single `GATEWAY_TOKEN` guards both client endpoints and admin APIs in this version. Provider OAuth and multi-user keys are future phases.
 
 ## License
 
-[MIT](LICENSE) — free to use, self-host, modify, and build upon.
+[MIT](../LICENSE)

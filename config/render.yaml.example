@@ -1,9 +1,9 @@
-# Optional Render companion service for probe offload.
-# Use from the repository root: copy to render.yaml, then set the three sync:false
-# values in the Render dashboard. rootDir makes build/start commands run inside gateway/.
+# Render Blueprint for the Sentient Inference gateway.
+# Copy to render.yaml at the repository root and set GATEWAY_TOKEN in the
+# Render dashboard. The gateway serves the Command Center at / and /app.
 services:
   - type: web
-    name: sentient-render-companion
+    name: sentient-inference
     runtime: node
     plan: free
     region: singapore
@@ -15,9 +15,7 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
-      - key: GATEWAY_URL
-        sync: false
       - key: GATEWAY_TOKEN
         sync: false
-      - key: RENDER_SHARED_SECRET
-        sync: false
+      - key: ENABLE_PAID
+        value: "0"

@@ -68,17 +68,18 @@ if (!checkOnly) {
 }
 
 console.log('\nVerifying Worker bundle & syntax...');
+execSync(`"${process.execPath}" "${path.join(__dirname, 'sync-providers.mjs')}"${checkOnly ? ' --check' : ''}`, { cwd: ROOT, stdio: 'inherit' });
 execSync(`"${process.execPath}" "${path.join(__dirname, 'bundle.mjs')}"${checkOnly ? ' --check' : ''}`, { cwd: ROOT, stdio: 'inherit' });
 
 const entryScripts = [
   'local-server.mjs',
   'local-kv.mjs',
   'env-helper.mjs',
-  'model-autopilot.mjs',
-  'deploy-and-backup.mjs',
   'deploy-cf.mjs',
-  'command-center.mjs',
-  'sync-command-center.mjs'
+  'sync-command-center.mjs',
+  'sync-providers.mjs',
+  'sync-openapi.mjs',
+  'test-core.mjs'
 ];
 for (const s of entryScripts) {
   execSync(`"${process.execPath}" --check "${path.join(__dirname, s)}"`, { cwd: ROOT, stdio: 'inherit' });
@@ -151,17 +152,26 @@ async function verifyLocalServerSmoke() {
     });
     const app = await fetch(`http://127.0.0.1:${port}/app`);
     const legacy = await fetch(`http://127.0.0.1:${port}/dashboard`);
+    const openapi = await fetch(`http://127.0.0.1:${port}/openapi.json`);
+    const overview = await fetch(`http://127.0.0.1:${port}/v1/admin/overview`, {
+      headers: { Authorization: `Bearer ${testToken}` }
+    });
+    const status = await fetch(`http://127.0.0.1:${port}/v1/status`, {
+      headers: { Authorization: `Bearer ${testToken}` }
+    });
     const appHtml = await app.text();
     const homeHtml = await home.text();
-    if (health.status !== 200 || home.status !== 200 || unauth.status !== 401 || auth.status !== 200 || app.status !== 200 || legacy.status !== 200) {
-      throw new Error(`Unexpected smoke statuses: /=${health.status}, html=${home.status}, unauth=${unauth.status}, auth=${auth.status}, /app=${app.status}, /dashboard=${legacy.status}`);
+    if (health.status !== 200 || home.status !== 200 || unauth.status !== 401 || auth.status !== 200 || app.status !== 200 || status.status !== 200 || overview.status !== 200 || legacy.status !== 404 || openapi.status !== 200) {
+      throw new Error(`Unexpected smoke statuses: /=${health.status}, html=${home.status}, unauth=${unauth.status}, auth=${auth.status}, /app=${app.status}, /v1/status=${status.status}, /v1/admin/overview=${overview.status}, /dashboard=${legacy.status}, /openapi.json=${openapi.status}`);
     }
     if (!homeHtml.includes('Sentient Command Center') || !appHtml.includes('Sentient Command Center') || appHtml !== homeHtml) {
       throw new Error('Command Center was not served identically at / (browser) and /app');
     }
     const healthJson = await health.json();
     if (!healthJson.ok) throw new Error('Root JSON health check failed');
-    console.log(`  Smoke OK : JSON health, Command Center / + /app, legacy /dashboard & bearer auth verified on ${process.platform}/${process.arch}`);
+    const overviewJson = await overview.json();
+    if (!overviewJson.ok || overviewJson.mode !== 'local') throw new Error('Admin overview check failed');
+    console.log(`  Smoke OK : JSON health, Command Center / + /app, admin APIs & removed legacy /dashboard verified on ${process.platform}/${process.arch}`);
   } finally {
     try { srv.kill('SIGTERM'); } catch {}
     await new Promise(resolve => {
@@ -188,7 +198,6 @@ if (runScan) {
 console.log('\nNext steps for your platform:');
 if (isTermux) {
   console.log('  Start Local Server : npm run serve');
-  console.log('  Auto-Sync Daemon   : npm run autopilot -- --ensure');
   console.log('  Termux:Boot Script : mkdir -p ~/.termux/boot && cp deploy/termux/start-sentient-gateway.sh ~/.termux/boot/ && chmod +x ~/.termux/boot/start-sentient-gateway.sh');
   console.log('  Cloudflare Deploy  : npm run deploy:cf   (pure Node fetch — no wrangler binary required)');
 } else if (process.platform === 'win32') {
@@ -196,7 +205,7 @@ if (isTermux) {
   console.log('  Custom Port/LAN    : $env:HOST="0.0.0.0"; $env:PORT="8787"; npm run serve');
   console.log('  Start at Logon     : powershell -ExecutionPolicy Bypass -File deploy\\windows\\install-task.ps1');
   console.log('  Docker Compose     : docker compose up -d --build');
-  console.log('  Cloudflare Workers : npm run deploy');
+  console.log('  Cloudflare Workers : npm run deploy:cf');
 } else {
   console.log('  Start Local Server : npm run serve');
   console.log('  LAN / Remote Bind  : HOST=0.0.0.0 PORT=8787 npm run serve');
@@ -206,6 +215,6 @@ if (isTermux) {
   } else if (process.platform === 'darwin') {
     console.log('  macOS LaunchAgent  : sh deploy/macos/install-launchd.sh');
   }
-  console.log('  Cloudflare Workers : npm run deploy');
+  console.log('  Cloudflare Workers : npm run deploy:cf');
 }
 console.log('  Command Center     : http://127.0.0.1:8787/ (or /app) after serve\n  Unit Tests         : npm run test:unit\n');
