@@ -105,6 +105,8 @@ fun ChatScreen(
     var input by remember { mutableStateOf("") }
     var pendingImage by remember { mutableStateOf<PickedImage?>(null) }
     var modelMenu by remember { mutableStateOf(false) }
+    var skillMenu by remember { mutableStateOf(false) }
+    var mcpMenu by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
     var dictationBase by remember { mutableStateOf("") }
 
@@ -298,7 +300,10 @@ fun ChatScreen(
                     }
                     Spacer(Modifier.weight(1f))
                     IconButton(
-                        onClick = { vm.refreshModels() },
+                        onClick = {
+                            vm.refreshModels()
+                            vm.loadAgentOptions()
+                        },
                         enabled = !vm.loadingModels
                     ) {
                         if (vm.loadingModels) {
@@ -308,6 +313,70 @@ fun ChatScreen(
                             )
                         } else {
                             Icon(Icons.Filled.Refresh, contentDescription = "Refresh models")
+                        }
+                    }
+                }
+
+                if (vm.agentic && vm.activeProvider().protocol == Protocol.GATEWAY) {
+                    Row(
+                        modifier = Modifier.padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box {
+                            AssistChip(
+                                onClick = { skillMenu = true },
+                                label = {
+                                    Text(
+                                        "Skill: ${vm.agentSkills.firstOrNull { it.id == vm.selectedSkill }?.name ?: "None"}",
+                                        maxLines = 1
+                                    )
+                                }
+                            )
+                            DropdownMenu(expanded = skillMenu, onDismissRequest = { skillMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("None") },
+                                    onClick = {
+                                        vm.selectAgentSkill("")
+                                        skillMenu = false
+                                    }
+                                )
+                                vm.agentSkills.forEach { skill ->
+                                    DropdownMenuItem(
+                                        text = { Text(skill.name, maxLines = 1) },
+                                        onClick = {
+                                            vm.selectAgentSkill(skill.id)
+                                            skillMenu = false
+                                        }
+                                    )
+                                }
+                                if (vm.agentSkills.isEmpty()) {
+                                    DropdownMenuItem(
+                                        text = { Text("No skills available") },
+                                        onClick = { skillMenu = false }
+                                    )
+                                }
+                            }
+                        }
+                        Box {
+                            AssistChip(
+                                onClick = { mcpMenu = true },
+                                label = { Text("MCPs: ${vm.selectedMcps.size}", maxLines = 1) }
+                            )
+                            DropdownMenu(expanded = mcpMenu, onDismissRequest = { mcpMenu = false }) {
+                                vm.agentMcps.forEach { mcp ->
+                                    val active = mcp.id in vm.selectedMcps
+                                    DropdownMenuItem(
+                                        text = { Text("${if (active) "✓ " else ""}${mcp.name}", maxLines = 1) },
+                                        onClick = { vm.toggleAgentMcp(mcp.id) }
+                                    )
+                                }
+                                if (vm.agentMcps.isEmpty()) {
+                                    DropdownMenuItem(
+                                        text = { Text("No MCPs available") },
+                                        onClick = { mcpMenu = false }
+                                    )
+                                }
+                            }
                         }
                     }
                 }

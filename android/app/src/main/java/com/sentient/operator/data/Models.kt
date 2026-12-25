@@ -39,6 +39,11 @@ data class ToolTrace(
     val ok: Boolean = true
 )
 
+data class AgentOption(
+    val id: String,
+    val name: String
+)
+
 data class ChatMessage(
     val role: String,
     val content: String,
@@ -97,7 +102,9 @@ data class AppSettings(
     val streaming: Boolean = true,
     val useMemory: Boolean = true,
     val speakReplies: Boolean = false,
-    val agentic: Boolean = false
+    val agentic: Boolean = false,
+    val agentSkill: String = "",
+    val agentMcps: List<String> = emptyList()
 )
 
 data class PickedImage(

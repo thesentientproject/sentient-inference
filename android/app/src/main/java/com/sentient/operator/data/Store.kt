@@ -33,7 +33,9 @@ class Store(context: Context) {
             streaming = prefs.getBoolean(KEY_STREAMING, defaults.streaming),
             useMemory = prefs.getBoolean(KEY_USE_MEMORY, defaults.useMemory),
             speakReplies = prefs.getBoolean(KEY_SPEAK_REPLIES, defaults.speakReplies),
-            agentic = prefs.getBoolean(KEY_AGENTIC, defaults.agentic)
+            agentic = prefs.getBoolean(KEY_AGENTIC, defaults.agentic),
+            agentSkill = prefs.getString(KEY_AGENT_SKILL, "") ?: "",
+            agentMcps = readStringList(prefs.getString(KEY_AGENT_MCPS, "[]"))
         )
     }
 
@@ -51,6 +53,8 @@ class Store(context: Context) {
             .putBoolean(KEY_USE_MEMORY, settings.useMemory)
             .putBoolean(KEY_SPEAK_REPLIES, settings.speakReplies)
             .putBoolean(KEY_AGENTIC, settings.agentic)
+            .putString(KEY_AGENT_SKILL, settings.agentSkill)
+            .putString(KEY_AGENT_MCPS, JSONArray(settings.agentMcps).toString())
             .apply()
         saveProviders(settings.providers)
     }
@@ -140,6 +144,12 @@ class Store(context: Context) {
                 )
             }
         }
+    }
+
+    private fun readStringList(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { v -> v.isNotBlank() } }
     }
 
     // ------------------------------------------------------------------ memory
@@ -291,6 +301,8 @@ class Store(context: Context) {
         const val KEY_USE_MEMORY = "use_memory"
         const val KEY_SPEAK_REPLIES = "speak_replies"
         const val KEY_AGENTIC = "agentic"
+        const val KEY_AGENT_SKILL = "agent_skill"
+        const val KEY_AGENT_MCPS = "agent_mcps"
         const val KEY_PROVIDERS = "providers"
         const val KEY_MESSAGES = "messages"
         const val KEY_MEMORY = "memory"

@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.sentient.operator.data.AgentOption
 import com.sentient.operator.data.AppSettings
 import com.sentient.operator.data.ChatMessage
 import com.sentient.operator.data.ConnectionState
@@ -45,6 +46,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var agentic by mutableStateOf(settings.agentic)
         private set
+    var agentSkills by mutableStateOf<List<AgentOption>>(emptyList())
+        private set
+    var agentMcps by mutableStateOf<List<AgentOption>>(emptyList())
+        private set
+    var selectedSkill by mutableStateOf(settings.agentSkill)
+        private set
+    var selectedMcps by mutableStateOf(settings.agentMcps.toSet())
+        private set
     var loadingModels by mutableStateOf(false)
         private set
     var connection by mutableStateOf(ConnectionState())
@@ -56,6 +65,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         refreshModels(silent = true)
+        if (agentic) loadAgentOptions()
     }
 
     // ------------------------------------------------------------- settings
@@ -220,7 +230,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             var answer = ""
             try {
                 if (useAgent) {
-                    val result = client.runAgent(resolved, requestMessages, maxSteps = 5)
+                    val result = client.runAgent(
+                        resolved = resolved,
+                        messages = requestMessages,
+                        skill = selectedSkill.ifBlank { null },
+                        useMcps = selectedMcps.toList(),
+                        maxSteps = 5
+                    )
                     answer = result.reply.ifBlank { "(no answer)" }
                     replaceLastAssistant(answer, error = false, toolTrace = result.toolTrace)
                     log("ok", "agent done via ${provider.name}:${result.model} (${result.steps} steps)")
@@ -358,5 +374,32 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun setAgentic(enabled: Boolean) {
         agentic = enabled
         update { it.copy(agentic = enabled) }
+        if (enabled) loadAgentOptions()
+    }
+
+    fun selectAgentSkill(id: String) {
+        selectedSkill = id
+        update { it.copy(agentSkill = id) }
+    }
+
+    fun toggleAgentMcp(id: String) {
+        val next = if (id in selectedMcps) selectedMcps - id else selectedMcps + id
+        selectedMcps = next
+        update { it.copy(agentMcps = next.toList()) }
+    }
+
+    fun loadAgentOptions() {
+        if (agentic && activeProvider().protocol == Protocol.GATEWAY) {
+            viewModelScope.launch {
+                runCatching { client.fetchAgentOptions(resolvedProvider()) }
+                    .onSuccess { options ->
+                        agentSkills = options.skills
+                        agentMcps = options.mcps
+                    }
+                    .onFailure { error ->
+                        log("bad", "agent options: ${error.message ?: "request failed"}")
+                    }
+            }
+        }
     }
 }

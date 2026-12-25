@@ -1,5 +1,6 @@
 package com.sentient.operator.network
 
+import com.sentient.operator.data.AgentOption
 import com.sentient.operator.data.ChatMessage
 import com.sentient.operator.data.Protocol
 import com.sentient.operator.data.ProviderConfig
@@ -33,6 +34,11 @@ data class AgentRunResult(
     val model: String = "",
     val steps: Int = 0,
     val toolTrace: List<ToolTrace> = emptyList()
+)
+
+data class AgentOptions(
+    val skills: List<AgentOption> = emptyList(),
+    val mcps: List<AgentOption> = emptyList()
 )
 
 /**
@@ -153,9 +159,43 @@ class ChatClient {
 
     // ------------------------------------------------------------ agent run
 
+    suspend fun fetchAgentOptions(resolved: ResolvedProvider): AgentOptions =
+        withContext(Dispatchers.IO) {
+            val skills = getJsonArray(resolved, "/v1/skills", "skills")
+                .filter { it.optBoolean("enabled", true) }
+                .mapNotNull { item ->
+                    val id = item.optString("id").orEmpty()
+                    id.takeIf { it.isNotBlank() }?.let { AgentOption(it, item.optString("name").ifBlank { it }) }
+                }
+            val mcps = getJsonArray(resolved, "/v1/admin/mcps", "mcps")
+                .filter { it.optBoolean("enabled", false) }
+                .mapNotNull { item ->
+                    val id = item.optString("id").orEmpty()
+                    id.takeIf { it.isNotBlank() }?.let { AgentOption(it, item.optString("name").ifBlank { it }) }
+                }
+            AgentOptions(skills, mcps)
+        }
+
+    private fun getJsonArray(
+        resolved: ResolvedProvider,
+        path: String,
+        key: String
+    ): List<JSONObject> {
+        val builder = Request.Builder().url(joinUrl(resolved.baseUrl.trim().trimEnd('/'), path)).get()
+        withAuth(builder, resolved)
+        http.newCall(builder.build()).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw IOException("$path HTTP ${response.code}: ${raw.take(300)}")
+            val arr = runCatching { JSONObject(raw).optJSONArray(key) }.getOrNull() ?: return emptyList()
+            return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+        }
+    }
+
     suspend fun runAgent(
         resolved: ResolvedProvider,
         messages: List<ChatMessage>,
+        skill: String?,
+        useMcps: List<String>?,
         maxSteps: Int
     ): AgentRunResult = withContext(Dispatchers.IO) {
         val provider = resolved.provider
@@ -169,6 +209,8 @@ class ChatClient {
             .put("messages", openAiMessages(messages))
             .put("stream", false)
             .put("max_steps", maxSteps)
+        if (!skill.isNullOrBlank()) body.put("skill", skill)
+        if (!useMcps.isNullOrEmpty()) body.put("use_mcps", JSONArray(useMcps))
 
         val builder = Request.Builder()
             .url(url)
