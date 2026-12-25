@@ -283,6 +283,52 @@ completion models.
   using a stub model; confirm-gate tests for destructive tools; offline-mode test with
   network blocked after download.
 
+### How the copilot guides users without generating chat text
+
+Needle never writes the reply. The dashboard owns the conversation UI and turns
+Needle's tool calls (and real API results) into fixed, trustworthy outputs:
+
+1. **User speaks normally** — types in the chat panel or clicks a suggested command
+   ("Add API keys", "Add custom endpoint", "Why is a model hidden?").
+2. **Needle selects tools + fills arguments** — given the message, the allowlisted tool
+   schemas (with short descriptions and examples), and recent context; returns zero or
+   more JSON calls, or an empty list when nothing matches.
+3. **Dashboard renders the outcome deterministically:**
+   - *Clear intent, read-only or additive* (e.g. "show free models", "add custom
+     endpoint at https://..."): execute the admin API, render a result card built from
+     the real response and a fixed template ("Added endpoint `local-ollama` — 3 free
+     models found").
+   - *Ambiguous / medium confidence / missing fields*: open a prefilled form or
+     Confirm card with the parsed arguments so the user can edit and submit; nothing
+     runs until clicked.
+   - *No matching tool*: show common commands and link to the likely settings tab/form
+     instead of guessing.
+   - *Destructive or spend-affecting* (remove provider/keys, reset state, enable paid):
+     always a Confirm click; never auto-run.
+4. **Follow-ups** — the UI keeps a small context (last shown provider/model/group plus
+   recent turns, passed in the tool context) so "remove it" or "disable that one"
+   resolves to the item on screen; if it can't resolve unambiguously it asks with
+   buttons/options. It is not an open-ended chatbot.
+5. **"Why" / troubleshooting questions** — handled by diagnostic tools, not free text:
+   e.g. "why is groq hidden?" calls `inspect_model`, then shows a fixed explanation
+   from state ("hidden: free group quota 0 until 14:00") with a "Reset state" action.
+6. **Optional online free-form help** — when online and a healthy chat model is
+   configured, the panel may send general "how do I..." questions to that model (with
+   the same tool allowlist); offline or without a model, it uses Needle + forms only.
+   The copilot never depends on an online model.
+
+Example:
+
+```text
+User:  add my two groq keys: gsk_aaa, gsk_bbb
+Needle: set_keys(provider="groq", group="free", keys=[...])   (high confidence)
+UI:    ✓ Saved 2 keys to Groq › free group (.env / cloud override)
+       [View key status] [Test request]
+
+User:  and remove the first one
+UI:    resolves "the first one" to the last shown key list -> Confirm: Remove key …aaa? [Remove] [Cancel]
+```
+
 ### Classification (free vs paid)
 
 Order:
