@@ -43,13 +43,15 @@ import { buildRepoMap } from './repomap.js';
 const MCP_TOOLS = [
   {
     name: 'websearch',
-    description: 'Free keyless web search only (no paid API / no HTTP 402). Queries SearXNG (env.SEARXNG_URL) + GitHub + DuckDuckGo + keyless Microsoft Bing HTML results; returns { query, results: normalized { title, url, snippet, source }[], sourcesTried, count }. Use when a web-search tool is unavailable.',
+    description: 'Web search with dates and freshness filtering. Uses keyed backends when configured (TAVILY_API_KEY / BRAVE_SEARCH_API_KEY / SERPER_API_KEY / EXA_API_KEY) plus keyless Bing news RSS/HTML, DuckDuckGo, SearXNG, and GitHub for code queries; returns { query, results: normalized { title, url, snippet, source, publishedAt? }[], freshness, latestPublishedAt, sourcesTried, count }.',
     inputSchema: {
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Search query' },
         limit: { type: 'integer', default: 8, minimum: 1, maximum: 20 },
-        sources: { type: 'array', items: { type: 'string', enum: ['github', 'duckduckgo', 'bing', 'searxng'] }, description: 'Backends to query; default all. `bing`=Microsoft Bing; `searxng`=SearXNG metasearch (needs instance URL env.SEARXNG_URL / env.SEARXNG_BASE_URL, no key, instance must enable format=json).' }
+        freshness: { type: 'string', enum: ['day', 'week', 'month', 'year'], description: 'Recency window; drops dated results older than the window.' },
+        news: { type: 'boolean', description: 'Prefer dated news sources (Bing News RSS, Tavily/Serper news).' },
+        sources: { type: 'array', items: { type: 'string', enum: ['brave', 'tavily', 'serper', 'exa', 'searxng', 'github', 'duckduckgo', 'bing'] }, description: 'Backends to query; default all enabled (keyed backends only when their env key is set).' }
       },
       required: ['query']
     }
@@ -381,7 +383,7 @@ export async function handleMCPRequest(request, env, ctx, authCtx, routeChatFn) 
     const args = params?.arguments || {};
 
     if (toolName === 'websearch') {
-      const out = await webSearch(args.query, { limit: args.limit, sources: args.sources }, env);
+      const out = await webSearch(args.query, { limit: args.limit, sources: args.sources, freshness: args.freshness, news: args.news }, env);
       return rpcResult(id, { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] });
     }
 

@@ -1625,5 +1625,118 @@ await at('Anti-hallucination: applyQuotaSaver preserves active-task read outputs
   }
 });
 
+console.log('--- websearch freshness, keyed backends, grounding, extraction ---');
+const wsMod = await import('../src/websearch.js');
+const agentMod = await import('../src/agent.js');
+const { conciseReply } = await import('../src/output.js');
+
+t('freshness normalization + inference', () => {
+  assert.equal(wsMod.normalizeFreshness('D'), 'day');
+  assert.equal(wsMod.normalizeFreshness('week'), 'week');
+  assert.equal(wsMod.normalizeFreshness('monthly'), null);
+  assert.equal(wsMod.inferFreshness('breaking news today'), 'day');
+  assert.equal(wsMod.inferFreshness('what happened this week in AI'), 'week');
+  assert.equal(wsMod.inferFreshness('who is the president'), null);
+});
+t('published date normalization handles relative and absolute dates', () => {
+  const rel = wsMod.normalizePublishedAt('2 days ago');
+  assert.ok(Math.abs((Date.now() - Date.parse(rel)) - 2 * 86400000) < 5000);
+  assert.equal(wsMod.normalizePublishedAt('2026-12-25T08:00:00Z'), '2026-12-25T08:00:00.000Z');
+  assert.equal(wsMod.normalizePublishedAt('not a date'), null);
+});
+await at('websearch: Brave freshness filter drops stale dated results and caches live results', async () => {
+  const origFetch = globalThis.fetch;
+  let calls = 0;
+  const freshDate = new Date(Date.now() - 2 * 3600 * 1000).toISOString();
+  const staleDate = new Date(Date.now() - 5 * 86400 * 1000).toISOString();
+  globalThis.fetch = async (url, init = {}) => {
+    calls++;
+    assert.ok(String(url).includes('api.search.brave.com'));
+    assert.ok(String(url).includes('freshness=pd'));
+    assert.equal(init.headers['X-Subscription-Token'], 'test-key');
+    return new Response(JSON.stringify({
+      web: {
+        results: [
+          { title: 'Fresh AI news today', url: 'https://news.example/fresh', description: 'latest fresh item', page_age: freshDate },
+          { title: 'Stale AI news today', url: 'https://news.example/stale', description: 'latest stale item', page_age: staleDate }
+        ]
+      }
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    wsMod.clearSearchCache();
+    const out = await wsMod.webSearch('latest AI news today', { limit: 5, freshness: 'day', news: true, sources: ['brave'] }, { BRAVE_SEARCH_API_KEY: 'test-key' });
+    assert.equal(out.results.length, 1);
+    assert.equal(out.results[0].url, 'https://news.example/fresh');
+    assert.ok(out.results[0].publishedAt);
+    assert.equal(out.freshness, 'day');
+    assert.equal(out.news, true);
+    assert.ok(out.latestPublishedAt);
+    const cached = await wsMod.webSearch('latest AI news today', { limit: 5, freshness: 'day', news: true, sources: ['brave'] }, { BRAVE_SEARCH_API_KEY: 'test-key' });
+    assert.equal(cached.cached, true);
+    assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = origFetch;
+    wsMod.clearSearchCache();
+  }
+});
+t('Bing news RSS parser extracts titles, links, dates', () => {
+  const xml = `<rss><channel><item><title>Headline &amp; more</title><link>https://news.example/a</link><description><![CDATA[<b>Summary</b> text]]></description><pubDate>Fri, 25 Dec 2026 08:00:00 GMT</pubDate></item></channel></rss>`;
+  const items = wsMod.parseBingNewsRss(xml, 5);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].title, 'Headline & more');
+  assert.equal(items[0].snippet, 'Summary text');
+  assert.equal(items[0].publishedAt, '2026-12-25T08:00:00.000Z');
+  assert.equal(items[0].source, 'bing-news');
+});
+t('rankResults gives a small recency edge to fresh dated results', () => {
+  const fresh = { title: 'Alpha beta gamma news', url: 'https://a.example', snippet: 'alpha beta gamma', publishedAt: new Date().toISOString() };
+  const old = { title: 'Alpha beta gamma news', url: 'https://b.example', snippet: 'alpha beta gamma', publishedAt: new Date(Date.now() - 20 * 86400000).toISOString() };
+  const ranked = wsMod.rankResults([old, fresh], 'alpha beta gamma', 5, { freshness: 'day' });
+  assert.equal(ranked[0].url, 'https://a.example');
+});
+t('agent system prompt has current UTC date/time, freshness, citations, no strip-sources instruction', () => {
+  const p = agentMod.buildAgentSystemPrompt({ now: new Date('2026-12-25T10:30:00Z') });
+  assert.ok(p.includes('2026-12-25T10:30:00.000Z'));
+  assert.ok(p.includes('Friday'));
+  assert.ok(p.includes('freshness:"day"'));
+  assert.ok(p.includes('Sources:'));
+  assert.ok(!/Do not append Sources/i.test(p));
+});
+t('refreshAgentDateInMessages updates stale prompt date on resume', () => {
+  const old = agentMod.buildAgentSystemPrompt({ now: new Date('2026-12-20T00:00:00Z') });
+  const { messages, refreshed } = agentMod.refreshAgentDateInMessages(
+    [{ role: 'system', content: old }, { role: 'user', content: 'hi' }],
+    new Date('2026-12-25T12:00:00Z')
+  );
+  assert.equal(refreshed, true);
+  assert.ok(messages[0].content.includes('2026-12-25T12:00:00.000Z'));
+  assert.ok(!messages[0].content.includes('2026-12-20'));
+});
+t('needsCurrentWebInfo flags current/news questions only', () => {
+  assert.equal(agentMod.needsCurrentWebInfo([{ role: 'user', content: "What's the latest news on the election?" }]), true);
+  assert.equal(agentMod.needsCurrentWebInfo([{ role: 'user', content: 'Who is the current CEO of OpenAI?' }]), true);
+  assert.equal(agentMod.needsCurrentWebInfo([{ role: 'user', content: 'Explain binary search in 3 lines' }]), false);
+});
+t('truncateHeadTail keeps head+tail with marker', () => {
+  const s = 'HEAD' + 'x'.repeat(5000) + 'TAIL';
+  const out = agentMod.truncateHeadTail(s, 100);
+  assert.ok(out.startsWith('HEAD'));
+  assert.ok(out.endsWith('TAIL'));
+  assert.ok(out.includes('[truncated'));
+  assert.ok(out.length < 200);
+});
+t('cleanHtmlToText strips scripts/nav and decodes entities', () => {
+  const { title, text } = agentMod.cleanHtmlToText('<html><head><title>A &amp; B</title></head><body><nav>Menu Home</nav><script>alert(1)</script><p>Hello&nbsp;<b>world</b> &lt;ok&gt;</p></body></html>');
+  assert.equal(title, 'A & B');
+  assert.ok(!/alert|Menu/.test(text));
+  assert.ok(text.includes('Hello world <ok>'));
+});
+t('conciseReply keeps Sources section for verification', () => {
+  const out = conciseReply('Answer text.\n\nSources:\n- https://example.com/a', false);
+  assert.ok(out.includes('Sources:'));
+  assert.ok(out.includes('https://example.com/a'));
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

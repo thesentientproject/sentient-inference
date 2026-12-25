@@ -14,6 +14,75 @@
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 SentientGateway/1.0';
 
+const FRESHNESS_VALUES = ['day', 'week', 'month', 'year'];
+const FRESHNESS_DAYS = { day: 1, week: 7, month: 31, year: 366 };
+const FRESHNESS_TTL_MS = { day: 30_000, week: 120_000, month: 300_000, year: 300_000 };
+const DEFAULT_SEARCH_TTL_MS = 20 * 60_000;
+const MAX_SEARCH_CACHE_ENTRIES = 100;
+const searchCache = new Map();
+
+export function clearSearchCache() {
+  searchCache.clear();
+}
+
+export function normalizeFreshness(value) {
+  const v = String(value || '').trim().toLowerCase();
+  const map = { d: 'day', day: 'day', w: 'week', week: 'week', m: 'month', month: 'month', y: 'year', year: 'year' };
+  return map[v] || null;
+}
+
+// Only infer freshness for explicitly time-bound phrasing so lookups like
+// "current president" don't get filtered out by an old election page.
+export function inferFreshness(query) {
+  const q = String(query || '').toLowerCase();
+  if (/\b(breaking|just now|right now|live updates?|today'?s news|news today|latest news|headlines?)\b/.test(q)) return 'day';
+  if (/\b(this week|past week|recently)\b/.test(q)) return 'week';
+  return null;
+}
+
+function parseRelativeDate(value) {
+  const m = String(value || '').match(/(\d+)\s*(minute|hour|day|week|month|year)s?\s*ago/i);
+  if (!m) return null;
+  const unitMs = { minute: 60_000, hour: 3_600_000, day: 86_400_000, week: 604_800_000, month: 2_592_000_000, year: 31_536_000_000 };
+  const t = Date.now() - Number(m[1]) * unitMs[m[2].toLowerCase()];
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+}
+
+export function normalizePublishedAt(value) {
+  if (!value) return null;
+  const s = String(value).trim();
+  if (!s) return null;
+  const rel = parseRelativeDate(s);
+  if (rel) return rel;
+  const t = Date.parse(s);
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+}
+
+export function dateBounds(results) {
+  const times = (results || [])
+    .map(r => Date.parse(r?.publishedAt || ''))
+    .filter(Number.isFinite);
+  if (!times.length) return { latestPublishedAt: null, oldestPublishedAt: null };
+  return {
+    latestPublishedAt: new Date(Math.max(...times)).toISOString(),
+    oldestPublishedAt: new Date(Math.min(...times)).toISOString()
+  };
+}
+
+// Drop results that are provably older than the requested window. Results
+// without a publication date are kept (unknown), but dated stale pages go.
+export function filterByFreshness(results, freshness) {
+  const days = FRESHNESS_DAYS[freshness];
+  if (!days) return results || [];
+  const cutoff = Date.now() - days * 86_400_000;
+  const futureSlack = Date.now() + 86_400_000;
+  return (results || []).filter(r => {
+    const t = Date.parse(r?.publishedAt || '');
+    if (!Number.isFinite(t)) return true;
+    return t >= cutoff && t <= futureSlack;
+  });
+}
+
 function decodeEntities(s) {
   return String(s || '')
     .replace(/&amp;/g, '&')
@@ -50,6 +119,140 @@ async function fetchJson(url, timeoutMs = 9000, headers = {}) {
   const txt = await fetchText(url, timeoutMs, headers);
   if (!txt) return null;
   try { return JSON.parse(txt); } catch { return null; }
+}
+
+async function postJson(url, body, timeoutMs = 9000, headers = {}) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: { 'User-Agent': UA, 'Content-Type': 'application/json', 'Accept': 'application/json', ...headers },
+      body: JSON.stringify(body),
+      signal: ctrl.signal
+    });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+// First non-empty env key across the common names people use for each provider.
+function searchApiKeys(env) {
+  const pick = (...names) => {
+    for (const name of names) {
+      const v = String(env?.[name] || '').trim();
+      if (v) return v;
+    }
+    return '';
+  };
+  return {
+    brave: pick('BRAVE_SEARCH_API_KEY', 'BRAVE_API_KEY', 'BRAVE_KEY'),
+    tavily: pick('TAVILY_API_KEY', 'TAVILY_KEY'),
+    serper: pick('SERPER_API_KEY', 'SERPER_KEY'),
+    exa: pick('EXA_API_KEY', 'EXA_KEY')
+  };
+}
+
+function freshnessParam(freshness) {
+  return freshness ? { day: 'pd', week: 'pw', month: 'pm', year: 'py' }[freshness] || '' : '';
+}
+
+function ageFromPublishedAt(publishedAt) {
+  const t = Date.parse(publishedAt || '');
+  if (!Number.isFinite(t)) return null;
+  return Math.max(0, Math.round((Date.now() - t) / 86_400_000));
+}
+
+// Brave Search API (free tier key required). Native freshness filter + page_age.
+async function braveSearch(query, limit, { freshness = null, news = false, key = '' } = {}) {
+  if (!key) return [];
+  const params = new URLSearchParams({ q: query, count: String(limit) });
+  const fr = freshnessParam(freshness);
+  if (fr) params.set('freshness', fr);
+  if (news) params.set('search_lang', 'en');
+  const url = `https://api.search.brave.com/res/v1/web/search?${params}`;
+  const j = await fetchJson(url, 9000, { 'Accept': 'application/json', 'X-Subscription-Token': key });
+  const items = Array.isArray(j?.web?.results) ? j.web.results : [];
+  return items.map(r => {
+    const publishedAt = normalizePublishedAt(r.page_age || r.age);
+    return {
+      title: stripTags(r.title || '').slice(0, 200),
+      url: r.url || '',
+      snippet: stripTags(r.description || '').slice(0, 400),
+      source: 'brave',
+      ...(publishedAt ? { publishedAt } : {})
+    };
+  }).filter(r => r.url && r.title);
+}
+
+// Tavily Search API (free tier key required). Supports topic=news + days.
+async function tavilySearch(query, limit, { freshness = null, news = false, key = '' } = {}) {
+  if (!key) return [];
+  const body = {
+    api_key: key,
+    query,
+    max_results: limit,
+    search_depth: 'basic',
+    topic: news ? 'news' : 'general'
+  };
+  if (freshness && FRESHNESS_DAYS[freshness]) body.days = FRESHNESS_DAYS[freshness];
+  const j = await postJson('https://api.tavily.com/search', body, 9000, { Authorization: `Bearer ${key}` });
+  const items = Array.isArray(j?.results) ? j.results : [];
+  return items.map(r => {
+    const publishedAt = normalizePublishedAt(r.published_date || r.publishedAt);
+    return {
+      title: stripTags(r.title || '').slice(0, 200),
+      url: r.url || '',
+      snippet: stripTags(r.content || r.snippet || '').slice(0, 400),
+      source: 'tavily',
+      ...(publishedAt ? { publishedAt } : {})
+    };
+  }).filter(r => r.url && r.title);
+}
+
+// Serper.dev Google results (free tier key required). Supports tbs=qdr:* + news endpoint.
+async function serperSearch(query, limit, { freshness = null, news = false, key = '' } = {}) {
+  if (!key) return [];
+  const qdr = freshness ? { day: 'd', week: 'w', month: 'm', year: 'y' }[freshness] : '';
+  const body = { q: query, num: limit, ...(qdr ? { tbs: `qdr:${qdr}` } : {}) };
+  const j = await postJson(news ? 'https://google.serper.dev/news' : 'https://google.serper.dev/search', body, 9000, { 'X-API-KEY': key });
+  const items = Array.isArray(j?.news) ? j.news : (Array.isArray(j?.organic) ? j.organic : []);
+  return items.map(r => {
+    const publishedAt = normalizePublishedAt(r.date || r.publishedAt);
+    return {
+      title: stripTags(r.title || '').slice(0, 200),
+      url: r.link || r.url || '',
+      snippet: stripTags(r.snippet || '').slice(0, 400),
+      source: 'serper',
+      ...(publishedAt ? { publishedAt } : {})
+    };
+  }).filter(r => r.url && r.title);
+}
+
+// Exa semantic search API (free tier key required). Recency via startPublishedDate.
+async function exaSearch(query, limit, { freshness = null, news = false, key = '' } = {}) {
+  if (!key) return [];
+  const body = { query, numResults: limit, type: 'auto', contents: { text: { maxCharacters: 400 } } };
+  if (freshness && FRESHNESS_DAYS[freshness]) {
+    body.startPublishedDate = new Date(Date.now() - FRESHNESS_DAYS[freshness] * 86_400_000).toISOString();
+  }
+  if (news) body.category = 'news';
+  const j = await postJson('https://api.exa.ai/search', body, 9000, { 'x-api-key': key });
+  const items = Array.isArray(j?.results) ? j.results : [];
+  return items.map(r => {
+    const publishedAt = normalizePublishedAt(r.publishedDate || r.published_date);
+    return {
+      title: stripTags(r.title || '').slice(0, 200),
+      url: r.url || '',
+      snippet: stripTags(r.text || r.snippet || '').slice(0, 400),
+      source: 'exa',
+      ...(publishedAt ? { publishedAt } : {})
+    };
+  }).filter(r => r.url && r.title);
 }
 
 // GitHub repository search — public, no key required (rate-limited but works).
@@ -146,20 +349,32 @@ async function discoverSearxngInstances(limit = 12, instanceListUrl = SEARX_SPAC
   return out.slice(0, limit).map(o => o.base);
 }
 
-async function trySearxngInstance(base, query, limit) {
+async function trySearxngInstance(base, query, limit, { news = false, freshness = null } = {}) {
   const b = String(base || '').trim().replace(/\/+$/, '');
   if (!b) return [];
-  const url = `${b}/search?q=${encodeURIComponent(query)}&format=json&categories=general&safesearch=0&language=en`;
+  const params = new URLSearchParams({
+    q: query,
+    format: 'json',
+    categories: news ? 'news' : 'general',
+    safesearch: '0',
+    language: 'en'
+  });
+  if (freshness) params.set('time_range', freshness);
+  const url = `${b}/search?${params}`;
   let j = null;
   try { j = await fetchJson(url, 9000, { 'Accept': 'application/json' }); } catch { j = null; }
   const items = Array.isArray(j?.results) ? j.results : [];
-  return items.map(r => ({
-    title: stripTags(r.title || r.pretty_url || r.url || '').slice(0, 200),
-    url: r.url || r.link || '',
-    snippet: stripTags(r.content || r.snippet || r.abstract || '').slice(0, 300),
-    source: 'searxng',
-    instance: b
-  })).filter(r => r.url).slice(0, limit);
+  return items.map(r => {
+    const publishedAt = normalizePublishedAt(r.publishedDate || r.pubdate || r.published_at);
+    return {
+      title: stripTags(r.title || r.pretty_url || r.url || '').slice(0, 200),
+      url: r.url || r.link || '',
+      snippet: stripTags(r.content || r.snippet || r.abstract || '').slice(0, 300),
+      source: 'searxng',
+      instance: b,
+      ...(publishedAt ? { publishedAt } : {})
+    };
+  }).filter(r => r.url).slice(0, limit);
 }
 
 // SearXNG metasearch with instance failover. SearXNG is self-hostable; no API
@@ -167,20 +382,20 @@ async function trySearxngInstance(base, query, limit) {
 // env.SEARXNG_BASE_URL / `searxngUrl`) is tried first; on failure OR empty
 // results, new instances are discovered from https://searx.space
 // (data/instances.json) and tried in turn. `maxInstances` bounds fan-out.
-async function searxngSearch(query, limit, baseUrl, { maxInstances = 5, instanceListUrl = SEARX_SPACE_INSTANCES_URL } = {}) {
+async function searxngSearch(query, limit, baseUrl, { maxInstances = 2, instanceListUrl = SEARX_SPACE_INSTANCES_URL, news = false, freshness = null } = {}) {
   const configured = String(baseUrl || '').trim().replace(/\/+$/, '');
   const tried = new Set();
   const bases = [];
   if (configured) bases.push(configured);
   // Discover candidate instances from https://searx.space (works if none configured too).
-  const discovered = await discoverSearxngInstances(maxInstances + 4, instanceListUrl).catch(() => []);
+  const discovered = await discoverSearxngInstances(maxInstances + 2, instanceListUrl).catch(() => []);
   for (const b of discovered) bases.push(b);
   for (const base of bases) {
     const key = base.toLowerCase();
     if (tried.has(key)) continue;
     tried.add(key);
     let results = [];
-    try { results = await trySearxngInstance(base, query, limit); } catch { results = []; }
+    try { results = await trySearxngInstance(base, query, limit, { news, freshness }); } catch { results = []; }
     if (results.length) return results;
     if (tried.size >= maxInstances + (configured ? 1 : 0)) break;
   }
@@ -222,13 +437,60 @@ async function bingHtmlSearch(query, limit) {
     if (!title || !/^https?:\/\//i.test(url)) continue;
     const p = block.match(/<p[^>]*>([\s\S]*?)<\/p>/i);
     const snippet = stripTags(p?.[1] || '').slice(0, 300);
-    results.push({ title, url, snippet, source: 'bing' });
+    const dateMatch = block.match(/class="[^"]*\bnews_dt\b[^"]*"[^>]*>([^<]+)</i);
+    const publishedAt = normalizePublishedAt(dateMatch?.[1]);
+    results.push({ title, url, snippet, source: 'bing', ...(publishedAt ? { publishedAt } : {}) });
   }
   return results;
 }
 
-// Microsoft Bing — keyless HTML extraction only. No paid search API.
-async function bingSearch(query, limit) {
+function extractRssTag(block, tag) {
+  const m = block.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'i'));
+  if (!m) return '';
+  return decodeEntities(m[1].replace(/^<!\[CDATA\[([\s\S]*?)\]\]>$/i, '$1')).trim();
+}
+
+function unwrapBingNewsLink(link) {
+  try {
+    const u = new URL(link);
+    if (u.hostname.endsWith('bing.com')) {
+      const target = u.searchParams.get('url');
+      if (target && /^https?:\/\//i.test(target)) return target;
+    }
+  } catch {}
+  return link;
+}
+
+export function parseBingNewsRss(xml, limit = 8) {
+  const items = [];
+  const re = /<item>([\s\S]*?)<\/item>/gi;
+  let m;
+  while ((m = re.exec(String(xml || ''))) && items.length < limit) {
+    const block = m[1];
+    const title = stripTags(extractRssTag(block, 'title')).slice(0, 200);
+    const url = unwrapBingNewsLink(extractRssTag(block, 'link'));
+    if (!title || !/^https?:\/\//i.test(url)) continue;
+    const snippet = stripTags(extractRssTag(block, 'description')).slice(0, 300);
+    const publishedAt = normalizePublishedAt(extractRssTag(block, 'pubDate'));
+    items.push({ title, url, snippet, source: 'bing-news', ...(publishedAt ? { publishedAt } : {}) });
+  }
+  return items;
+}
+
+// Keyless dated news feed (RSS), used when a news/freshness request comes in.
+async function bingNewsRssSearch(query, limit) {
+  const url = `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss&setlang=en-US`;
+  const xml = await fetchText(url, 9000, { 'Accept': 'application/rss+xml,application/xml,text/xml' });
+  if (!xml) return [];
+  return parseBingNewsRss(xml, limit);
+}
+
+// Microsoft Bing — keyless RSS news for dated queries, HTML extraction otherwise.
+async function bingSearch(query, limit, { news = false, freshness = null } = {}) {
+  if (news || freshness) {
+    const rss = await bingNewsRssSearch(query, limit).catch(() => []);
+    if (rss.length) return rss;
+  }
   return await bingHtmlSearch(query, limit);
 }
 
@@ -266,7 +528,7 @@ function termMatches(haystack, term) {
   return false;
 }
 
-export function rankResults(results, query, limit) {
+export function rankResults(results, query, limit, { freshness = null } = {}) {
   const terms = queryTerms(query);
   if (!terms.length) return results.slice(0, limit);
   const phrase = String(query || '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -322,6 +584,14 @@ export function rankResults(results, query, limit) {
       }
     }
     score += bm25Of(docs[index]) * 1.5;
+    if (freshness) {
+      const published = Date.parse(result.publishedAt || '');
+      const days = FRESHNESS_DAYS[freshness];
+      if (Number.isFinite(published) && days) {
+        const ageDays = Math.max(0, (Date.now() - published) / 86_400_000);
+        if (ageDays <= days) score += 2 * (1 - ageDays / days);
+      }
+    }
     return { result, index, score, matchedTerms, phraseMatched };
   });
   // Do not let unrelated pages from one backend crowd out relevant results.
@@ -336,38 +606,65 @@ export function rankResults(results, query, limit) {
     .map(item => item.result);
 }
 
-// Main entry. `sources` can restrict backends; default runs all in parallel.
-// Every backend is free and keyless.
-async function webSearchOnce(query, { limit = 8, sources = ['searxng', 'github', 'duckduckgo', 'bing'], searxngUrl = null } = {}, env = null) {
+const WEBSEARCH_SOURCES = ['brave', 'tavily', 'serper', 'exa', 'searxng', 'github', 'duckduckgo', 'bing'];
+
+function looksLikeCodeQuery(query) {
+  return /\b(github|repo|repository|library|sdk|npm|pypi|package|api docs?|source code|framework|cli)\b/i.test(String(query || ''));
+}
+
+function defaultSources(env, query) {
+  const keys = searchApiKeys(env);
+  const out = [];
+  for (const source of ['brave', 'tavily', 'serper', 'exa']) if (keys[source]) out.push(source);
+  out.push('searxng', 'duckduckgo', 'bing');
+  if (looksLikeCodeQuery(query)) out.push('github');
+  return out;
+}
+
+// Main entry. `sources` can restrict backends; default runs all enabled
+// keyless backends plus any keyed backend whose env key is configured.
+async function webSearchOnce(query, { limit = 8, sources = null, searxngUrl = null, freshness = null, news = false } = {}, env = null) {
   const q = String(query || '').trim();
   if (!q) return { query: q, results: [], sourcesTried: [], note: 'empty query' };
   const lim = Math.max(1, Math.min(20, Number(limit) || 8));
-  const wantGh = sources.includes('github');
-  const wantDdg = sources.includes('duckduckgo');
-  const wantBing = sources.includes('bing');
-  const wantSearxng = sources.includes('searxng');
+  const list = Array.isArray(sources) && sources.length ? sources : defaultSources(env, q);
+  const keys = searchApiKeys(env);
   const searxBase = searxngUrl || env?.SEARXNG_URL || env?.SEARXNG_BASE_URL || null;
   const tasks = [];
-  if (wantGh) tasks.push(githubRepoSearch(q, lim).catch(() => []));
-  if (wantDdg) {
-    tasks.push(ddgInstantAnswer(q).catch(() => []));
-    tasks.push(ddgHtmlSearch(q, lim).catch(() => []));
+  const tried = [];
+  const run = (source, fn) => {
+    tried.push(source);
+    tasks.push(fn().catch(() => []));
+  };
+  if (list.includes('brave') && keys.brave) run('brave', () => braveSearch(q, lim, { freshness, news, key: keys.brave }));
+  if (list.includes('tavily') && keys.tavily) run('tavily', () => tavilySearch(q, lim, { freshness, news, key: keys.tavily }));
+  if (list.includes('serper') && keys.serper) run('serper', () => serperSearch(q, lim, { freshness, news, key: keys.serper }));
+  if (list.includes('exa') && keys.exa) run('exa', () => exaSearch(q, lim, { freshness, news, key: keys.exa }));
+  if (list.includes('github')) run('github', () => githubRepoSearch(q, lim));
+  if (list.includes('duckduckgo')) {
+    run('duckduckgo', () => ddgInstantAnswer(q));
+    run('duckduckgo', () => ddgHtmlSearch(q, lim));
   }
-  if (wantBing) tasks.push(bingSearch(q, lim).catch(() => []));
-  if (wantSearxng) tasks.push(searxngSearch(q, lim, searxBase).catch(() => []));
+  if (list.includes('bing')) run('bing', () => bingSearch(q, lim, { news, freshness }));
+  if (list.includes('searxng')) run('searxng', () => searxngSearch(q, lim, searxBase, { news, freshness }));
   const settled = await Promise.allSettled(tasks);
   let results = [];
   for (const s of settled) if (s.status === 'fulfilled') results.push(...s.value);
-  results = rankResults(dedupe(results), q, lim);
+  results = dedupe(results);
+  if (freshness) results = filterByFreshness(results, freshness);
+  results = rankResults(results, q, lim, { freshness });
+  const bounds = dateBounds(results);
   return {
     query: q,
     results,
-    sourcesTried: [...(wantGh ? ['github'] : []), ...(wantDdg ? ['duckduckgo'] : []), ...(wantBing ? ['bing'] : []), ...(wantSearxng ? ['searxng'] : [])],
-    count: results.length
+    sourcesTried: [...new Set(tried)],
+    count: results.length,
+    freshness,
+    news,
+    ...bounds,
+    retrievedAt: new Date().toISOString()
   };
 }
-
-const WEBSEARCH_SOURCES = ['searxng', 'github', 'duckduckgo', 'bing'];
 
 function queryVariants(query) {
   const q = String(query || '').trim();
@@ -378,36 +675,79 @@ function queryVariants(query) {
     .replace(/\bU\.S\.A\.\b/gi, 'United States')
     .replace(/\bU\.S\.\b/gi, 'United States');
   variants.push(normalized);
-  variants.push(q.replace(/\bcurrent\s+president\b/i, 'President'));
-  if (/\bpresident\b/i.test(q)) {
-    variants.push(q.replace(/\bcurrent\s+president\b/i, 'President'));
-    variants.push(`President of United States ${new Date().getFullYear()}`);
-  }
   const stripped = q
     .replace(/^(?:who's|who is|whos)\s+/i, '')
     .replace(/\bcurrent\b/i, '')
-    .replace(/\bof\b/i, '')
     .replace(/\s+/g, ' ')
     .trim();
   variants.push(stripped);
   variants.push(`${normalized} ${new Date().getFullYear()}`);
-  return [...new Set(variants.filter(Boolean))].slice(0, 5);
+  return [...new Set(variants.filter(Boolean))].slice(0, 3);
+}
+
+function searchCacheTtlMs(freshness, news) {
+  if (freshness) return FRESHNESS_TTL_MS[freshness] || FRESHNESS_TTL_MS.month;
+  return news ? FRESHNESS_TTL_MS.week : DEFAULT_SEARCH_TTL_MS;
+}
+
+function readSearchCache(key) {
+  const hit = searchCache.get(key);
+  if (!hit) return null;
+  if (hit.expiresAt <= Date.now()) {
+    searchCache.delete(key);
+    return null;
+  }
+  return hit.value;
+}
+
+function writeSearchCache(key, value, ttlMs) {
+  if (searchCache.size >= MAX_SEARCH_CACHE_ENTRIES) {
+    const oldest = searchCache.keys().next().value;
+    if (oldest) searchCache.delete(oldest);
+  }
+  searchCache.set(key, { value, expiresAt: Date.now() + ttlMs });
 }
 
 // One backend returning [] or throwing must not prevent other backends/query
-// variants. Preserve explicitly restricted `sources`; otherwise use all.
+// variants. Preserve explicitly restricted `sources`; otherwise use all
+// enabled backends. Live/news queries get a short per-isolate cache.
 export async function webSearch(query, options = {}, env = null) {
   const originalQuery = String(query || '').trim();
   if (!originalQuery) return { query: originalQuery, results: [], sourcesTried: [], note: 'empty query' };
   const limit = Math.max(1, Math.min(20, Number(options.limit || 8) || 8));
+  const newsLike = /\b(news|headlines?|breaking|live updates?|press release)\b/i.test(originalQuery);
+  const news = options.news === true || (options.news !== false && newsLike);
+  const freshness = normalizeFreshness(options.freshness) || inferFreshness(originalQuery) || (news ? 'week' : null);
   const explicitSources = Array.isArray(options.sources);
   const requestedSources = explicitSources
     ? options.sources.filter(source => WEBSEARCH_SOURCES.includes(source))
-    : WEBSEARCH_SOURCES;
-  const sources = requestedSources.length ? requestedSources : (explicitSources ? [] : WEBSEARCH_SOURCES);
-  const baseOptions = { ...options, limit, sources };
+    : null;
+  if (explicitSources && !requestedSources.length) {
+    return { query: originalQuery, results: [], sourcesTried: [], count: 0, freshness, news, retrievedAt: new Date().toISOString() };
+  }
+  const sources = explicitSources ? requestedSources : defaultSources(env, originalQuery);
+  const baseOptions = { ...options, limit, sources, freshness, news };
+  const cacheKey = `${originalQuery.toLowerCase()}|${limit}|${sources.join(',')}|${freshness || ''}|${news ? 'n' : ''}`;
+  const cached = readSearchCache(cacheKey);
+  if (cached) return { ...cached, cached: true };
+
   const sourcesTried = new Set();
   let lastResult = null;
+  const finalize = (out, extra = {}) => {
+    const results = out.results.slice(0, limit);
+    const value = {
+      ...out,
+      query: originalQuery,
+      results,
+      sourcesTried: [...sourcesTried],
+      count: results.length,
+      retrievedAt: new Date().toISOString(),
+      ...dateBounds(results),
+      ...extra
+    };
+    writeSearchCache(cacheKey, value, searchCacheTtlMs(freshness, news));
+    return value;
+  };
 
   for (const variant of queryVariants(originalQuery)) {
     let out;
@@ -415,36 +755,10 @@ export async function webSearch(query, options = {}, env = null) {
     if (out?.sourcesTried) for (const source of out.sourcesTried) sourcesTried.add(source);
     lastResult = out || lastResult;
     if (out?.results?.length) {
-      return {
-        ...out,
-        query: originalQuery,
-        results: out.results.slice(0, limit),
-        sourcesTried: [...sourcesTried],
-        count: Math.min(out.results.length, limit),
-        fallbackQuery: variant === originalQuery ? undefined : variant,
+      return finalize(out, {
+        ...(variant === originalQuery ? {} : { fallbackQuery: variant }),
         fallbackUsed: variant !== originalQuery
-      };
-    }
-  }
-
-  // Last-resort per-backend attempts. All are independently isolated.
-  if (!explicitSources || sources.length === WEBSEARCH_SOURCES.length) {
-    for (const source of sources) {
-      let out;
-      try { out = await webSearchOnce(originalQuery, { ...baseOptions, sources: [source] }, env); } catch { out = null; }
-      if (out?.sourcesTried) for (const tried of out.sourcesTried) sourcesTried.add(tried);
-      lastResult = out || lastResult;
-      if (out?.results?.length) {
-        return {
-          ...out,
-          query: originalQuery,
-          results: out.results.slice(0, limit),
-          sourcesTried: [...sourcesTried],
-          count: Math.min(out.results.length, limit),
-          fallbackUsed: true,
-          fallbackSource: source
-        };
-      }
+      });
     }
   }
 
@@ -453,7 +767,12 @@ export async function webSearch(query, options = {}, env = null) {
     results: [],
     sourcesTried: [...sourcesTried],
     count: 0,
-    note: 'No backend returned relevant results; inspect per-backend errors or configure additional self-hosted MCP sources.',
+    freshness,
+    news,
+    retrievedAt: new Date().toISOString(),
+    latestPublishedAt: null,
+    oldestPublishedAt: null,
+    note: 'No backend returned relevant results; configure TAVILY_API_KEY / BRAVE_SEARCH_API_KEY / SERPER_API_KEY / EXA_API_KEY or a SearXNG instance with JSON enabled.',
     lastError: lastResult?.error || null
   };
 }

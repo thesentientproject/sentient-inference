@@ -17,7 +17,7 @@
     "backup": "node scripts/backup-to-cloudflare.mjs",
     "prepare": "node scripts/prepare-github.mjs",
     "test": "node scripts/test-gateway.mjs",
-    "test:unit": "node scripts/test-research-upgrades.mjs"
+    "test:unit": "node scripts/test-research-upgrades.mjs && node scripts/test-agent-grounding.mjs"
   },
   "engines": {
     "node": ">=18.0.0"

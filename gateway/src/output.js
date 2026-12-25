@@ -66,41 +66,9 @@ export function conciseReply(rawReply, allowSources = false) {
   
   let text = String(rawReply).trim();
   if (!text) return '';
-  
-  if (!allowSources) {
-    // Parse the text line by line
-    // Stop processing further lines when we hit a source section request
-    const outputLines = [];
-    for (const line of text.replace(/\r/g, '').split('\n')) {
-      const normalized = line
-        .trim()
-        .replace(/^[#>\\s]+/, '')  // Remove heading/blockquote prefixes
-        .toLowerCase();
-      
-      // Check if this line is a source section request
-      if (
-        normalized === 'sources' || normalized === 'source' ||
-        normalized === 'sources:' || normalized === 'source:' ||
-        normalized === 'references' || normalized === 'reference' ||
-        normalized === 'references:' || normalized === 'reference:' ||
-        normalized === 'citations' || normalized === 'citation' ||
-        normalized === 'citations:' || normalized === 'citation:' ||
-        normalized.startsWith('sources:') || normalized.startsWith('source:') ||
-        normalized.startsWith('references:') || normalized.startsWith('reference:') ||
-        normalized.startsWith('citations:') || normalized.startsWith('citation:')
-      ) {
-        // Stop processing further lines when we hit a source section
-        break;
-      }
-      
-      outputLines.push(line);
-    }
-    
-    text = outputLines.join('\n').trim();
-  } else {
-    // When allowSources=true, just do basic formatting
-    text = simpleFormat(text);
-  }
+  // Sources/citations are kept regardless of `allowSources` so factual answers
+  // stay verifiable (a web-grounded reply without its links cannot be checked).
+  text = allowSources ? simpleFormat(text) : text.replace(/\r/g, '');
   
   // Remove generated provider/model/tool-count trailers
   // These patterns match things like: [provider/model · N tool(s)] or [provider/model Nms]
