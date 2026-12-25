@@ -52,6 +52,9 @@ allowlists, cooldown maps, and model/group duplication.
 11. Every auth method: dashboard admin token, OAuth/OIDC SSO (GitHub, Google, generic
     OIDC), provider API-key paste/env, provider OAuth login/device flow, refresh tokens,
     keyless and custom-header auth — all stored and treated as credential groups.
+12. Optional offline mode: a downloadable Cactus Needle copilot for chat-driven
+    configuration and local chat providers (Ollama/llama.cpp/Cactus runtime); nothing is
+    downloaded unless the user chooses it.
 
 ## Non-goals
 
@@ -238,6 +241,48 @@ One static vanilla HTML/CSS/JS page (no build, no deps) served by the Worker at 
   overrides in KV only. `POST /v1/admin/reset-overrides` restores file/env defaults.
 - API behind it: all `/v1/admin/*` GET/PUT endpoints below. No secrets in responses.
 
+### Offline Copilot — optional Cactus Needle download
+
+Cactus Needle 3 is a small (8–29 MB) tool-calling / structured-extraction model, not a
+general chat model. It is used only as the Command Center's "Chat with your gateway"
+assistant: the user types "add two Groq keys", "add a custom endpoint", "classify
+untagged models"; Needle picks the admin tool and fills typed arguments; the gateway
+executes the admin API and renders a deterministic result. It never replaces chat
+completion models.
+
+- **Opt-in only, nothing bundled by default.** Settings tab shows "Offline Copilot:
+  Not installed" with a Download button, size, version, source URL and license. No
+  request is made until the user clicks Download.
+- **After download it works offline** (airplane mode): weights are cached in the
+  browser (Cache Storage / IndexedDB) for the webapp, or a file under the local data
+  dir (`gateway/.cache/cactus/`) for Node local server. A checksum is verified after
+  download; a failed/partial download resumes or falls back to online behavior.
+- **Runtime**: `@cactus-compute/needle` JS/WASM runtime in a browser Web Worker
+  (dashboard side, so it works on Workers deployments without loading Worker CPU) and
+  the same package in the local Node sidecar. If the runtime or weights are absent,
+  the chat panel is disabled with an "Install offline copilot" link; the rest of the
+  Command Center works unchanged.
+- **Model choice**: default smallest capable Needle 3 build (~29 MB); optional larger
+  Needle 3 / Needle 2 variants listed with size. Delete/Re-download button frees the
+  cache. Version and real download URL are pinned in config and recorded in state.
+- **Tool layer**: a typed allowlist mapping to existing admin APIs (keys add/remove,
+  provider enable/disable, base URL/tier set, custom endpoint add, classify/discover,
+  alias add, quota/state reset). Confidence gating: high confidence runs read-only /
+  additive tools; medium asks a Confirm/Cancel card; destructive or spend-affecting
+  actions (delete provider, enable paid, reset state, remove keys) always require an
+  explicit click and are never auto-executed.
+- **Offline chat** (separate from the copilot): a built-in `local` provider kind
+  pointing at Ollama / LM Studio / llama.cpp / Cactus local runtime, usable as a normal
+  routing target (for example a `local-first` alias when internet providers fail).
+  Users choose whether to install any local chat runtime/model; the gateway only
+  ships the adapter and a "Detect local runtimes" button.
+- **API**: `GET /v1/admin/copilot` (status, size, version, installed), `POST
+  /v1/admin/copilot/download`, `POST /v1/admin/copilot/remove`, `POST /v1/admin/copilot/chat`
+  (local Node fallback; browser worker path needs no server call for inference).
+- **Testing**: fake download server + checksum test; copilot tool selection tests
+  using a stub model; confirm-gate tests for destructive tools; offline-mode test with
+  network blocked after download.
+
 ### Classification (free vs paid)
 
 Order:
@@ -338,6 +383,7 @@ gateway/
 │   ├── core/adapters.js    # openai / anthropic / gemini request+SSE translation
 │   ├── core/http.js        # tiny helpers, auth, JSON responses
 │   ├── core/dashboard.js   # serves Command Center HTML/JS/CSS inline
+│   ├── core/copilot.js     # optional Needle download/cache + tool allowlist
 │   └── worker.js           # routes -> core
 ├── scripts/local-server.mjs (existing wrapper, enable .env writes)
 └── scripts/test-core.mjs   # fake-upstream tests for router/classification/API/UI
