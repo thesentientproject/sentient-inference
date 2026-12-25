@@ -4,6 +4,7 @@
  * workspace files and exec allowlist. No network or API keys required.
  */
 import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -92,6 +93,12 @@ ok('file_edit replaces text', edit.ok && (await fs.readFile(path.join(workspace,
 
 const listed = await runToolCall(runtime, 'file_list', { path: 'notes', recursive: true });
 ok('file_list shows entries', listed.ok && /hello\.txt/.test(listed.output), listed.output);
+
+const moved = await runToolCall(runtime, 'file_move', { from: 'notes/hello.txt', to: 'notes/moved.txt' });
+ok('file_move renames within workspace', moved.ok && (await fs.readFile(path.join(workspace, 'notes/moved.txt'), 'utf8')).includes('line2 edited') && !existsSync(path.join(workspace, 'notes/hello.txt')), moved.error || moved.output);
+
+const deleted = await runToolCall(runtime, 'file_delete', { path: 'notes/moved.txt' });
+ok('file_delete removes file', deleted.ok && !existsSync(path.join(workspace, 'notes/moved.txt')), deleted.error || deleted.output);
 
 const traversal = await runToolCall(runtime, 'file_read', { path: '../escape.txt' });
 ok('file_read blocks path traversal', !traversal.ok && /escapes|denied/i.test(traversal.error), traversal.error);
