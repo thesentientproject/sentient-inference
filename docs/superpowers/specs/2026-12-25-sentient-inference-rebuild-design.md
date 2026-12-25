@@ -405,6 +405,48 @@ that (free tiers, offline Termux), so we keep both modes over the same tool laye
 - **UI:** a mode switch in the chat panel ("Copilot · offline" / "Agent · uses model"),
   with Agent disabled and explained when no chat model is configured.
 
+### Agent mode reliability (why news/fetch agents return old or made-up answers)
+
+Hermes' agent works best not because of a magic model but because its loop, prompts
+and web tools remove the common failure modes. Our Agent mode adopts the same rules:
+
+1. **Prompt forces grounding.** Inject the current date/time/timezone in the system
+   prompt (refreshed when a session crosses midnight). Include execution discipline:
+   "NEVER answer current facts, news, weather, versions from memory — use web_search";
+   "if a tool returns empty/partial results, retry with a broader or different query";
+   "keep calling tools until verified"; "act on obvious intent instead of asking"; and
+   "you do have web tools" (prevents "I cannot browse" refusals). Long sessions get an
+   "as of" date on context rebuild.
+2. **Two tools, not one.** `web_search(query, freshness?, limit?)` returns ranked
+   title/URL/date/snippet; `web_fetch(url)` returns clean extracted markdown (not raw
+   HTML) with a ~15k-char budget (head+tail + `[TRUNCATED]` footer, full text saved to
+   disk), 120s timeout. Each tool description says exactly when to use it.
+3. **Freshness is explicit.** Search backend supports `freshness=day|week|month|year`
+   and/or news vertical where available (Brave/Tavily/Exa/SearXNG/DDGS via
+   `web_search_plus` style adapter); results carry published dates and retrievedAt.
+   Result cache TTL is short (60–300s) for news/recency queries, never 20 min, and is
+   bypassed for "latest/breaking/today" queries. If a backend ignores freshness, the
+   tool response says `freshness.applied: false` instead of silently returning old news.
+   Agent prompt: if results are older than the requested window, say so or refine; never
+   present them as current.
+4. **Correct tool loop.** Strict OpenAI message sequence (`assistant.tool_calls` ->
+   `role: tool` entries with matching `tool_call_id` in original order; parallel results
+   re-inserted in call order); tool failures returned to the model as JSON error strings
+   (never silently dropped); only advertise tools that are actually configured
+   (no dangling tools, no "tool not found" refusals); timeouts/retries bounded; every
+   tool call + result visible in the transcript/activity log.
+5. **One model per agent run, tested for tool use.** Free-tier rotation can change
+   models between steps or pick one that cannot tool-call well. Agent mode uses a
+   sticky model per session chosen from catalog entries flagged `tools: true` and
+   `agent_score` (from our eval suite), with provider failover only on hard errors.
+6. **Clarify instead of guessing.** A `clarify(question, options?)` tool renders quick
+   buttons; used only when intent is truly ambiguous; obvious requests execute
+   immediately.
+7. **Evals, not vibes.** Fixed test set (fresh news, weather, prices, versions, a web
+   page fetch, ambiguous requests) scores each candidate model/backend on: tool-call
+   rate, citation URL validity, result freshness, hallucinated-current-facts rate,
+   refusal rate, latency. Results feed `agent_score`; regressions block changes.
+
 ### Classification (free vs paid)
 
 Order:
