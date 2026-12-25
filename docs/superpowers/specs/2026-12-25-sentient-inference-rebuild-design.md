@@ -634,6 +634,51 @@ the language that fits best; no duplicated routing logic:
 - Existing `scripts/setup.mjs --check --smoke` updated to new module list.
 - Manual `npm run serve` + curl + dashboard smoke checks against fake upstream.
 
+### Audit of the current gateway (what it already has vs what is missing)
+
+The deployed old gateway is not missing agent code entirely; `src/agent.js` and
+`src/websearch.js` already contain a working skeleton, <code>POST /v1/agent/run</code>,
+<code>runGatewayAgentLoop</code> (correct <code>assistant.tool_calls</code> ->
+<code>role: tool</code> flow, max 6 steps, tool traces/checkpoints), a <code>websearch</code>
+and <code>web_fetch</code> built-in tool, and a UTC date line in the prompt. The gaps
+that explain stale/hallucinated news answers:
+
+- **Search sources are wrong for news and fragile.** Keyless only: DuckDuckGo instant
+  answer + Lite scraping, Bing HTML scraping, GitHub repository search, and SearXNG
+  (env or discovered public instances). No Tavily/Brave/Exa/Perplexity/Serper; no
+  search env keys in `.env.example`.
+- **No freshness metadata or filter.** `webSearch` returns only
+  `{title, url, snippet, source}` (no published date, no `retrievedAt`, no
+  `freshness`/`time_range`/news vertical); ranking is BM25 over snippets. Stale pages
+  can outrank fresh ones and the model cannot see dates.
+- **Date line is date-only UTC at run start.** `Current date: YYYY-MM-DD`; no time or
+  timezone, not refreshed across long runs; resumed checkpoints keep the old prompt.
+- **No grounding gate.** If the model answers current-events text-only without calling
+  `websearch`, the loop accepts it. No mandatory-tool retry/check.
+- **Citations are stripped by default.** `conciseReply` removes Sources/References
+  sections unless the user asks, and the prompt says not to append source links —
+  opposite of Hermes' verifiable answers.
+- **Model can change mid-run.** Each step routes through the `agent` group; sticky pin
+  is per session when healthy, but there is no per-run model lock, tool-capability flag
+  or agent eval score; the router only skips a known non-tool model after an explicit
+  unsupported error.
+- **Extraction is weak on modern pages.** Render offload / Crawl4AI / Jina only when
+  configured (no default Jina URL); raw HTTP fallback strips tags into 10k chars (no
+  head+tail, no saved full text), so JS-heavy news pages fail or return nav junk.
+- **Cloudflare budgets.** Many keyless backends × query variants run per search, plus
+  extraction fallbacks and provider retries; free-plan Worker subrequest limits can be
+  consumed silently, yielding empty results that the model papers over.
+- **No clarify tool** inside the loop (separate `/v1/agent/plan` only); **no agent
+  evals** measuring tool-call rate, freshness, citation validity, hallucination,
+  refusal.
+
+Fix list: keyed search provider with freshness/news param + dated results; date+time+
+timezone refreshed on context rebuild; mandatory search check for current-facts
+questions and retry with forced `tool_choice`; keep source URLs; sticky model per run
+plus tool-capability/agent evals; clean markdown extraction with head+tail budget;
+subrequest budget per run; clarify tool. The rebuild keeps a small Agent mode with
+these rules; the old 2,200-line agent/SOUL/pipeline machinery is still dropped.
+
 ### Migration / rollout
 
 - Build on branch in the cloned repo; do not deploy or push until approval.
