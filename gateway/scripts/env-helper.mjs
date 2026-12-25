@@ -194,7 +194,7 @@ const CONFIG_ENV_NAMES = [
   'PROBE_TTL_MS'
 ];
 
-export function collectProviderEnvNames(rootDir) {
+export function collectProviderEnvNames(rootDir, extraDotenv = null) {
   const names = new Set(CONFIG_ENV_NAMES);
   const addCustomEnvs = raw => {
     if (!raw) return;
@@ -223,6 +223,7 @@ export function collectProviderEnvNames(rootDir) {
     }
   } catch {}
   addCustomEnvs(process.env.CUSTOM_PROVIDERS_JSON);
+  if (extraDotenv && extraDotenv.CUSTOM_PROVIDERS_JSON) addCustomEnvs(extraDotenv.CUSTOM_PROVIDERS_JSON);
   try {
     const dotenv = loadDotEnvFile(path.join(rootDir, '.env'));
     addCustomEnvs(dotenv.CUSTOM_PROVIDERS_JSON);
@@ -265,7 +266,7 @@ export function buildWorkerEnv(secrets) {
     if (value !== undefined && String(value).trim() !== '') raw[key] = value;
   }
   const rootDir = secrets.rootDir || process.cwd();
-  const names = collectProviderEnvNames(rootDir);
+  const names = collectProviderEnvNames(rootDir, secrets.dotenv || {});
   const sources = [...names];
   for (const name of names) {
     for (const key of Object.keys(raw)) {

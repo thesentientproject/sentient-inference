@@ -65,7 +65,9 @@ function loadKnownSecrets() {
       } else {
         for (const line of readFileSync(f, 'utf-8').split('\n')) {
           const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.+?)\s*$/);
-          if (m && m[2] && !m[2].startsWith('#')) add(m[2]);
+          // Only credential-like env values; flags like CF_WORKER_NAME=ai-gateway
+          // or PROBE_TTL_MS=86400000 are public config and would false-positive.
+          if (m && m[2] && !m[2].startsWith('#') && /(KEY|TOKEN|SECRET|PASSWORD|EMAIL|ACCOUNT_ID|DATABASE_ID|NAMESPACE_ID)/i.test(m[1])) add(m[2]);
         }
       }
     } catch {}

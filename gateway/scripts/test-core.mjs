@@ -865,6 +865,28 @@ async function testConfigFileSync() {
   }
   const seedFile = fs.readFileSync(path.join(root, 'src', 'core', 'providers-seed.js'), 'utf8');
   includes(seedFile, 'export const PROVIDERS_SEED', 'providers-seed module generated');
+
+  // Single-file .env.example has a plug slot for every seeded provider credential group.
+  const envExample = fs.readFileSync(path.join(root, '.env.example'), 'utf8');
+  const envNames = new Set();
+  for (const provider of providers.providers) {
+    for (const group of provider.groups || []) {
+      if (group.env) {
+        envNames.add(group.env);
+        ok(envExample.includes(`\n${group.env}=\n`), `.env.example slot ${group.env}`);
+      }
+    }
+    if (provider.baseUrlEnv) includes(envExample, provider.baseUrlEnv, `.env.example base URL hint ${provider.baseUrlEnv}`);
+  }
+  includes(envExample, 'GATEWAY_TOKEN=', '.env.example gateway token slot');
+  includes(envExample, 'CUSTOM_PROVIDERS_JSON=', '.env.example custom provider slot');
+  const { collectProviderEnvNames, buildWorkerEnv } = await import('./env-helper.mjs');
+  const collected = collectProviderEnvNames(root);
+  for (const name of envNames) ok(collected.has(name), `deploy env collection includes ${name}`);
+  const fakeDotenv = { GATEWAY_TOKEN: 'tok_test', GROQ_KEYS: 'k1,k2', CUSTOM_PROVIDERS_JSON: '[{"id":"local","groups":[{"name":"free","env":"LOCAL_PLUG_KEYS"}]}]', LOCAL_PLUG_KEYS: 'lp1' };
+  const built = buildWorkerEnv({ gatewayToken: 'tok_test', dotenv: fakeDotenv, rootDir: root, providers: {}, cloudflare: {} });
+  eq(built.GROQ_KEYS, 'k1,k2', 'deploy sync uses .env provider keys');
+  eq(built.LOCAL_PLUG_KEYS, 'lp1', 'deploy sync uses .env custom provider keys');
 }
 
 const tests = [

@@ -120,6 +120,7 @@ Ready-to-copy, secret-free templates live in [`config/`](config/) (canonical gat
 
 - `config/.env.example` — environment variables mirror, with placeholders only (canonical: `gateway/.env.example`)
 - `config/wrangler.toml.example` — Cloudflare Workers bindings (KV)
+- `gateway/.env.example` — single environment file with a plug slot for every provider credential group (generated from `providers.json`)
 - `gateway/openapi.json` — OpenAPI 3.1 description of the gateway HTTP API (also served at `/openapi.json`)
 - `config/render.yaml.example` — Render Blueprint running the gateway directly (`rootDir: gateway`; repo root also ships a ready `render.yaml`)
 - `config/docker-compose.yml` — self-hosted Docker stack (builds `../gateway`; canonical: `gateway/docker-compose.yml`)

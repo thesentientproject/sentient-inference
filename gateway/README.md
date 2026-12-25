@@ -24,16 +24,24 @@ npm run serve      # http://127.0.0.1:8787/
 
 Open `http://127.0.0.1:8787/`, log in with `GATEWAY_TOKEN` from `gateway/.env`, then add provider keys or a custom endpoint in the Command Center. Local key saves are written back to `gateway/.env` and hot-reloaded.
 
-Fill in provider keys in `.env` (comma-separated, or JSON arrays; stack more with `_2`, `_3`, ...):
+One file is all you need: `gateway/.env` (created from `.env.example` by `npm run setup`). Every seeded provider has a ready-made plug line in it — paste comma-separated keys (or JSON arrays) into the slots you use, and stack extra keys with `_2`, `_3`, ...:
 
 ```env
 GATEWAY_TOKEN=gw_...
 GROQ_KEYS=key1,key2
+GROQ_KEYS_2=key3
 GEMINI_KEYS=key1
+GEMINI_PAID_KEYS=key2
 OPENROUTER_KEYS=key1
+ANTHROPIC_KEYS=key1
 ```
 
-Provider ids, base URLs and group env names are listed in `gateway/providers.json`. See `.env.example` for all settings.
+`gateway/.env.example` is generated from `gateway/providers.json` and contains a slot for every credential group (currently 49 providers, 95 key slots plus keyless Pollinations), comments for each provider's base URL override, and a `CUSTOM_PROVIDERS_JSON` slot for arbitrary OpenAI/Anthropic/Gemini-compatible endpoints. Fill only the plugs you have keys for — no code changes needed.
+
+- Local/Node/Termux: `npm run serve` reads `gateway/.env`.
+- Docker: `docker compose up -d --build` passes `gateway/.env` into the container.
+- Cloudflare Workers: `npm run deploy:cf` reads `gateway/.env` and syncs all filled provider slots as Worker secrets automatically.
+- Render: paste the same env lines into the Render service environment (the free filesystem is ephemeral, so `.env` is not persisted there).
 
 ## API
 
