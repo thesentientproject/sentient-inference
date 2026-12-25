@@ -329,6 +329,47 @@ User:  and remove the first one
 UI:    resolves "the first one" to the last shown key list -> Confirm: Remove key …aaa? [Remove] [Cancel]
 ```
 
+### Local tools (Termux) — web search, files, and how Needle calls them
+
+In a local deployment (Termux/Node) the copilot can also drive local tools through the
+same chat panel: **web search**, **fetch page**, and **file read/write** inside a
+configured workspace. Needle only picks the tool and fills the arguments; the local
+server validates and executes; the UI shows a confirm/result card.
+
+| Tool | What it does | Default gate |
+|---|---|---|
+| `web_search` | Query a configured search backend (Tavily/Brave/SearXNG/DuckDuckGo HTML); returns title/url/snippet list | read-only, auto-runs; disabled offline |
+| `web_fetch` | Fetch one result URL, extract readable text (size-capped) | read-only; private-IP URLs blocked unless `ALLOW_LOCAL_FETCH=1` |
+| `file_list` | List files under the allowed workspace roots | read-only |
+| `file_read` | Read a text file under allowed roots (size-capped) | read-only; `.env`, key stores and secret-looking paths always denied |
+| `file_write` | Create/overwrite a text file under allowed roots | requires Confirm click (shows path + preview); backs up overwritten files |
+| `file_delete` | Delete a file under allowed roots | always Confirm; no directory recursion by default |
+
+- **Workspace boundary**: allowed roots default to `~/sentient-workspace` (plus optional
+  `COPILOT_WORKSPACE_ROOTS`), resolved with `realpath` and symlink checks; `..` escapes
+  and writes outside roots are rejected. Per-file size cap and total quota; binary files
+  refused. The gateway `.env` and credential files are never readable through tools.
+- **Search backend**: configured by env (`SEARCH_PROVIDER`, `SEARCH_API_KEY`, or
+  `SEARXNG_URL`); Termux needs internet for search/fetch, while file tools and the
+  Needle model itself stay fully offline. If no search provider key is set, the search
+  tool is shown as disabled with a "Configure search" link rather than failing silently.
+- **Chains are bounded recipes, not an agent loop.** Needle is not a reasoning model, so
+  multi-step operations are explicit recipes shown before running: e.g. "search the web
+  and save the top result's text to `notes/x.md`" = `web_search` → pick result (user
+  chooses if not obvious) → `web_fetch` → `file_write` confirm. Writing a *summary* of
+  search results needs an optional configured chat model (or local provider); without
+  one, the tool saves raw extracted text or deterministic snippets, labeled as such.
+- **Safety**: every tool call is logged in the dashboard activity log (tool, args, result
+  status, timestamp; search queries and file paths, never secrets). Per-tool enable/
+  disable in Settings → Local Tools. Shell/command execution is intentionally **not** a
+  copilot tool; if ever added it must be a separate opt-in with a command allowlist and
+  Confirm on every run. In Cloudflare/cloud mode these local tools are absent (Workers
+  has no filesystem); web search can still be exposed as a server-side tool if
+  configured. The optional online chat model uses the same tool allowlist and gates.
+- **API**: `GET/PUT /v1/admin/tools` (enable/disable, workspace roots, search backend
+  status), `POST /v1/admin/tools/run` (validated execution used by the dashboard and
+  local copilot), `GET /v1/admin/tools/activity` (recent audit log).
+
 ### Classification (free vs paid)
 
 Order:
@@ -430,6 +471,7 @@ gateway/
 │   ├── core/http.js        # tiny helpers, auth, JSON responses
 │   ├── core/dashboard.js   # serves Command Center HTML/JS/CSS inline
 │   ├── core/copilot.js     # optional Needle download/cache + tool allowlist
+│   ├── core/tools.js       # local tools: web_search/web_fetch/file_* + audit log
 │   └── worker.js           # routes -> core
 ├── scripts/local-server.mjs (existing wrapper, enable .env writes)
 └── scripts/test-core.mjs   # fake-upstream tests for router/classification/API/UI
