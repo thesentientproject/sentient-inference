@@ -11,6 +11,7 @@
  */
 import { constantTimeEqual } from './http.js';
 import { runAgentLoop } from './agent.js';
+import { handleDoctorMessage } from './doctor-bot.js';
 
 const MAX_TEXT = 4000;
 
@@ -233,6 +234,21 @@ export async function handleChannelMessage({
   if (!normalized.ok) return badRequest(normalized.error, 'invalid_payload');
   const canonical = normalized.canonical;
   if (!canonical.message.text.trim()) return ok({ ignored: true, reason: 'empty_text' });
+
+  if (env.UPDATE_REPO) {
+    const doctor = await handleDoctorMessage({
+      text: canonical.message.text,
+      channel,
+      peer: canonical.peer,
+      sender: canonical.sender,
+      env,
+      store,
+      kv: env.GATEWAY_KV,
+      fetchImpl,
+      now
+    });
+    if (doctor) return ok({ channel, peer: canonical.peer.id, reply: doctor.reply, mode: 'doctor', approvalId: doctor.approvalId });
+  }
 
   const prior = await loadSession(store, canonical);
   const messages = [

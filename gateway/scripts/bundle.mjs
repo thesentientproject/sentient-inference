@@ -29,6 +29,9 @@ const MODULES = [
   'core/agent-tools.js',
   'core/agent.js',
   'core/channels.js',
+  'core/update-check.js',
+  'core/update-apply.js',
+  'core/doctor-bot.js',
   'command-center-html.js',
   'openapi-json.js',
   'worker.js'

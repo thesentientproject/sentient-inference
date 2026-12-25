@@ -12,13 +12,14 @@
     "bundle": "node scripts/bundle.mjs",
     "deploy:cf": "node scripts/deploy-cf.mjs",
     "prepare": "node scripts/prepare-github.mjs",
-    "test": "node scripts/test-core.mjs && node scripts/test-agent.mjs && node scripts/test-channels.mjs",
-    "test:unit": "node scripts/test-core.mjs && node scripts/test-agent.mjs && node scripts/test-channels.mjs",
+    "test": "node scripts/test-core.mjs && node scripts/test-agent.mjs && node scripts/test-channels.mjs && node scripts/test-update.mjs",
+    "test:unit": "node scripts/test-core.mjs && node scripts/test-agent.mjs && node scripts/test-channels.mjs && node scripts/test-update.mjs",
     "sync-providers": "node scripts/sync-providers.mjs",
     "sync-command-center": "node scripts/sync-command-center.mjs",
     "sync-openapi": "node scripts/sync-openapi.mjs",
     "test:agent": "node scripts/test-agent.mjs",
-    "test:channel": "node scripts/test-channels.mjs"
+    "test:channel": "node scripts/test-channels.mjs",
+    "test:update": "node scripts/test-update.mjs"
   },
   "engines": {
     "node": ">=18.0.0"

@@ -147,6 +147,30 @@ Copy a template, fill in your own values, and keep the filled file out of git. P
 
 ---
 
+## Self-updates
+
+The separate companion repository publishes GitHub Releases containing
+`update-manifest.json`, platform artifacts, and SHA-256 checksums. This repo
+provides the checker, doctor bot, CLI, and self-hosted apply/rollback engine:
+
+- Doctor bot (chat; Telegram first, plus the read-only `web/update-panel.js`
+  reference panel): `/doctor`, `/update`, `/update approve <id>`, `/update ignore
+  <id>`. Admin-only; approvals are single-use, 15-minute, bound to the admin/chat.
+- Apply is off by default and only for the local Node runtime
+  (`UPDATE_APPLY=1`, `UPDATE_TARGET`, restart/health commands). Cloudflare Workers
+  get a deploy workflow, not a runtime swap. Android and web updates require
+  user-confirmed installs/reloads.
+- `node tools/update-check.mjs --repo owner/companion --platform android
+  --arch arm64 --current 1.0.0 --json --download` checks any platform and
+  verifies a download.
+- Manifest schema, workflow template, configuration, and limits:
+  `docs/ops/companion-update.md`.
+
+No update is applied by a check. This is not a parity or security-equivalence
+claim for Hermes, OpenClaw, or other frameworks.
+
+---
+
 ## Related repositories
 
 In order:

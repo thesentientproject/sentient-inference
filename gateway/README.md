@@ -174,6 +174,7 @@ Core layout:
 - Quota counters are best-effort per isolate and reset with the usage window; upstream rate-limit headers are authoritative. Hard spend caps belong on the provider side.
 - API keys are sent upstream of course; responses and admin APIs mask secrets, and the Command Center never stores the admin token in `localStorage`.
 - The single `GATEWAY_TOKEN` guards both client endpoints and admin APIs in this version. Provider OAuth and multi-user keys are future phases.
+- Self-updates use GitHub Releases in a companion repo. The doctor bot is admin-gated and single-use approvals; in-process apply/rollback is Node-only (`UPDATE_APPLY=1`, `UPDATE_TARGET`, restart/health commands). Workers deploy through CI/CD, and Android/web updates are user-confirmed. See `../docs/ops/companion-update.md`.
 
 ## License
 

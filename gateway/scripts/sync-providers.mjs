@@ -104,6 +104,31 @@ SLACK_BOT_TOKEN=
 DISCORD_CHANNEL_SECRET=
 WEBHOOK_CHANNEL_SECRET=
 
+# ─── Update checks / doctor bot ───
+# GitHub repo (owner/repo) that publishes update-manifest.json + platform artifacts.
+UPDATE_REPO=
+# Optional fine-grained token with contents:read for a private repo (server-side only).
+UPDATE_TOKEN=
+# Platform/arch the doctor bot checks for this backend (add a "gateway" platform to manifests if needed).
+UPDATE_PLATFORM=android
+UPDATE_ARCH=arm64
+# Comma-separated Telegram chat IDs / Discord user IDs / Slack user IDs allowed to run /doctor and /update.
+UPDATE_ADMIN_CHATS=
+# Cache the GitHub check for N seconds.
+UPDATE_CACHE_TTL_MS=60000
+# Enable in-process apply for the local Node runtime (default off; Workers never apply).
+UPDATE_APPLY=0
+# Install path (file or directory) that /update approve swaps.
+UPDATE_TARGET=
+# Backup directory (default: <target parent>/backups).
+UPDATE_BACKUP_DIR=
+# Command run after swap/rollback, e.g. "systemctl restart sentient-gateway".
+UPDATE_RESTART_CMD=
+# Health URL checked after restart.
+UPDATE_HEALTH_URL=http://127.0.0.1:8787/health
+# Optional shared token required by direct updater calls (the chat bot gates on UPDATE_ADMIN_CHATS).
+UPDATE_ADMIN_TOKEN=
+
 # ─── Custom providers (optional) ───
 # JSON array of custom providers merged at boot. Any env names referenced in
 # groups are read from this same .env file:

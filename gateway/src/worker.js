@@ -21,12 +21,15 @@ import { anthropicToOpenAIRequest } from './core/adapters.js';
 import { AGENT_TOOL_NAMES } from './core/agent-tools.js';
 import { agentSse, runAgentLoop } from './core/agent.js';
 import { handleChannelMessage } from './core/channels.js';
+import { checkForUpdate } from './core/update-check.js';
 import { availableKeys, getGroupRuntime, groupQuotaRemaining, keySummary, resetRuntimeState } from './core/keys.js';
 import { clearGroupKeys, isLocalMode, saveEnvSecret, saveGroupKeys, clearEnvSecret } from './core/keystore.js';
 import { renderCommandCenterHTML } from './command-center-html.js';
 import { OPENAPI_SPEC } from './openapi-json.js';
 
 const VERSION = '3.0.0';
+
+const updateCache = new Map();
 
 function baseHeaders(extra = {}) {
   return {
@@ -765,6 +768,40 @@ async function handleRequest(request, env, url, path, method) {
     return result;
   }
 
+  if (method === 'GET' && path === '/v1/update/check') {
+    const query = new URL(request.url).searchParams;
+    const repo = String(env.UPDATE_REPO || '');
+    if (!repo) return errorResponse(503, 'Update check is not configured', 'update_check_unconfigured');
+    try {
+      const status = await checkForUpdate({
+        repo,
+        currentVersion: query.get('current') || '0.0.0',
+        platform: query.get('platform') || '',
+        arch: query.get('arch') || 'any',
+        token: env.UPDATE_TOKEN,
+        fetchImpl: fetch,
+        now: Date.now(),
+        cache: updateCache,
+        cacheTtlMs: Number(env.UPDATE_CACHE_TTL_MS) || 60000
+      });
+      return jsonResponse({
+        currentVersion: status.currentVersion,
+        latestVersion: status.latestVersion,
+        updateAvailable: status.updateAvailable,
+        required: Boolean(status.required),
+        reason: status.reason,
+        platform: status.platform,
+        arch: status.arch,
+        url: status.url,
+        sha256: status.sha256,
+        notes: status.notes,
+        releasedAt: status.releasedAt
+      }, 200);
+    } catch (err) {
+      return errorResponse(502, err.message || 'Update check failed', 'update_check_failed');
+    }
+  }
+
   return errorResponse(404, 'Not found', 'not_found');
 }
 
@@ -778,6 +815,7 @@ export default {
     if (method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: { ...baseHeaders(), ...cors } });
     }
+    env.GATEWAY_VERSION = env.GATEWAY_VERSION || VERSION;
     try {
       const response = await handleRequest(request, env, url, path, method);
       return applyHeaders(response, { ...baseHeaders(), ...cors });

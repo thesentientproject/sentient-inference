@@ -11,6 +11,7 @@ import worker from '../src/worker.js';
 import { loadSecrets, buildWorkerEnv, loadDotEnvFile, updateDotEnvFile, collectProviderEnvNames } from './env-helper.mjs';
 import { createLocalKV } from './local-kv.mjs';
 import { createLocalToolRuntime } from '../src/core/agent-local-runtime.js';
+import { registerNodeUpdater } from './node-updater.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -83,6 +84,24 @@ env.__writeEnv = async (name, value) => {
   else env[name] = '';
   updateDotEnvFile(dotenvPath, { [name]: text });
 };
+
+// In-process apply for the local Node runtime. Workers never register an
+// updater, so their /update approve reports "Apply is not enabled".
+if (process.env.UPDATE_APPLY === '1') {
+  try {
+    registerNodeUpdater({
+      kv: env.GATEWAY_KV,
+      target: process.env.UPDATE_TARGET,
+      backupDir: process.env.UPDATE_BACKUP_DIR,
+      restartCmd: process.env.UPDATE_RESTART_CMD,
+      healthUrl: process.env.UPDATE_HEALTH_URL,
+      adminToken: process.env.UPDATE_ADMIN_TOKEN
+    });
+    console.log(`[update] in-process apply enabled (target: ${process.env.UPDATE_TARGET || 'not set'})`);
+  } catch (err) {
+    console.error(`[update] apply disabled: ${err.message}`);
+  }
+}
 
 const ctx = {
   waitUntil(promise) {

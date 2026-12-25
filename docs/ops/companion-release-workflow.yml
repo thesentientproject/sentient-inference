@@ -1,0 +1,83 @@
+# Companion release workflow (separate companion repo)
+# Copy to .github/workflows/companion-release.yml in the repository that publishes
+# Android/web/gateway releases. It builds placeholders, creates
+# dist/update-manifest.json, generates checksums, and publishes a GitHub Release
+# with the manifest as an asset.
+#
+# Replace the build commands and artifact names for your toolchain. The manifest
+# must contain the same `repo` and `tag` as the release; the gateway validates
+# both before applying.
+
+name: companion-release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build platforms
+        run: |
+          # Replace with your real builds.
+          # Android: ./gradlew :app:bundleRelease (then copy app-release.aab/apk)
+          # Web:     pnpm --filter web build
+          # Gateway: npm pack --pack-destination dist (or package your service)
+          mkdir -p dist
+          echo "android artifact" > dist/app-release.apk
+          echo "web artifact" > dist/web.tar.gz
+          echo "gateway artifact" > dist/gateway.tar.gz
+
+      - name: Write update manifest
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const crypto = require('node:crypto');
+          const path = require('node:path');
+
+          const tag = process.env.GITHUB_REF_NAME;
+          const version = tag.replace(/^v/, '');
+          const sha = file => crypto.createHash('sha256').update(fs.readFileSync(path.join('dist', file))).digest('hex');
+          const url = file => `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${tag}/${file}`;
+
+          const manifest = {
+            schemaVersion: 1,
+            repo: process.env.GITHUB_REPOSITORY,
+            tag,
+            publishedAt: new Date().toISOString(),
+            minVersion: '1.0.0',
+            platforms: [
+              { id: 'android', arch: 'arm64', version, url: url('app-release.apk'), sha256: sha('app-release.apk'), size: fs.statSync(path.join('dist', 'app-release.apk')).size, notes: 'Android direct APK' },
+              { id: 'web', arch: 'any', version, url: url('web.tar.gz'), sha256: sha('web.tar.gz'), size: fs.statSync(path.join('dist', 'web.tar.gz')).size, notes: 'Static web build' },
+              { id: 'gateway', arch: 'any', version, url: url('gateway.tar.gz'), sha256: sha('gateway.tar.gz'), size: fs.statSync(path.join('dist', 'gateway.tar.gz')).size, notes: 'Self-hosted gateway' }
+            ]
+          };
+
+          fs.writeFileSync(path.join('dist', 'update-manifest.json'), JSON.stringify(manifest, null, 2));
+          NODE
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            --verify-tag
+
+# Notes:
+# - gh is available on GitHub-hosted runners; the token needs contents: write.
+# - Do not publish a release whose manifest repo/tag does not match the release;
+#   the checker rejects it.
+# - Prereleases are skipped by default. Publish stable tags for normal updates.
+# - Keep the manifest and artifacts in the same release so checksums cannot be
+#   swapped independently.

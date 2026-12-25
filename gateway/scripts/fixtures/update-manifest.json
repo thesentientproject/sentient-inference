@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "repo": "example/companion",
+  "tag": "v1.2.0",
+  "publishedAt": "2026-12-25T00:00:00Z",
+  "minVersion": "1.1.0",
+  "platforms": [
+    {
+      "id": "android",
+      "arch": "arm64",
+      "version": "1.2.0",
+      "url": "https://github.com/example/companion/releases/download/v1.2.0/app-release.apk",
+      "sha256": "86782e90fe27fcb7594d192c90fbed06b5330fdedf227a540ec88abd3a59afac",
+      "size": 12345,
+      "notes": "Fixed session restore and added file tools."
+    },
+    {
+      "id": "web",
+      "arch": "any",
+      "version": "1.2.0",
+      "url": "https://github.com/example/companion/releases/download/v1.2.0/web.tar.gz",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "size": 67890,
+      "notes": "Static web build."
+    }
+  ]
+}
