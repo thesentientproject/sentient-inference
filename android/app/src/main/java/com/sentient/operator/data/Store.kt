@@ -32,7 +32,8 @@ class Store(context: Context) {
             }.getOrDefault(Personality.NEUTRAL),
             streaming = prefs.getBoolean(KEY_STREAMING, defaults.streaming),
             useMemory = prefs.getBoolean(KEY_USE_MEMORY, defaults.useMemory),
-            speakReplies = prefs.getBoolean(KEY_SPEAK_REPLIES, defaults.speakReplies)
+            speakReplies = prefs.getBoolean(KEY_SPEAK_REPLIES, defaults.speakReplies),
+            agentic = prefs.getBoolean(KEY_AGENTIC, defaults.agentic)
         )
     }
 
@@ -49,6 +50,7 @@ class Store(context: Context) {
             .putBoolean(KEY_STREAMING, settings.streaming)
             .putBoolean(KEY_USE_MEMORY, settings.useMemory)
             .putBoolean(KEY_SPEAK_REPLIES, settings.speakReplies)
+            .putBoolean(KEY_AGENTIC, settings.agentic)
             .apply()
         saveProviders(settings.providers)
     }
@@ -91,7 +93,8 @@ class Store(context: Context) {
                     role = json.optString("role", "user"),
                     content = content,
                     createdAt = json.optLong("createdAt", 0L),
-                    error = json.optBoolean("error", false)
+                    error = json.optBoolean("error", false),
+                    toolTrace = readToolTrace(json.optJSONArray("toolTrace"))
                 )
             }
         }.getOrDefault(emptyList())
@@ -106,9 +109,37 @@ class Store(context: Context) {
                     .put("content", message.content)
                     .put("createdAt", message.createdAt)
                     .put("error", message.error)
+                    .put("toolTrace", writeToolTrace(message.toolTrace))
             )
         }
         prefs.edit().putString(KEY_MESSAGES, array.toString()).apply()
+    }
+
+    private fun writeToolTrace(traces: List<ToolTrace>): org.json.JSONArray {
+        val array = org.json.JSONArray()
+        traces.forEach { t ->
+            array.put(
+                org.json.JSONObject()
+                    .put("tool", t.tool)
+                    .put("durationMs", t.durationMs ?: org.json.JSONObject.NULL)
+                    .put("ok", t.ok)
+            )
+        }
+        return array
+    }
+
+    private fun readToolTrace(arr: org.json.JSONArray?): List<ToolTrace> {
+        if (arr == null) return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONObject(i)?.let { json ->
+                val duration = json.optLong("durationMs", -1L)
+                ToolTrace(
+                    tool = json.optString("tool").orEmpty(),
+                    durationMs = duration.takeIf { it >= 0 },
+                    ok = json.optBoolean("ok", true)
+                )
+            }
+        }
     }
 
     // ------------------------------------------------------------------ memory
@@ -259,6 +290,7 @@ class Store(context: Context) {
         const val KEY_STREAMING = "streaming"
         const val KEY_USE_MEMORY = "use_memory"
         const val KEY_SPEAK_REPLIES = "speak_replies"
+        const val KEY_AGENTIC = "agentic"
         const val KEY_PROVIDERS = "providers"
         const val KEY_MESSAGES = "messages"
         const val KEY_MEMORY = "memory"

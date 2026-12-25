@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Wrench
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -73,6 +74,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.sentient.operator.data.ChatMessage
 import com.sentient.operator.data.PickedImage
+import com.sentient.operator.data.Protocol
+import com.sentient.operator.data.ToolTrace
 import com.sentient.operator.ui.AppViewModel
 import com.sentient.operator.ui.components.formatClock
 import com.sentient.operator.ui.components.readPickedImage
@@ -209,6 +212,7 @@ fun ChatScreen(
                 MessageBubble(
                     message = message,
                     streaming = vm.isStreaming && index == vm.messages.lastIndex,
+                    toolTrace = message.toolTrace,
                     onCopy = {
                         clipboard.setText(AnnotatedString(message.content))
                         vm.showMessage("Copied")
@@ -242,6 +246,19 @@ fun ChatScreen(
                             Icon(Icons.Filled.Hub, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
                     )
+                    if (vm.activeProvider().protocol == Protocol.GATEWAY) {
+                        AssistChip(
+                            onClick = { vm.setAgentic(!vm.agentic) },
+                            label = { Text(if (vm.agentic) "Agent on" else "Agent off", maxLines = 1) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Filled.Wrench,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
+                    }
                     Box {
                         AssistChip(
                             onClick = { modelMenu = true },
@@ -418,6 +435,7 @@ private fun GreetingPanel(
 private fun MessageBubble(
     message: ChatMessage,
     streaming: Boolean,
+    toolTrace: List<ToolTrace> = emptyList(),
     onCopy: () -> Unit
 ) {
     val isUser = message.role == "user"
@@ -492,6 +510,25 @@ private fun MessageBubble(
                                 )
                             }
                         }
+                    }
+                }
+                if (!isUser && toolTrace.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.Wrench,
+                            contentDescription = null,
+                            modifier = Modifier.size(12.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = toolTrace.joinToString(" · ") { t ->
+                                "${t.tool}${t.durationMs?.let { " $it ms" } ?: ""}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                        )
                     }
                 }
             }

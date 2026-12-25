@@ -3,6 +3,7 @@ package com.sentient.operator.network
 import com.sentient.operator.data.ChatMessage
 import com.sentient.operator.data.Protocol
 import com.sentient.operator.data.ProviderConfig
+import com.sentient.operator.data.ToolTrace
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -25,6 +26,13 @@ data class ResolvedProvider(
     val baseUrl: String,
     val apiKey: String,
     val model: String
+)
+
+data class AgentRunResult(
+    val reply: String = "",
+    val model: String = "",
+    val steps: Int = 0,
+    val toolTrace: List<ToolTrace> = emptyList()
 )
 
 /**
@@ -142,6 +150,63 @@ class ChatClient {
                 "${resolved.provider.name} answered · ${models.size} models"
             }
         }
+
+    // ------------------------------------------------------------ agent run
+
+    suspend fun runAgent(
+        resolved: ResolvedProvider,
+        messages: List<ChatMessage>,
+        maxSteps: Int
+    ): AgentRunResult = withContext(Dispatchers.IO) {
+        val provider = resolved.provider
+        if (provider.protocol != Protocol.GATEWAY) {
+            throw IOException("Agent mode requires the Sentient Gateway protocol")
+        }
+        val base = resolved.baseUrl.trim().trimEnd('/')
+        val url = joinUrl(base, "/v1/agent/run")
+        val body = JSONObject()
+            .put("model", resolved.model)
+            .put("messages", openAiMessages(messages))
+            .put("stream", false)
+            .put("max_steps", maxSteps)
+
+        val builder = Request.Builder()
+            .url(url)
+            .post(body.toString().toRequestBody(jsonMedia))
+            .header("Accept", "application/json")
+        withAuth(builder, resolved)
+
+        http.newCall(builder.build()).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IOException("Agent HTTP ${response.code}: ${raw.take(600)}")
+            }
+            val json = runCatching { JSONObject(raw) }.getOrNull()
+                ?: throw IOException("Agent returned invalid JSON")
+            AgentRunResult(
+                reply = json.optString("reply").orEmpty(),
+                model = json.optString("model").orEmpty(),
+                steps = json.optInt("steps", 0),
+                toolTrace = parseToolTrace(json.optJSONArray("toolTrace"))
+            )
+        }
+    }
+
+    private fun parseToolTrace(arr: org.json.JSONArray?): List<ToolTrace> {
+        if (arr == null) return emptyList()
+        val out = mutableListOf<ToolTrace>()
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            out.add(
+                ToolTrace(
+                    tool = item.optString("tool").orEmpty(),
+                    durationMs = item.optLong("durationMs", -1L).takeIf { it >= 0 },
+                    ok = item.optBoolean("ok", true)
+                )
+            )
+        }
+        return out
+    }
 
     // ------------------------------------------------------------- requests
 

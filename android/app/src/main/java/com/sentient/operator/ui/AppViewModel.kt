@@ -17,6 +17,7 @@ import com.sentient.operator.data.Protocol
 import com.sentient.operator.data.ProviderCatalog
 import com.sentient.operator.data.ProviderConfig
 import com.sentient.operator.data.Store
+import com.sentient.operator.data.ToolTrace
 import com.sentient.operator.network.ChatClient
 import com.sentient.operator.network.ResolvedProvider
 import java.util.UUID
@@ -41,6 +42,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var models by mutableStateOf<List<String>>(emptyList())
         private set
     var isStreaming by mutableStateOf(false)
+        private set
+    var agentic by mutableStateOf(settings.agentic)
         private set
     var loadingModels by mutableStateOf(false)
         private set
@@ -208,24 +211,34 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         messages = messages + userMessage + ChatMessage(role = "assistant", content = "")
         isStreaming = true
         val resolved = resolvedProvider()
+        val useAgent = agentic && provider.protocol == Protocol.GATEWAY && image == null
+        if (agentic && provider.protocol == Protocol.GATEWAY && image != null) {
+            snackbar = "Agent tools skip image messages; sent as normal chat"
+        }
 
         chatJob = viewModelScope.launch {
             var answer = ""
             try {
-                client.stream(
-                    resolved = resolved,
-                    messages = requestMessages,
-                    temperature = settings.temperature,
-                    maxTokens = settings.maxTokens,
-                    stream = settings.streaming
-                ).collect { delta ->
-                    answer += delta
-                    replaceLastAssistant(answer, error = false)
+                if (useAgent) {
+                    val result = client.runAgent(resolved, requestMessages, maxSteps = 5)
+                    answer = result.reply.ifBlank { "(no answer)" }
+                    replaceLastAssistant(answer, error = false, toolTrace = result.toolTrace)
+                    log("ok", "agent done via ${provider.name}:${result.model} (${result.steps} steps)")
+                } else {
+                    client.stream(
+                        resolved = resolved,
+                        messages = requestMessages,
+                        temperature = settings.temperature,
+                        maxTokens = settings.maxTokens,
+                        stream = settings.streaming
+                    ).collect { delta ->
+                        answer += delta
+                        replaceLastAssistant(answer, error = false)
+                    }
                 }
                 if (answer.isBlank()) {
                     replaceLastAssistant("(no answer)", error = false)
                 }
-                log("ok", "done via ${provider.name}:${resolved.model}")
             } catch (cancelled: CancellationException) {
                 replaceLastAssistant(
                     if (answer.isBlank()) "[stopped]" else "$answer\n\n[stopped]",
@@ -261,12 +274,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearChat() = newChat()
 
-    private fun replaceLastAssistant(content: String, error: Boolean) {
+    private fun replaceLastAssistant(content: String, error: Boolean, toolTrace: List<ToolTrace> = emptyList()) {
         if (messages.isEmpty()) return
         val updated = messages.toMutableList()
         val index = updated.lastIndex
         if (updated[index].role != "assistant") return
-        updated[index] = updated[index].copy(content = content, error = error)
+        updated[index] = updated[index].copy(content = content, error = error, toolTrace = toolTrace)
         messages = updated
     }
 
@@ -341,4 +354,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun setPersonality(personality: Personality) = update { it.copy(personality = personality) }
 
     fun setSpeakReplies(enabled: Boolean) = update { it.copy(speakReplies = enabled) }
+
+    fun setAgentic(enabled: Boolean) {
+        agentic = enabled
+        update { it.copy(agentic = enabled) }
+    }
 }

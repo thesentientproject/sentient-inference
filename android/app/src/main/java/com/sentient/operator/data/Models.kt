@@ -33,13 +33,20 @@ data class ProviderConfig(
     val capabilities: Capabilities = Capabilities()
 )
 
+data class ToolTrace(
+    val tool: String,
+    val durationMs: Long? = null,
+    val ok: Boolean = true
+)
+
 data class ChatMessage(
     val role: String,
     val content: String,
     val imageBase64: String? = null,
     val imageMime: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
-    val error: Boolean = false
+    val error: Boolean = false,
+    val toolTrace: List<ToolTrace> = emptyList()
 )
 
 data class MemoryFact(
@@ -89,7 +96,8 @@ data class AppSettings(
     val personality: Personality = Personality.NEUTRAL,
     val streaming: Boolean = true,
     val useMemory: Boolean = true,
-    val speakReplies: Boolean = false
+    val speakReplies: Boolean = false,
+    val agentic: Boolean = false
 )
 
 data class PickedImage(
