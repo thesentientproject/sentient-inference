@@ -135,6 +135,14 @@ Copy a template, fill in your own values, and keep the filled file out of git. P
 
 `POST /v1/channels/:channel` (`telegram`, `discord`, `slack`, `webhook`) verifies the channel webhook secret, normalizes the native payload, runs the agent, and delivers the reply through the platform API when its bot token is configured; otherwise the JSON response contains the reply. Sessions are per channel + peer. Secrets come from env (`TELEGRAM_WEBHOOK_SECRET`/`TELEGRAM_BOT_TOKEN`, `SLACK_SIGNING_SECRET`/`SLACK_BOT_TOKEN`, `DISCORD_CHANNEL_SECRET`, `WEBHOOK_CHANNEL_SECRET`); never commit them. WhatsApp/Signal/SMS/email adapters are not implemented yet. See `gateway/src/core/channels.js`.
 
+### Core agent runtime (phase 1, read-only)
+
+`AGENT_RUNTIME=core|legacy` selects the runtime for `POST /v1/agent` (`core` is the phase-1 default; `legacy` is an instant rollback to the older loop). `/v1/chat/completions` and channels stay on the legacy loop during phase 1.
+
+The core runtime is **read-only**: mutating built-ins (`file_write`, `file_edit`, `file_delete`, `file_move`, `store_put`, `store_delete`, `exec`) and consequential MCP tools are withheld from the model and denied if requested; the model receives a recoverable tool-result error and can answer without them. There is no approval/resume flow in phase 1. Client-supplied `tools` declarations return `400 client_tools_unsupported`, and `stream: true` returns `400`. Runs are non-streaming with a default of 5 steps (hard cap 6), 12 tool calls (hard cap 20), and a 90-second wall-clock cap (`AGENT_RUN_TIMEOUT_MS` overrides the default deadline). Tools are never retried automatically; a lost tool response is an unknown-outcome error, and provider failover only re-runs the model call.
+
+Responses carry `gateway_tool_events`, `gateway_attempts`, `gateway_provider`, and `gateway_model` (final successful step). `POST /v1/agent/run` is a compatibility alias returning the web/Android shape (`reply`, `provider`, `model`, `steps`, `toolTrace`); remove it once all clients call `/v1/agent` directly. Skills and remote MCPs are managed via `/v1/skills*` and `/v1/admin/mcps*` (admin token required).
+
 ---
 
 ## Deployment

@@ -641,6 +641,7 @@ async function handleRequest(request, env, url, path, method) {
   }
 
   // ---- Skills registry ----
+  if (path.startsWith('/v1/skills') && !isAdminAuthorized(request, env)) return unauthorized();
   if (method === 'GET' && path === '/v1/skills') {
     return jsonResponse({ ok: true, skills: listSkills() });
   }
