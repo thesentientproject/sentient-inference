@@ -67,6 +67,8 @@ const server = http.createServer(async (req, res) => {
       return send(429, { error: { message: 'rate limited' } }, { 'retry-after': '5' });
     }
     if (model === 'dead-model') return send(500, { error: { message: 'provider exploded' } });
+    if (model === 'auto-a') return send(429, { error: { message: 'candidate quota exhausted' } }, { 'retry-after': '60' });
+    if (model === 'auto-b') return send(500, { error: { message: 'candidate exploded' } });
     if (model === 'shared' && bearer.startsWith('p1')) return send(401, { error: { message: 'bad p1 key' } });
     if (model === 'group-fail' && bearer.startsWith('g1')) return send(401, { error: { message: 'bad g1 key' } });
     if (model === 'probe-paid') return send(402, { error: { message: 'payment required' } });
@@ -619,6 +621,30 @@ async function testFailoverQuotaPaid() {
   ok(res.json.groups.every(g => g.keys.length === 0), 'key overrides cleared after reset-overrides');
 }
 
+async function testAutoLoopsThroughFailures() {
+  const env = cloudEnv();
+  for (const [id, model] of [['ap1', 'auto-a'], ['ap2', 'auto-b'], ['ap3', 'auto-c']]) {
+    await addProvider(env, {
+      id,
+      label: id,
+      protocol: 'openai',
+      baseUrl: `${ORIGIN}/openai/v1`,
+      models: [{ id: model, tier: 'free' }],
+      groups: [{ name: 'free', env: `${id}_KEYS`, allowedTiers: 'free' }]
+    });
+    await setKeys(env, id, 'free', [`${id}-key`]);
+  }
+  await call(env, '/v1/admin/routing', {
+    method: 'PUT',
+    body: { providerOrder: ['ap1', 'ap2', 'ap3'] }
+  });
+
+  const res = await chat(env, 'auto');
+  eq(res.status, 200, 'auto should continue past failed candidates');
+  eq(res.headers.get('x-sentient-provider'), 'ap3', 'auto used third candidate after failures');
+  includes(res.json.choices[0].message.content, 'ap3-key', 'third candidate served auto request');
+}
+
 async function testAdaptersAndStreaming() {
   const env = localEnv();
   await addProvider(env, {
@@ -893,6 +919,7 @@ const tests = [
   ['public & auth', testPublicAndAuth],
   ['keys local/cloud + env writer', testKeysLocalAndCloud],
   ['failover, quota, paid tier, aliases', testFailoverQuotaPaid],
+  ['auto loops through exhausted/failed candidates', testAutoLoopsThroughFailures],
   ['adapters & streaming', testAdaptersAndStreaming],
   ['classification & discovery', testClassification],
   ['provider seed config', testConfigFileSync]

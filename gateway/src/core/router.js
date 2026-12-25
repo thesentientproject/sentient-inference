@@ -71,15 +71,17 @@ export function buildCatalogEntries(env, store, { now = Date.now(), config = nul
   return { entries, config: runtimeConfig };
 }
 
-function pickBestModel(entries, tier) {
+function rankModelEntries(entries, tier) {
   const visible = entries.filter(e => e.visible && (!tier || e.tier === tier));
-  if (!visible.length) return null;
-  // Prefer entries with more available keys/capacity, then provider order.
   return [...visible].sort((a, b) => {
     const ac = a.groups.reduce((sum, g) => sum + (g.availableKeys || 0), 0);
     const bc = b.groups.reduce((sum, g) => sum + (g.availableKeys || 0), 0);
     return bc - ac || a.providerOrder - b.providerOrder || String(a.model.id).localeCompare(String(b.model.id));
-  })[0];
+  });
+}
+
+function pickBestModel(entries, tier) {
+  return rankModelEntries(entries, tier)[0] || null;
 }
 
 export function listVisibleModels(env, store, { tier = null } = {}) {
@@ -152,9 +154,15 @@ function resolveRequestedModel(requested, config, entries, tierPin) {
 
   if (modelId === 'auto' || modelId === 'free' || modelId === 'paid') {
     const wantedTier = effectiveTier || (modelId === 'auto' ? null : modelId);
-    const best = pickBestModel(entries, wantedTier);
+    const rankedAll = rankModelEntries(entries, null);
+    const best = rankedAll[0];
     if (!best) return { error: errorResponse(503, 'No visible model available', 'no_models_available') };
-    return { candidateEntries: [best], qualified: false, requestedModel: requested, resolvedModel: best.model.id, tier: best.tier };
+    // Auto/free/paid must return every visible candidate in preference order,
+    // not just the best one. Otherwise an exhausted/skipped first model ends
+    // the loop instead of trying the next healthy model.
+    const tier = wantedTier || best.tier;
+    const candidateEntries = rankModelEntries(entries, tier);
+    return { candidateEntries, qualified: false, requestedModel: requested, resolvedModel: best.model.id, tier };
   }
 
   // Qualified provider/model targeting.
