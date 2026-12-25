@@ -129,6 +129,14 @@ Copy a template, fill in your own values, and keep the filled file out of git. P
 
 ---
 
+## Agent mode and channels
+
+`POST /v1/agent` runs the same routing/failover/quota path as chat with tools: web_search/web_fetch, confined workspace file read/write/edit/list/move/delete, KV key/value storage, and allowlisted exec on local runtimes (default read-only: pwd, ls, cat, head, tail, wc, grep, jq, echo). Cloudflare Workers get web tools + KV files/stores but no exec; local runtimes get the real workspace. Set `AGENT_STEP_DELAY_MS` when a free provider rate-limits consecutive calls.
+
+`POST /v1/channels/:channel` (`telegram`, `discord`, `slack`, `webhook`) verifies the channel webhook secret, normalizes the native payload, runs the agent, and delivers the reply through the platform API when its bot token is configured; otherwise the JSON response contains the reply. Sessions are per channel + peer. Secrets come from env (`TELEGRAM_WEBHOOK_SECRET`/`TELEGRAM_BOT_TOKEN`, `SLACK_SIGNING_SECRET`/`SLACK_BOT_TOKEN`, `DISCORD_CHANNEL_SECRET`, `WEBHOOK_CHANNEL_SECRET`); never commit them. WhatsApp/Signal/SMS/email adapters are not implemented yet. See `gateway/src/core/channels.js`.
+
+---
+
 ## Deployment
 
 | Package | Target | Notes |

@@ -113,7 +113,10 @@ async function main() {
     'core/adapters.js',
     'core/catalog.js',
     'core/router.js',
-    'core/keystore.js'
+    'core/keystore.js',
+    'core/agent-tools.js',
+    'core/agent.js',
+  'core/channels.js'
   ];
   for (const file of files) {
     if (!fs.existsSync(path.join(srcDir, file))) throw new Error(`Missing module for upload: src/${file}`);

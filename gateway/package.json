@@ -3,7 +3,7 @@
   "version": "3.0.0",
   "private": true,
   "type": "module",
-  "description": "Sentient Inference \u2014 clean multi-provider AI routing gateway with Free/Paid catalog, credential groups, protocol adapters (OpenAI, Anthropic, Gemini) and minimal Command Center. Runs on Cloudflare Workers, Node, Docker, Render and Termux.",
+  "description": "Sentient Inference — clean multi-provider AI routing gateway with Free/Paid catalog, credential groups, protocol adapters (OpenAI, Anthropic, Gemini) and minimal Command Center. Runs on Cloudflare Workers, Node, Docker, Render and Termux.",
   "scripts": {
     "start": "node render/server.mjs",
     "serve": "node scripts/local-server.mjs",
@@ -12,11 +12,13 @@
     "bundle": "node scripts/bundle.mjs",
     "deploy:cf": "node scripts/deploy-cf.mjs",
     "prepare": "node scripts/prepare-github.mjs",
-    "test": "node scripts/test-core.mjs",
-    "test:unit": "node scripts/test-core.mjs",
+    "test": "node scripts/test-core.mjs && node scripts/test-agent.mjs && node scripts/test-channels.mjs",
+    "test:unit": "node scripts/test-core.mjs && node scripts/test-agent.mjs && node scripts/test-channels.mjs",
     "sync-providers": "node scripts/sync-providers.mjs",
     "sync-command-center": "node scripts/sync-command-center.mjs",
-    "sync-openapi": "node scripts/sync-openapi.mjs"
+    "sync-openapi": "node scripts/sync-openapi.mjs",
+    "test:agent": "node scripts/test-agent.mjs",
+    "test:channel": "node scripts/test-channels.mjs"
   },
   "engines": {
     "node": ">=18.0.0"

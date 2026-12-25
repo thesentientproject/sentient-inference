@@ -305,6 +305,28 @@
             }
           }
         }
+      },
+      "ChannelPayload": {
+        "type": "object",
+        "description": "Platform-native payload. Telegram: message/edited_message/channel_post with chat/from/text. Discord: type 1 application command interaction. Slack: type event_callback with event.type=message. Generic: text/message/content/prompt plus chat/user.",
+        "additionalProperties": true,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "message": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string"
+          },
+          "event": {
+            "type": "object"
+          },
+          "data": {
+            "type": "object"
+          }
+        }
       }
     }
   },
@@ -1647,6 +1669,73 @@
           },
           "default": {
             "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/channels/{channel}": {
+      "post": {
+        "summary": "Inbound channel message for the agent",
+        "description": "Verifies the channel webhook secret, normalizes the payload, runs the same agent loop as /v1/agent (tools, failover, quota), then delivers the reply through the platform API when its bot token is configured; otherwise the JSON response contains the reply. Telegram: x-telegram-bot-api-secret-token. Slack: x-slack-request-timestamp + x-slack-signature (HMAC-SHA256). Discord/generic: x-channel-secret. Sessions are per channel+peer.",
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "telegram",
+                "discord",
+                "slack",
+                "webhook"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChannelPayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Agent reply and delivery result (delivered/mode when a bot token is configured)"
+          },
+          "400": {
+            "description": "Invalid payload or unsupported channel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing channel webhook secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Agent upstream failed",
             "content": {
               "application/json": {
                 "schema": {

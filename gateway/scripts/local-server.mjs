@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import worker from '../src/worker.js';
 import { loadSecrets, buildWorkerEnv, loadDotEnvFile, updateDotEnvFile, collectProviderEnvNames } from './env-helper.mjs';
 import { createLocalKV } from './local-kv.mjs';
+import { createLocalToolRuntime } from '../src/core/agent-local-runtime.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -44,8 +45,23 @@ const dotenv = loadDotEnvFile(dotenvPath);
 const env = {
   ...buildWorkerEnv(secrets),
   LOCAL_MODE: '1',
-  GATEWAY_KV: localKv
+  GATEWAY_KV: localKv,
+  AGENT_WORKSPACE: path.join(opts.dataDir, 'workspace')
 };
+// Runtime agent knobs are process.env, while the worker env object is built
+// from .env/secrets; copy the AGENT_* namespace so local, Docker and InstaBox
+// picks up the same settings the Command Center shows.
+for (const [key, value] of Object.entries(process.env)) {
+  if (key.startsWith('AGENT_') && value !== undefined) env[key] = value;
+}
+env.__AGENT_RUNTIME = createLocalToolRuntime({
+  workspaceDir: env.AGENT_WORKSPACE,
+  fetchImpl: fetch,
+  execEnabled: process.env.AGENT_EXEC_ENABLED === undefined ? true : process.env.AGENT_EXEC_ENABLED === '1',
+  execAllowlist: process.env.AGENT_EXEC_ALLOWLIST,
+  execTimeoutMs: process.env.AGENT_EXEC_TIMEOUT_MS,
+  execMaxOutputChars: process.env.AGENT_EXEC_MAX_OUTPUT_CHARS
+});
 // CUSTOM_PROVIDERS_JSON may be supplied in .env, so collect any provider env
 // names it references after loadSecrets() has read .env.
 for (const name of collectProviderEnvNames(ROOT)) {

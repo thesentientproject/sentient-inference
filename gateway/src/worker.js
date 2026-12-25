@@ -18,6 +18,9 @@ import { getRuntimeConfig, mergeModelOverride } from './core/config.js';
 import { buildCatalogEntries, getCatalogView, listVisibleModels, routeChat } from './core/router.js';
 import { classifyProviderModels, discoverProvider } from './core/catalog.js';
 import { anthropicToOpenAIRequest } from './core/adapters.js';
+import { AGENT_TOOL_NAMES } from './core/agent-tools.js';
+import { agentSse, runAgentLoop } from './core/agent.js';
+import { handleChannelMessage } from './core/channels.js';
 import { availableKeys, getGroupRuntime, groupQuotaRemaining, keySummary, resetRuntimeState } from './core/keys.js';
 import { clearGroupKeys, isLocalMode, saveEnvSecret, saveGroupKeys, clearEnvSecret } from './core/keystore.js';
 import { renderCommandCenterHTML } from './command-center-html.js';
@@ -703,12 +706,63 @@ async function handleRequest(request, env, url, path, method) {
     if (!gatewayOk && !paidOk) return unauthorized();
     const body = await readJson(request);
     if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+
+    const toolNames = Array.isArray(body.tools)
+      ? body.tools.map(tool => tool?.function?.name || tool?.name).filter(Boolean)
+      : [];
+    const wantsAgent = path === '/v1/agent' || body.agent === true || toolNames.some(name => AGENT_TOOL_NAMES.has(name));
+
     if (path === '/v1/messages') {
       const canonical = anthropicToOpenAIRequest(body);
       if (body.tier !== undefined) canonical.tier = body.tier;
+      if (wantsAgent) {
+        const result = await runAgentLoop({ env, store, body: canonical, clientFormat: 'anthropic', fetchImpl: fetch, now: Date.now() });
+        if (body.stream && result.ok) return agentSse(result.data, 'anthropic');
+        return result;
+      }
       return routeChat({ env, store, body: canonical, clientFormat: 'anthropic', presentedToken });
     }
+
+    if (wantsAgent) {
+      const result = await runAgentLoop({ env, store, body, clientFormat: 'openai', fetchImpl: fetch, now: Date.now() });
+      if (body.stream && result.ok) return agentSse(result.data, 'openai');
+      return result;
+    }
     return routeChat({ env, store, body, clientFormat: 'openai', presentedToken });
+  }
+
+  if (method === 'POST' && path.startsWith('/v1/channels/')) {
+    const channel = decodeURIComponent(path.slice('/v1/channels/'.length));
+    const raw = await request.text();
+    let body;
+    try { body = JSON.parse(raw); } catch { return errorResponse(400, 'Invalid JSON body', 'bad_request'); }
+    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    const result = await handleChannelMessage({
+      channel,
+      payload: body,
+      headers: request.headers,
+      rawBody: raw,
+      env,
+      store,
+      fetchImpl: fetch,
+      now: Date.now()
+    });
+    return jsonResponse(result.body, result.status);
+  }
+
+  if (method === 'POST' && path === '/v1/agent') {
+    const bearer = extractBearerToken(request);
+    const paidHeader = (request.headers.get('x-paid-token') || '').trim();
+    const config = getRuntimeConfig(env, store);
+    const gatewayOk = isAdminAuthorized(request, env);
+    const presentedToken = paidHeader || bearer;
+    const paidOk = Boolean(config.routing.paidToken) && constantTimeEqual(presentedToken, config.routing.paidToken);
+    if (!gatewayOk && !paidOk) return unauthorized();
+    const body = await readJson(request);
+    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    const result = await runAgentLoop({ env, store, body, clientFormat: 'openai', fetchImpl: fetch, now: Date.now() });
+    if (body.stream && result.ok) return agentSse(result.data, 'openai');
+    return result;
   }
 
   return errorResponse(404, 'Not found', 'not_found');

@@ -78,6 +78,32 @@ ALLOW_INSECURE_CUSTOM=0
 #   npm run sync-providers
 ${lines.join('\n')}
 
+# ─── Agent runtime (tool loop) ───
+# Agent mode adds web_search/web_fetch, confined workspace file tools, key/value
+# storage, and optional allowlisted CLI execution on local Node/Docker/InstaBox.
+# Cloudflare Workers get web tools + KV-backed virtual files/stores; exec is
+# unavailable there. The workspace defaults to <DATA_DIR>/workspace locally.
+AGENT_MAX_STEPS=8
+AGENT_MAX_TOOL_CALLS=12
+AGENT_TOOL_OUTPUT_CHARS=12000
+AGENT_FETCH_TIMEOUT_MS=15000
+# 1 = allow allowlisted CLI exec on local runtimes (default allowlist is read-only:
+# pwd,ls,cat,head,tail,wc,grep,jq,echo). Add node,npm,git only if you trust the agent.
+AGENT_EXEC_ENABLED=1
+AGENT_EXEC_ALLOWLIST=pwd,ls,cat,head,tail,wc,grep,jq,echo
+AGENT_EXEC_TIMEOUT_MS=10000
+AGENT_EXEC_MAX_OUTPUT_CHARS=20000
+
+# ─── Channel webhooks (agents in Telegram/Discord/Slack/generic) ───
+# Required for /v1/channels/:channel. Use long random values; the platform sends
+# the same secret in its signature/secret header. Bot tokens enable outbound replies.
+TELEGRAM_WEBHOOK_SECRET=
+TELEGRAM_BOT_TOKEN=
+SLACK_SIGNING_SECRET=
+SLACK_BOT_TOKEN=
+DISCORD_CHANNEL_SECRET=
+WEBHOOK_CHANNEL_SECRET=
+
 # ─── Custom providers (optional) ───
 # JSON array of custom providers merged at boot. Any env names referenced in
 # groups are read from this same .env file:
@@ -112,6 +138,8 @@ if (process.argv.includes('--check')) {
   fs.mkdirSync(path.dirname(OUT), { recursive: true });
   fs.writeFileSync(OUT, seedContent, 'utf8');
   fs.writeFileSync(ENV_OUT, envExample, 'utf8');
+  if (hasMirror) fs.writeFileSync(CONFIG_ENV_MIRROR, envExample, 'utf8');
   console.log(`Generated src/core/providers-seed.js (${Buffer.byteLength(seedContent)} bytes)`);
   console.log(`Generated .env.example (${Buffer.byteLength(envExample)} bytes)`);
+  if (hasMirror) console.log(`Generated config/.env.example mirror`);
 }

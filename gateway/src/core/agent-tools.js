@@ -1,0 +1,700 @@
+/**
+ * Agent tool definitions, web retrieval, and storage runtimes for the clean
+ * Sentient Inference core.
+ *
+ * The gateway never executes model-supplied code. Tools are bounded functions:
+ * web search/fetch, confined file read/write/edit/list/move/delete, key/value
+ * storage, and (local runtimes only) an allowlisted, non-shell command runner.
+ *
+ * Cloudflare Workers get web tools plus KV-backed virtual files and stores.
+ * Local Node / Docker / InstaBox get real workspace files and optional CLI exec.
+ */
+import { errorResponse, jsonResponse } from './http.js';
+
+export const AGENT_TOOL_DEFINITIONS = [
+  {
+    type: 'function',
+    function: {
+      name: 'web_search',
+      description: 'Search the public web for current or factual information. Returns titles, URLs, and snippets. Use before answering anything time-sensitive or not reliably in the model training data.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          query: { type: 'string', description: 'Specific search query' },
+          max_results: { type: 'integer', description: 'Number of results (1-10), default 5', minimum: 1, maximum: 10 }
+        },
+        required: ['query']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'web_fetch',
+      description: 'Fetch one public http/https page and return its title and readable text. Use to read a URL returned by web_search or a source the user gave.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          url: { type: 'string', description: 'Public http/https URL' },
+          max_chars: { type: 'integer', description: 'Maximum characters of text to return, default 8000', minimum: 500, maximum: 30000 }
+        },
+        required: ['url']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'file_read',
+      description: 'Read a text file inside the agent workspace. Relative paths are resolved from the workspace root.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          path: { type: 'string', description: 'Workspace-relative or absolute-in-workspace path' },
+          max_chars: { type: 'integer', description: 'Maximum characters to return, default 20000', minimum: 100, maximum: 200000 }
+        },
+        required: ['path']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'file_write',
+      description: 'Create or overwrite a text file in the agent workspace, or append when append is true. Parent directories are created.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          path: { type: 'string', description: 'Workspace-relative or absolute-in-workspace path' },
+          content: { type: 'string', description: 'Text content to write' },
+          append: { type: 'boolean', description: 'Append instead of overwrite (default false)' }
+        },
+        required: ['path', 'content']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'file_edit',
+      description: 'Replace old_string with new_string inside a workspace file. Exactly one match by default; set replace_all to change every match.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          path: { type: 'string' },
+          old_string: { type: 'string' },
+          new_string: { type: 'string' },
+          replace_all: { type: 'boolean', description: 'Replace every occurrence (default false)' }
+        },
+        required: ['path', 'old_string', 'new_string']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'file_list',
+      description: 'List files and directories inside the agent workspace.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          path: { type: 'string', description: 'Workspace-relative directory, default root' },
+          recursive: { type: 'boolean', description: 'Recurse into subdirectories (default false)' },
+          max_entries: { type: 'integer', description: 'Maximum entries to return, default 200', minimum: 1, maximum: 1000 }
+        },
+        required: []
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'file_move',
+      description: 'Move or rename a file or directory inside the workspace.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          from: { type: 'string' },
+          to: { type: 'string' }
+        },
+        required: ['from', 'to']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'file_delete',
+      description: 'Delete a file or empty directory inside the workspace. This is irreversible.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          path: { type: 'string' },
+          recursive: { type: 'boolean', description: 'Delete a non-empty directory too (default false)' }
+        },
+        required: ['path']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'store_get',
+      description: 'Read a key/value agent note. Use for small durable facts, notes, or checkpoints that should survive requests.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          namespace: { type: 'string', description: 'Storage namespace, default agent' },
+          key: { type: 'string' }
+        },
+        required: ['key']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'store_put',
+      description: 'Write a small text value to key/value storage. Values are capped at 128 KB.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          namespace: { type: 'string', description: 'Storage namespace, default agent' },
+          key: { type: 'string' },
+          value: { type: 'string' }
+        },
+        required: ['key', 'value']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'store_delete',
+      description: 'Delete a key/value agent note.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          namespace: { type: 'string', description: 'Storage namespace, default agent' },
+          key: { type: 'string' }
+        },
+        required: ['key']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'exec',
+      description: 'Run an allowlisted command in the agent workspace on local Node/Docker/InstaBox runtimes. No shell is used. Commands outside the allowlist or outside the workspace are rejected. Not available on Cloudflare Workers.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          command: { type: 'string', description: 'Command line, e.g. "ls -la" or "node --version" only if allowlisted' },
+          cwd: { type: 'string', description: 'Working directory inside the workspace, default root' },
+          timeout_ms: { type: 'integer', description: 'Timeout in ms, default 10000, max 30000' }
+        },
+        required: ['command']
+      }
+    }
+  }
+];
+
+export const AGENT_TOOL_NAMES = new Set(AGENT_TOOL_DEFINITIONS.map(t => t.function.name));
+
+const DEFAULT_MAX_TOOL_OUTPUT = 12000;
+const MAX_FILE_BYTES = 1024 * 1024;
+const encoder = new TextEncoder();
+export const byteLength = (text) => encoder.encode(String(text)).length;
+const MAX_STORE_VALUE = 128 * 1024;
+const SECRET_SEGMENTS = new Set(['.env', '.secrets', '.secrets.local.json']);
+const SECRET_PREFIXES = ['.env.', '.secrets.'];
+const SECRET_SUFFIXES = ['.pem', '.key', '.p12', '.pfx'];
+
+export function truncateText(text, max = DEFAULT_MAX_TOOL_OUTPUT) {
+  const value = typeof text === 'string' ? text : String(text ?? '');
+  return value.length <= max ? value : `${value.slice(0, max)}\n\n[truncated ${value.length - max} chars]`;
+}
+
+export function normalizeWorkspacePath(input, { allowAbsolute = true } = {}) {
+  if (typeof input !== 'string' || !input.trim()) throw new Error('Path is required');
+  const raw = input.trim();
+  if (raw.includes('\0')) throw new Error('Invalid path');
+  let p = allowAbsolute && raw.startsWith('/') ? raw.replace(/^\/+/, '') : raw;
+  p = p.replace(/\\/g, '/');
+  const parts = p.split('/').filter(Boolean);
+  if (parts.includes('..')) throw new Error('Path escapes the agent workspace');
+  if (parts.some(part => SECRET_SEGMENTS.has(part) || SECRET_PREFIXES.some(prefix => part.startsWith(prefix)) || SECRET_SUFFIXES.some(suffix => part.toLowerCase().endsWith(suffix)))) {
+    throw new Error('Access denied: protected credential or key file');
+  }
+  return parts.join('/');
+}
+
+export function parseJsonToolCall(content) {
+  if (typeof content !== 'string') return null;
+  let text = content.trim();
+  if (!text) return null;
+  if (text.startsWith('```')) {
+    const match = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
+    if (match) text = match[1].trim();
+  }
+  if (!text.startsWith('{') && !text.startsWith('[')) return null;
+  let data;
+  try { data = JSON.parse(text); } catch { return null; }
+  const normalize = (value) => {
+    if (!value || typeof value !== 'object') return null;
+    const name = value.tool || value.name || value.function?.name;
+    if (!AGENT_TOOL_NAMES.has(String(name))) return null;
+    let args = value.arguments ?? value.args ?? value.input ?? value.function?.arguments ?? {};
+    if (typeof args === 'string') {
+      try { args = JSON.parse(args); } catch { return null; }
+    }
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return null;
+    return { name: String(name), args };
+  };
+  if (Array.isArray(data)) return data.map(normalize).filter(Boolean);
+  if (data.tools) return (Array.isArray(data.tools) ? data.tools : []).map(normalize).filter(Boolean);
+  const single = normalize(data);
+  return single ? [single] : null;
+}
+
+function decodeEntities(input) {
+  return String(input)
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&apos;/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripHtml(html) {
+  return String(html)
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/\/(?:p|div|li|tr|h[1-6]|section|article)\s*>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function extractTitle(html) {
+  const match = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+  return match ? decodeEntities(match[1]).slice(0, 300) : '';
+}
+
+export async function webFetch(url, options = {}) {
+  const {
+    fetchImpl = globalThis.fetch,
+    maxChars = 8000,
+    timeoutMs = 15000,
+    maxBytes = 1024 * 1024
+  } = options;
+  let parsed;
+  try { parsed = new URL(String(url)); } catch { return { ok: false, error: 'Invalid URL' }; }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return { ok: false, error: 'Only http/https URLs are supported' };
+  }
+  if (!isPublicUrl(parsed)) return { ok: false, error: 'URL points to a blocked internal or private address' };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  if (typeof timer.unref === 'function') timer.unref();
+  try {
+    const res = await fetchImpl(parsed, {
+      headers: {
+        'user-agent': 'SentientInferenceAgent/1.0 (+https://github.com/thesentientproject/sentient-inference)',
+        'accept': 'text/html,application/json,text/plain,*/*'
+      },
+      signal: controller.signal,
+      redirect: 'follow'
+    });
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status} ${res.statusText || ''}`.trim() };
+    const contentType = res.headers.get('content-type') || '';
+    if (/application\/pdf|application\/octet-stream/i.test(contentType)) {
+      return { ok: false, error: 'Binary or PDF content is not supported by web_fetch; search for a text page instead' };
+    }
+    const reader = res.body?.getReader?.();
+    const chunks = [];
+    let total = 0;
+    if (reader) {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        chunks.push(value);
+        if (total >= maxBytes) { try { reader.cancel(); } catch {} break; }
+      }
+    } else {
+      const text = await res.text();
+      chunks.push(new TextEncoder().encode(text.slice(0, maxBytes)));
+    }
+    const rawLength = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+    const merged = new Uint8Array(rawLength);
+    let offset = 0;
+    for (const chunk of chunks) { merged.set(chunk, offset); offset += chunk.byteLength; }
+    const raw = new TextDecoder().decode(merged);
+    let title = '';
+    let text;
+    if (/json/i.test(contentType)) {
+      try { text = JSON.stringify(JSON.parse(raw), null, 2); } catch { text = raw; }
+    } else if (/html|xml/i.test(contentType)) {
+      title = extractTitle(raw);
+      text = stripHtml(raw);
+    } else {
+      text = raw;
+    }
+    return {
+      ok: true,
+      url: res.url || String(parsed),
+      finalUrl: res.url || String(parsed),
+      status: res.status,
+      contentType,
+      title,
+      text: truncateText(text, maxChars)
+    };
+  } catch (err) {
+    return { ok: false, error: err?.name === 'AbortError' ? 'Request timed out' : (err?.message || String(err)) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function isPublicUrl(url) {
+  const host = String(url.hostname || '').toLowerCase();
+  if (!host) return false;
+  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return false;
+  if (['169.254.169.254', 'metadata.google.internal', 'metadata.google.com'].includes(host)) return false;
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4) {
+    const [a, b] = ipv4.slice(1).map(Number);
+    if (a === 0 || a === 10 || a === 127 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a === 100 && b >= 64 && b <= 127) return false;
+    return ipv4.slice(1).every(part => Number(part) <= 255);
+  }
+  if (host === '::1' || host.startsWith('[::1]') || host.startsWith('[fc') || host.startsWith('[fd') || host.startsWith('[fe80')) return false;
+  return true;
+}
+
+export async function webSearch(query, options = {}) {
+  const {
+    fetchImpl = globalThis.fetch,
+    maxResults = 5,
+    timeoutMs = 15000
+  } = options;
+  const limit = Math.max(1, Math.min(10, Number(maxResults) || 5));
+  const attempts = [
+    `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}`,
+    `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`
+  ];
+  let lastError = null;
+  for (const url of attempts) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      if (typeof timer.unref === 'function') timer.unref();
+      const res = await fetchImpl(url, {
+        headers: {
+          'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36',
+          'accept': 'text/html,application/xhtml+xml'
+        },
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      if (!res.ok) { lastError = new Error(`HTTP ${res.status}`); continue; }
+      const html = await res.text();
+      const results = parseDuckResults(html, limit);
+      if (results.length) return { ok: true, query, results, source: 'duckduckgo' };
+      lastError = new Error('No results parsed');
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  // Wikipedia is a dependable keyless fallback for factual queries.
+  try {
+    const url = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&srlimit=${limit}&prop=snippet&exintro=1`;
+    const res = await fetchImpl(url, { headers: { 'user-agent': 'SentientInferenceAgent/1.0' } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const results = (data?.query?.search || []).map(item => ({
+      title: decodeEntities(item.title || ''),
+      url: `https://en.wikipedia.org/wiki/${encodeURIComponent(String(item.title).replace(/ /g, '_'))}`,
+      snippet: decodeEntities(String(item.snippet || '').replace(/<[^>]+>/g, '')),
+      source: 'wikipedia'
+    }));
+    if (results.length) return { ok: true, query, results, source: 'wikipedia' };
+    lastError = new Error('No results');
+  } catch (err) {
+    lastError = err;
+  }
+  return { ok: false, error: `Web search failed: ${lastError?.message || 'no results'}` };
+}
+
+function parseDuckResults(html, limit) {
+  const blocks = String(html).split(/<a\b[^>]*rel="nofollow"/i).slice(1);
+  const results = [];
+  for (const block of blocks) {
+    if (results.length >= limit) break;
+    const hrefMatch = /href="([^"]+)"/i.exec(block);
+    if (!hrefMatch) continue;
+    let href = hrefMatch[1].replace(/&amp;/g, '&');
+    try {
+      if (href.startsWith('//')) href = `https:${href}`;
+      const parsed = new URL(href.startsWith('http') ? href : `https://lite.duckduckgo.com/${href}`);
+      const target = parsed.searchParams.get('uddg') || href;
+      if (!/^https?:\/\//i.test(target)) continue;
+      if (/^(https?:\/\/(?:www\.)?duckduckgo\.com\/)/i.test(target)) continue;
+      const title = decodeEntities((/<[^>]*>([\s\S]*?)<\/a>/i.exec(block)?.[1] || ''));
+      if (!title) continue;
+      const snippet = decodeEntities(block.replace(/^[\s\S]*?<\/a>/i, ' ')).slice(0, 500);
+      results.push({ title: title.slice(0, 300), url: target, snippet: snippet.slice(0, 500), source: 'duckduckgo' });
+    } catch { /* skip malformed links */ }
+  }
+  return results;
+}
+
+function kvKey(prefix, ns, key) {
+  return `${prefix}store:${String(ns || 'agent').replace(/[^a-zA-Z0-9_-]/g, '_')}:${String(key).replace(/[^a-zA-Z0-9_.-]/g, '_')}`;
+}
+
+export function createKvRuntime(kv, options = {}) {
+  const prefix = options.prefix || 'agent:';
+  const filePrefix = `${prefix}fs:`;
+  const maxFileBytes = options.maxFileBytes || MAX_FILE_BYTES;
+  const maxStoreValue = options.maxStoreValue || MAX_STORE_VALUE;
+
+  const kvPath = (rel) => `${filePrefix}${rel}`;
+
+  return {
+    kind: 'kv',
+    async webSearch(query, opts) { return webSearch(query, { ...opts, fetchImpl: options.fetchImpl }); },
+    async webFetch(url, opts) { return webFetch(url, { ...opts, fetchImpl: options.fetchImpl }); },
+
+    async readFile(p, maxChars = 20000) {
+      const rel = normalizeWorkspacePath(p);
+      const value = await kv.get(kvPath(rel));
+      if (value === null) throw new Error(`File not found: ${rel}`);
+      const text = String(value);
+      if (byteLength(text) > maxFileBytes) throw new Error(`File too large: ${rel}`);
+      return truncateText(text, maxChars);
+    },
+
+    async writeFile(p, content, append = false) {
+      const rel = normalizeWorkspacePath(p);
+      const text = String(content ?? '');
+      if (byteLength(text) > maxFileBytes) throw new Error(`File too large (max ${maxFileBytes} bytes)`);
+      const key = kvPath(rel);
+      const existing = append ? await kv.get(key) : null;
+      const next = append ? `${existing ?? ''}${text}` : text;
+      if (byteLength(next) > maxFileBytes) throw new Error(`File too large (max ${maxFileBytes} bytes)`);
+      await kv.put(key, next, { metadata: { size: byteLength(next), contentType: 'text/plain' } });
+      return { path: rel, bytes: byteLength(next), append };
+    },
+
+    async editFile(p, oldString, newString, replaceAll = false) {
+      const rel = normalizeWorkspacePath(p);
+      const current = await kv.get(kvPath(rel));
+      if (current === null) throw new Error(`File not found: ${rel}`);
+      const text = String(current);
+      if (!text.includes(oldString)) throw new Error(`Text not found in ${rel}`);
+      const next = replaceAll ? text.split(oldString).join(newString) : text.replace(oldString, newString);
+      if (byteLength(next) > maxFileBytes) throw new Error(`File too large (max ${maxFileBytes} bytes)`);
+      await kv.put(kvPath(rel), next, { metadata: { size: byteLength(next), contentType: 'text/plain' } });
+      return { path: rel, replacements: replaceAll ? text.split(oldString).length - 1 : 1 };
+    },
+
+    async listDir(p = '', { recursive = false, maxEntries = 200 } = {}) {
+      const base = normalizeWorkspacePath(p || '', { allowAbsolute: false }) || '';
+      const prefix = filePrefix + base + (base ? '/' : '');
+      const listed = await kv.list({ prefix, limit: 1000 });
+      const entries = [];
+      const dirs = new Set(base ? [base] : ['.']);
+      for (const item of listed.keys || []) {
+        const rel = item.name.slice(filePrefix.length);
+        if (!rel) continue;
+        if (!recursive) {
+          if (rel.split('/').length > 1) continue;
+          entries.push({ path: rel, type: 'file', size: item.metadata?.size });
+        } else {
+          const parts = rel.split('/');
+          for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join('/'));
+          entries.push({ path: rel, type: 'file', size: item.metadata?.size });
+        }
+        if (entries.length + dirs.size >= maxEntries) break;
+      }
+      if (!base) for (const dir of dirs) entries.push({ path: dir, type: 'dir' });
+      if (entries.length > maxEntries) entries.length = maxEntries;
+      entries.sort((a, b) => a.path.localeCompare(b.path));
+      return entries;
+    },
+
+    async movePath(from, to) {
+      const src = normalizeWorkspacePath(from);
+      const dest = normalizeWorkspacePath(to);
+      const value = await kv.get(kvPath(src));
+      if (value === null) throw new Error(`Not found: ${src}`);
+      if (dest.split('/').length > src.split('/').length) {
+        // Moving into a directory is not represented in KV; require explicit rename.
+        throw new Error('Destination must be a file path in KV mode; use a rename path');
+      }
+      await kv.put(kvPath(dest), value, { metadata: { size: byteLength(String(value)), contentType: 'text/plain' } });
+      await kv.delete(kvPath(src));
+      return { from: src, to: dest };
+    },
+
+    async deletePath(p, recursive = false) {
+      const rel = normalizeWorkspacePath(p);
+      if (recursive) {
+        const listed = await kv.list({ prefix: kvPath(rel + '/'), limit: 1000 });
+        for (const item of listed.keys || []) await kv.delete(item.name);
+      }
+      await kv.delete(kvPath(rel));
+      return { path: rel };
+    },
+
+    async storeGet(ns, key) {
+      const value = await kv.get(kvKey(prefix, ns, key));
+      return value === null ? null : String(value);
+    },
+    async storePut(ns, key, value) {
+      const text = String(value ?? '');
+      if (text.length > maxStoreValue) throw new Error(`Value too large (max ${maxStoreValue} chars)`);
+      await kv.put(kvKey(prefix, ns, key), text, { metadata: { contentType: 'text/plain' } });
+      return { namespace: ns || 'agent', key, bytes: byteLength(text) };
+    },
+    async storeDelete(ns, key) {
+      await kv.delete(kvKey(prefix, ns, key));
+      return { namespace: ns || 'agent', key, deleted: true };
+    },
+
+    async exec() {
+      return { ok: false, error: 'CLI execution is not available on Cloudflare Workers. Use file_*, web_*, and store_* here, or run the gateway on local Node/Docker/InstaBox.' };
+    }
+  };
+}
+
+export async function createToolRuntime(env, store, options = {}) {
+  if (env?.__AGENT_RUNTIME) return env.__AGENT_RUNTIME;
+  if (!env?.GATEWAY_KV) throw new Error('No agent storage runtime available');
+  return createKvRuntime(env.GATEWAY_KV, {
+    prefix: options.prefix || env.AGENT_STORE_PREFIX || 'agent:',
+    fetchImpl: options.fetchImpl,
+    maxFileBytes: options.maxFileBytes
+  });
+}
+
+export async function runToolCall(runtime, name, args, options = {}) {
+  const maxOutput = options.maxOutput || DEFAULT_MAX_TOOL_OUTPUT;
+  const limit = (value, fallback) => Number.isFinite(Number(value)) ? Math.max(1, Number(value)) : fallback;
+  try {
+    switch (name) {
+      case 'web_search': {
+        const result = await runtime.webSearch(String(args.query || ''), {
+          maxResults: limit(args.max_results, 5),
+          timeoutMs: options.fetchTimeoutMs || 15000
+        });
+        if (!result.ok) return { ok: false, error: result.error };
+        const lines = [`Web search for: ${result.query} (source: ${result.source})`];
+        for (const item of result.results || []) {
+          lines.push(`- ${item.title}\n  ${item.url}\n  ${item.snippet}`.trim());
+        }
+        return { ok: true, output: truncateText(lines.join('\n'), maxOutput) };
+      }
+      case 'web_fetch': {
+        const result = await runtime.webFetch(String(args.url || ''), {
+          maxChars: limit(args.max_chars, 8000),
+          timeoutMs: options.fetchTimeoutMs || 15000
+        });
+        if (!result.ok) return { ok: false, error: result.error };
+        const header = [`Fetched: ${result.finalUrl || result.url}`, `Title: ${result.title || '(none)'}`, `Content-Type: ${result.contentType || 'text/plain'}`, ''];
+        return { ok: true, output: truncateText(header.concat(result.text).join('\n'), maxOutput) };
+      }
+      case 'file_read': {
+        const text = await runtime.readFile(String(args.path), limit(args.max_chars, 20000));
+        return { ok: true, output: truncateText(text, maxOutput) };
+      }
+      case 'file_write': {
+        const result = await runtime.writeFile(String(args.path), String(args.content ?? ''), Boolean(args.append));
+        return { ok: true, output: `Wrote ${result.path} (${result.bytes} bytes${result.append ? ', appended' : ''})` };
+      }
+      case 'file_edit': {
+        const result = await runtime.editFile(String(args.path), String(args.old_string), String(args.new_string), Boolean(args.replace_all));
+        return { ok: true, output: `Updated ${result.path} (${result.replacements} replacement${result.replacements === 1 ? '' : 's'})` };
+      }
+      case 'file_list': {
+        const entries = await runtime.listDir(String(args.path || ''), {
+          recursive: Boolean(args.recursive),
+          maxEntries: limit(args.max_entries, 200)
+        });
+        if (!entries.length) return { ok: true, output: `(empty: ${args.path || 'workspace root'})` };
+        const lines = entries.map(item => `${item.type === 'dir' ? 'd' : 'f'} ${item.path}${item.size !== undefined ? ` (${item.size} bytes)` : ''}`);
+        return { ok: true, output: truncateText(lines.join('\n'), maxOutput) };
+      }
+      case 'file_move': {
+        const result = await runtime.movePath(String(args.from), String(args.to));
+        return { ok: true, output: `Moved ${result.from} -> ${result.to}` };
+      }
+      case 'file_delete': {
+        const result = await runtime.deletePath(String(args.path), Boolean(args.recursive));
+        return { ok: true, output: `Deleted ${result.path}` };
+      }
+      case 'store_get': {
+        const value = await runtime.storeGet(args.namespace || 'agent', String(args.key));
+        return value === null ? { ok: true, output: '(not set)' } : { ok: true, output: truncateText(value, maxOutput) };
+      }
+      case 'store_put': {
+        const result = await runtime.storePut(args.namespace || 'agent', String(args.key), String(args.value ?? ''));
+        return { ok: true, output: `Stored ${result.namespace}/${result.key} (${result.bytes} bytes)` };
+      }
+      case 'store_delete': {
+        const result = await runtime.storeDelete(args.namespace || 'agent', String(args.key));
+        return { ok: true, output: `Deleted ${result.namespace}/${result.key}` };
+      }
+      case 'exec': {
+        const result = await runtime.exec({
+          command: String(args.command || ''),
+          cwd: args.cwd ? String(args.cwd) : undefined,
+          timeoutMs: limit(args.timeout_ms, 10000)
+        });
+        if (!result.ok) return { ok: false, error: result.error || String(result.output || 'command failed') };
+        return { ok: true, output: truncateText(result.output || '', maxOutput) };
+      }
+      default:
+        return { ok: false, error: `Unknown tool: ${name}` };
+    }
+  } catch (err) {
+    return { ok: false, error: err?.message || String(err) };
+  }
+}
+
+export function agentRuntimePolicy(env = {}) {
+  return {
+    maxSteps: Math.max(1, Math.min(32, Number(env.AGENT_MAX_STEPS) || 8)),
+    maxToolCalls: Math.max(1, Math.min(100, Number(env.AGENT_MAX_TOOL_CALLS) || 12)),
+    maxToolOutputChars: Math.max(500, Math.min(50000, Number(env.AGENT_TOOL_OUTPUT_CHARS) || DEFAULT_MAX_TOOL_OUTPUT)),
+    fetchTimeoutMs: Math.max(1000, Math.min(120000, Number(env.AGENT_FETCH_TIMEOUT_MS) || 15000)),
+    execEnabled: env.AGENT_EXEC_ENABLED === undefined ? true : String(env.AGENT_EXEC_ENABLED) === '1',
+    execAllowlist: String(env.AGENT_EXEC_ALLOWLIST || 'pwd,ls,cat,head,tail,wc,grep,jq,echo').split(',').map(s => s.trim()).filter(Boolean),
+    execTimeoutMs: Math.max(1000, Math.min(30000, Number(env.AGENT_EXEC_TIMEOUT_MS) || 10000)),
+    execMaxOutputChars: Math.max(1000, Math.min(100000, Number(env.AGENT_EXEC_MAX_OUTPUT_CHARS) || 20000)),
+    stepDelayMs: Math.max(0, Math.min(300000, Number(env.AGENT_STEP_DELAY_MS) || 0))
+  };
+}

@@ -26,6 +26,9 @@ const MODULES = [
   'core/catalog.js',
   'core/router.js',
   'core/keystore.js',
+  'core/agent-tools.js',
+  'core/agent.js',
+  'core/channels.js',
   'command-center-html.js',
   'openapi-json.js',
   'worker.js'
