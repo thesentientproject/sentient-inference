@@ -370,6 +370,41 @@ server validates and executes; the UI shows a confirm/result card.
   status), `POST /v1/admin/tools/run` (validated execution used by the dashboard and
   local copilot), `GET /v1/admin/tools/activity` (recent audit log).
 
+### Copilot vs Agent mode (how Hermes/OpenClaw compare)
+
+Hermes Agent and OpenClaw do **not** use Needle or any dedicated tiny tool-call model.
+Both drive tools from a capable general chat model in a ReAct-style loop:
+
+- **Hermes Agent (Nous Research)**: Python `AIAgent` loop selects a provider/API mode
+  (OpenAI-compatible, Anthropic, Codex Responses, Bedrock, etc.), sends the system
+  prompt + tool schemas, executes returned `tool_calls`, feeds results back, and loops
+  until the model returns text. 70+ tools across ~28 toolsets (terminal, browser, web,
+  files, MCP); dangerous commands stop at an approval gate; fallback providers on
+  429/5xx/401; SQLite session history and subagents.
+- **OpenClaw**: a long-running Gateway binds chat channels (Telegram/Discord/WhatsApp/
+  etc.) to an agent loop in `@openclaw/agent-core`; a configured model streams tool
+  calls, tools are filtered through layered policy (profile, allow/deny, sandbox,
+  approvals), MCP tools are supported, and state/memory live in local SQLite + files.
+
+They assume a capable tool-calling chat model is available. Our gateway cannot assume
+that (free tiers, offline Termux), so we keep both modes over the same tool layer:
+
+- **Copilot mode (default, zero-cost, offline-capable):** Needle picks one tool / a
+  bounded recipe and fills arguments; fixed result cards, forms, Confirm clicks. No
+  model text, works with no chat model installed.
+- **Agent mode (optional, needs a chat model):** Hermes/OpenClaw-style loop using any
+  healthy routed free model or a local provider (Ollama/llama.cpp). The model plans
+  multiple steps, sees tool results, can summarize web search into a file, ask
+  clarifying questions, and produce a final reply. Bounded (e.g. max 6–8 tool steps and
+  a token/time budget), streamed to the panel. If no model is available or the network
+  is down, the UI falls back to Copilot mode.
+- **Same security gates for both:** tools come from the shared allowlist
+  (`tools.js`/admin APIs); writes, deletes, spend changes, and any command tool need a
+  Confirm click; workspace root sandbox + path checks; audit log of every call;
+  cloud mode exposes no local file tools.
+- **UI:** a mode switch in the chat panel ("Copilot · offline" / "Agent · uses model"),
+  with Agent disabled and explained when no chat model is configured.
+
 ### Classification (free vs paid)
 
 Order:
