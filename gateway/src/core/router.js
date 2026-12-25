@@ -364,7 +364,8 @@ export async function routeChat({
   presentedToken = '',
   fetchImpl = fetch,
   now = Date.now(),
-  allowFallback = true
+  allowFallback = true,
+  agentTrace = false
 }) {
   const { entries, config } = buildCatalogEntries(env, store, { now });
   const requestedModel = String(body?.model || '').trim();
@@ -398,7 +399,16 @@ export async function routeChat({
       { provider, model: entry.model },
       { env, store, body, clientFormat, fetchImpl, now, attempts, maxAttempts }
     );
-    if (result?.response) return result.response;
+    if (result?.response) {
+      if (!agentTrace) return result.response;
+      const headers = new Headers(result.response.headers);
+      headers.set('X-Sentient-Attempts', JSON.stringify(attempts));
+      return new Response(result.response.body, {
+        status: result.response.status,
+        statusText: result.response.statusText,
+        headers
+      });
+    }
   }
 
   if (allowFallback && config.routing.autoFallback) {
@@ -418,7 +428,8 @@ export async function routeChat({
         presentedToken,
         fetchImpl,
         now,
-        allowFallback: false
+        allowFallback: false,
+        agentTrace
       });
       if (fallbackResponse.ok) {
         const headers = new Headers(fallbackResponse.headers);
@@ -432,6 +443,12 @@ export async function routeChat({
     }
   }
 
+  if (agentTrace) {
+    return jsonResponse({
+      error: { message: 'All providers failed', type: 'all_providers_failed', code: 'all_providers_failed', attempts },
+      gateway_attempts: attempts
+    }, 503);
+  }
   return errorResponse(503, 'All providers failed', 'all_providers_failed', { attempts });
 }
 

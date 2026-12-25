@@ -20,10 +20,12 @@ import { classifyProviderModels, discoverProvider } from './core/catalog.js';
 import { anthropicToOpenAIRequest } from './core/adapters.js';
 import { AGENT_TOOL_NAMES } from './core/agent-tools.js';
 import { agentSse, runAgentLoop } from './core/agent.js';
+import { runAgentRuntime } from './core/agent-runtime.js';
 import { handleChannelMessage } from './core/channels.js';
 import { checkForUpdate } from './core/update-check.js';
 import { availableKeys, getGroupRuntime, groupQuotaRemaining, keySummary, resetRuntimeState } from './core/keys.js';
 import { clearGroupKeys, isLocalMode, saveEnvSecret, saveGroupKeys, clearEnvSecret } from './core/keystore.js';
+import { hydrateSkillsAndMcpsFromKV, listSkills, saveSkill, toggleSkill, rollbackSkillVersion, importSkillsBundle, deleteSkill, listRemoteMcps, saveRemoteMcp, toggleRemoteMcp, deleteRemoteMcp, inspectRemoteMcpCapabilities, refreshMcpOAuthToken } from './skills.js';
 import { renderCommandCenterHTML } from './command-center-html.js';
 import { OPENAPI_SPEC } from './openapi-json.js';
 
@@ -637,6 +639,114 @@ async function handleRequest(request, env, url, path, method) {
     if (wantsHtml(request)) return htmlResponse(request, env);
     return jsonResponse(publicHealth(env));
   }
+
+  // ---- Skills registry ----
+  if (method === 'GET' && path === '/v1/skills') {
+    return jsonResponse({ ok: true, skills: listSkills() });
+  }
+  if (method === 'POST' && path === '/v1/skills') {
+    const body = await readJson(request);
+    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    try {
+      const saved = await saveSkill(env, body);
+      return jsonResponse({ ok: true, skill: saved }, 201);
+    } catch (err) {
+      return errorResponse(400, err.message || 'Invalid skill', 'invalid_skill');
+    }
+  }
+  if (method === 'GET' && path.startsWith('/v1/skills/') && path.split('/').length === 4) {
+    const id = path.split('/')[3];
+    const skill = getSkill(id);
+    if (!skill) return errorResponse(404, 'Skill not found', 'skill_not_found');
+    return jsonResponse({ ok: true, skill });
+  }
+  if (method === 'DELETE' && path.startsWith('/v1/skills/') && path.split('/').length === 4) {
+    const id = path.split('/')[3];
+    const deleted = await deleteSkill(env, id);
+    if (!deleted) return errorResponse(404, 'Skill not found', 'skill_not_found');
+    return jsonResponse({ ok: true });
+  }
+  if (method === 'POST' && path.startsWith('/v1/skills/') && path.endsWith('/toggle')) {
+    const id = path.split('/')[3];
+    const body = await readJson(request) || {};
+    const toggled = await toggleSkill(env, id, Boolean(body.enabled));
+    if (!toggled) return errorResponse(404, 'Skill not found', 'skill_not_found');
+    return jsonResponse({ ok: true, skill: toggled });
+  }
+  if (method === 'POST' && path.startsWith('/v1/skills/') && path.endsWith('/rollback')) {
+    const id = path.split('/')[3];
+    const body = await readJson(request) || {};
+    try {
+      const rolled = await rollbackSkillVersion(env, id, body.version || null);
+      return jsonResponse({ ok: true, skill: rolled });
+    } catch (err) {
+      return errorResponse(400, err.message || 'Rollback failed', 'rollback_failed');
+    }
+  }
+  if (method === 'POST' && path === '/v1/skills/import') {
+    const body = await readJson(request);
+    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    try {
+      const imported = await importSkillsBundle(env, body);
+      return jsonResponse({ ok: true, imported }, 201);
+    } catch (err) {
+      return errorResponse(400, err.message || 'Import failed', 'import_failed');
+    }
+  }
+
+  // ---- Remote MCP registry ----
+  if (method === 'GET' && path === '/v1/admin/mcps') {
+    return jsonResponse({ ok: true, mcps: listRemoteMcps() });
+  }
+  if (method === 'POST' && path === '/v1/admin/mcps') {
+    const body = await readJson(request);
+    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    try {
+      const saved = await saveRemoteMcp(env, body);
+      return jsonResponse({ ok: true, mcp: saved }, 201);
+    } catch (err) {
+      return errorResponse(400, err.message || 'Invalid MCP', 'invalid_mcp');
+    }
+  }
+  if (method === 'GET' && path.startsWith('/v1/admin/mcps/') && path.split('/').length === 5) {
+    const id = path.split('/')[4];
+    const all = listRemoteMcps();
+    const mcp = all.find(m => m.id === id);
+    if (!mcp) return errorResponse(404, 'MCP not found', 'mcp_not_found');
+    return jsonResponse({ ok: true, mcp });
+  }
+  if (method === 'DELETE' && path.startsWith('/v1/admin/mcps/') && path.split('/').length === 5) {
+    const id = path.split('/')[4];
+    const deleted = await deleteRemoteMcp(env, id);
+    if (!deleted) return errorResponse(404, 'MCP not found', 'mcp_not_found');
+    return jsonResponse({ ok: true });
+  }
+  if (method === 'POST' && path.startsWith('/v1/admin/mcps/') && path.endsWith('/inspect')) {
+    const id = path.split('/')[4];
+    try {
+      const inspected = await inspectRemoteMcpCapabilities(env, id);
+      return jsonResponse({ ok: true, mcp: inspected });
+    } catch (err) {
+      return errorResponse(400, err.message || 'Inspect failed', 'inspect_failed');
+    }
+  }
+  if (method === 'POST' && path.startsWith('/v1/admin/mcps/') && path.endsWith('/toggle')) {
+    const id = path.split('/')[4];
+    const body = await readJson(request) || {};
+    const toggled = await toggleRemoteMcp(env, id, Boolean(body.enabled));
+    if (!toggled) return errorResponse(404, 'MCP not found', 'mcp_not_found');
+    return jsonResponse({ ok: true, mcp: toggled });
+  }
+  if (method === 'POST' && path.startsWith('/v1/admin/mcps/') && path.endsWith('/refresh')) {
+    const id = path.split('/')[4];
+    try {
+      const refreshed = await refreshMcpOAuthToken(env, id);
+      return jsonResponse({ ok: true, mcp: refreshed });
+    } catch (err) {
+      return errorResponse(400, err.message || 'Refresh failed', 'refresh_failed');
+    }
+  }
+
   if (path === '/app' && method === 'GET') return htmlResponse(request, env);
   if (path === '/openapi.json' && method === 'GET') return jsonResponse(OPENAPI_SPEC);
   if (path === '/health' && method === 'GET') return jsonResponse(publicHealth(env));
@@ -763,9 +873,68 @@ async function handleRequest(request, env, url, path, method) {
     if (!gatewayOk && !paidOk) return unauthorized();
     const body = await readJson(request);
     if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
-    const result = await runAgentLoop({ env, store, body, clientFormat: 'openai', fetchImpl: fetch, now: Date.now() });
+    const result = await runAgentRuntime({
+      env,
+      store,
+      body,
+      clientFormat: 'openai',
+      fetchImpl: fetch,
+      now: Date.now(),
+      readOnly: true,
+      signal: request.signal,
+      deadlineAt: Number(env.AGENT_RUN_TIMEOUT_MS) ? Date.now() + Number(env.AGENT_RUN_TIMEOUT_MS) : null
+    });
     if (body.stream && result.ok) return agentSse(result.data, 'openai');
     return result;
+  }
+
+  if (method === 'POST' && path === '/v1/agent/run') {
+    // Compatibility alias for the web/Android client shape during migration.
+    // Delegates to /v1/agent and maps the canonical response to the web shape.
+    const bearer = extractBearerToken(request);
+    const paidHeader = (request.headers.get('x-paid-token') || '').trim();
+    const config = getRuntimeConfig(env, store);
+    const gatewayOk = isAdminAuthorized(request, env);
+    const presentedToken = paidHeader || bearer;
+    const paidOk = Boolean(config.routing.paidToken) && constantTimeEqual(presentedToken, config.routing.paidToken);
+    if (!gatewayOk && !paidOk) return unauthorized();
+    const body = await readJson(request);
+    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+
+    const canonicalBody = {
+      ...body,
+      model: body.model || 'pollinations_text/openai-fast',
+      messages: body.messages || [],
+      skill: body.skill,
+      use_mcps: body.use_mcps,
+      max_steps: body.max_steps,
+      stream: false
+    };
+    const result = await runAgentRuntime({
+      env,
+      store,
+      body: canonicalBody,
+      clientFormat: 'openai',
+      fetchImpl: fetch,
+      now: Date.now(),
+      readOnly: true,
+      signal: request.signal,
+      deadlineAt: Number(env.AGENT_RUN_TIMEOUT_MS) ? Date.now() + Number(env.AGENT_RUN_TIMEOUT_MS) : null
+    });
+    if (!result.ok) return result;
+    const data = await result.json();
+    const toolTrace = (data.gateway_tool_events || []).map((ev, i) => ({
+      tool: ev.tool || '',
+      durationMs: ev.durationMs,
+      ok: ev.ok
+    }));
+    return jsonResponse({
+      reply: data.choices?.[0]?.message?.content || '',
+      provider: data.gateway_provider || result.headers.get('X-Sentient-Provider') || '',
+      model: data.gateway_model || result.headers.get('X-Sentient-Model') || '',
+      steps: data.gateway_steps || 0,
+      toolTrace
+    }, 200, { 'X-Sentient-Agent': 'true' });
   }
 
   if (method === 'GET' && path === '/v1/update/check') {
@@ -816,6 +985,7 @@ export default {
       return new Response(null, { status: 204, headers: { ...baseHeaders(), ...cors } });
     }
     env.GATEWAY_VERSION = env.GATEWAY_VERSION || VERSION;
+    if (env.GATEWAY_KV) await hydrateSkillsAndMcpsFromKV(env);
     try {
       const response = await handleRequest(request, env, url, path, method);
       return applyHeaders(response, { ...baseHeaders(), ...cors });

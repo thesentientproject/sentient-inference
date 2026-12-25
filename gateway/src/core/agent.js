@@ -8,6 +8,8 @@ import {
   AGENT_TOOL_DEFINITIONS,
   agentRuntimePolicy,
   createToolRuntime,
+  normalizeNativeCall,
+  newToolCallId,
   parseJsonToolCall,
   runToolCall,
   truncateText
@@ -16,7 +18,7 @@ import { openAIToAnthropicResponse } from './adapters.js';
 import { errorResponse, jsonResponse } from './http.js';
 import { routeChat } from './router.js';
 
-const AGENT_SYSTEM_PROMPT = [
+export const AGENT_SYSTEM_PROMPT = [
   'You are running in Sentient Inference agent mode.',
   'You have tools for live web search and page fetching, confined file read/write/edit/list/move/delete in a workspace, key/value storage, and (on local runtimes) allowlisted CLI execution.',
   'Use web_search for anything current or that may not be in your training data, and web_fetch to read the actual page. Cite source URLs in your final answer when you used them.',
@@ -25,19 +27,15 @@ const AGENT_SYSTEM_PROMPT = [
   'Do not expose credentials, secrets, or paths outside the workspace. Keep outputs concise but complete.'
 ].join('\n');
 
-function newToolCallId() {
-  return `call_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function normalizeNativeCall(call) {
-  const name = call?.function?.name || call?.name;
-  let raw = call?.function?.arguments ?? call?.arguments ?? {};
-  if (typeof raw === 'string') {
-    try { raw = JSON.parse(raw); } catch { raw = {}; }
-  }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) raw = {};
-  return { id: call?.id || newToolCallId(), name: String(name || ''), args: raw };
-}
+export const READ_ONLY_AGENT_SYSTEM_PROMPT = [
+  'You are running in Sentient Inference agent mode with read-only tools.',
+  'You have web search/fetch, confined file read/list, and key/value read tools. There are no write, edit, delete, move, store-write, or exec tools in this mode.',
+  'Use web_search for anything current or that may not be in your training data, and web_fetch to read the actual page. Cite source URLs in your final answer when you used them.',
+  'Use file_read/file_list and store_get to inspect information instead of claiming you changed anything.',
+  'If the task needs a write or command execution, say so in your final answer; do not attempt the unavailable tool.',
+  'If native tool calling is supported by the model, use it. If not, reply with ONLY one JSON object and nothing else: {"tool":"TOOL_NAME","arguments":{"arg":"value"}} or, for several calls, {"tools":[{"tool":"TOOL_NAME","arguments":{...}}]}. Never invent tool results or skip a tool that the task clearly needs.',
+  'Do not expose credentials, secrets, or paths outside the workspace. Keep outputs concise but complete.'
+].join('\n');
 
 function safeParseArguments(raw) {
   if (raw && typeof raw === 'object') return raw;

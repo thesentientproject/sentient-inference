@@ -28,6 +28,7 @@ const MODULES = [
   'core/keystore.js',
   'core/agent-tools.js',
   'core/agent.js',
+  'core/agent-runtime.js',
   'core/channels.js',
   'core/update-check.js',
   'core/update-apply.js',

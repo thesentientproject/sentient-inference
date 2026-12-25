@@ -214,6 +214,20 @@ export const AGENT_TOOL_DEFINITIONS = [
 
 export const AGENT_TOOL_NAMES = new Set(AGENT_TOOL_DEFINITIONS.map(t => t.function.name));
 
+// Phase-1 read-only policy: everything not listed here is a mutation and is
+// withheld from the model (and rejected if it asks for it by name).
+export const READ_ONLY_AGENT_TOOL_NAMES = new Set([
+  'web_search',
+  'web_fetch',
+  'file_read',
+  'file_list',
+  'store_get'
+]);
+
+export function filterReadOnlyAgentTools(definitions = AGENT_TOOL_DEFINITIONS) {
+  return definitions.filter(tool => READ_ONLY_AGENT_TOOL_NAMES.has(tool.function.name));
+}
+
 const DEFAULT_MAX_TOOL_OUTPUT = 12000;
 const MAX_FILE_BYTES = 1024 * 1024;
 const encoder = new TextEncoder();
@@ -683,6 +697,20 @@ export async function runToolCall(runtime, name, args, options = {}) {
   } catch (err) {
     return { ok: false, error: err?.message || String(err) };
   }
+}
+
+export function newToolCallId() {
+  return `call_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function normalizeNativeCall(call) {
+  const name = call?.function?.name || call?.name;
+  let raw = call?.function?.arguments ?? call?.arguments ?? {};
+  if (typeof raw === 'string') {
+    try { raw = JSON.parse(raw); } catch { raw = {}; }
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) raw = {};
+  return { id: call?.id || newToolCallId(), name: String(name || ''), args: raw };
 }
 
 export function agentRuntimePolicy(env = {}) {
