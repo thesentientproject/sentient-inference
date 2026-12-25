@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - 'gateway/src/**'
+      - 'gateway/command-center/**'
+      - 'gateway/migrations/**'
+      - 'gateway/scripts/**'
+      - 'gateway/package.json'
       - 'gateway/wrangler.jsonc.example'
       - '.github/workflows/gateway-deploy.yml'
   workflow_dispatch:
@@ -28,29 +32,78 @@ jobs:
       - name: Run unit tests & syntax checks
         run: |
           for f in src/*.js; do node --check "$f"; done
+          node scripts/sync-command-center.mjs --check
           npm run test:unit
+          node scripts/test-free-only-policy.mjs
 
-      - name: Generate wrangler.jsonc from existing account resources
+      - name: Check Cloudflare credentials
+        id: cf
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_KEY: ${{ secrets.CLOUDFLARE_API_KEY }}
+          CLOUDFLARE_EMAIL: ${{ secrets.CLOUDFLARE_EMAIL }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CLOUDFLARE_ACCOUNT_ID" ] && { [ -n "$CLOUDFLARE_API_TOKEN" ] || { [ -n "$CLOUDFLARE_API_KEY" ] && [ -n "$CLOUDFLARE_EMAIL" ]; }; }; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping Cloudflare deploy: configure CLOUDFLARE_ACCOUNT_ID plus CLOUDFLARE_API_TOKEN (or CLOUDFLARE_API_KEY + CLOUDFLARE_EMAIL) repository secrets."
+          fi
+
+      - name: Generate wrangler.jsonc from existing account resources
+        if: steps.cf.outputs.configured == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_KEY: ${{ secrets.CLOUDFLARE_API_KEY }}
+          CLOUDFLARE_EMAIL: ${{ secrets.CLOUDFLARE_EMAIL }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           node - <<'EOF'
           import { readFileSync, writeFileSync } from 'node:fs';
           const acct = process.env.CLOUDFLARE_ACCOUNT_ID;
           const tok = process.env.CLOUDFLARE_API_TOKEN;
-          if (!acct || !tok) throw new Error('Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN');
-          const hdrs = { Authorization: `Bearer ${tok}` };
+          const key = process.env.CLOUDFLARE_API_KEY;
+          const email = process.env.CLOUDFLARE_EMAIL;
+          if (!acct) throw new Error('Missing CLOUDFLARE_ACCOUNT_ID');
+          const hdrs = { 'Content-Type': 'application/json' };
+          if (tok) hdrs['Authorization'] = `Bearer ${tok}`;
+          else if (key && email) { hdrs['X-Auth-Email'] = email; hdrs['X-Auth-Key'] = key; }
+          else throw new Error('Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_API_KEY+CLOUDFLARE_EMAIL');
+          const base = `https://api.cloudflare.com/client/v4/accounts/${acct}`;
 
-          const kvRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${acct}/storage/kv/namespaces?per_page=100`, { headers: hdrs });
-          const kvJson = await kvRes.json();
-          const kvId = (kvJson.result || []).find(n => n.title === 'ai-gateway-state')?.id;
-          if (!kvId) throw new Error('KV namespace "ai-gateway-state" not found');
+          async function cf(path, init = {}) {
+            const res = await fetch(base + path, { ...init, headers: { ...hdrs, ...(init.headers || {}) } });
+            const json = await res.json();
+            if (!res.ok || json.success === false) {
+              throw new Error(`Cloudflare API ${path} failed: ${res.status} ${JSON.stringify(json.errors || json)}`);
+            }
+            return json;
+          }
 
-          const d1Res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${acct}/d1/database?per_page=100`, { headers: hdrs });
-          const d1Json = await d1Res.json();
-          const d1Id = (d1Json.result || []).find(d => d.name === 'ai-gateway-soul')?.uuid;
-          if (!d1Id) throw new Error('D1 database "ai-gateway-soul" not found');
+          // KV: find or create "ai-gateway-state"
+          const kvJson = await cf('/storage/kv/namespaces?per_page=100');
+          let kvId = (kvJson.result || []).find(n => n.title === 'ai-gateway-state')?.id;
+          if (!kvId) {
+            const created = await cf('/storage/kv/namespaces', { method: 'POST', body: JSON.stringify({ title: 'ai-gateway-state' }) });
+            kvId = created.result?.id;
+            console.log('Created KV namespace ai-gateway-state:', kvId);
+          } else {
+            console.log('Found KV namespace ai-gateway-state:', kvId);
+          }
+          if (!kvId) throw new Error('KV namespace "ai-gateway-state" not found/created');
+
+          // D1: find or create "ai-gateway-soul"
+          const d1Json = await cf('/d1/database?per_page=100');
+          let d1Id = (d1Json.result || []).find(d => d.name === 'ai-gateway-soul')?.uuid;
+          if (!d1Id) {
+            const created = await cf('/d1/database', { method: 'POST', body: JSON.stringify({ name: 'ai-gateway-soul' }) });
+            d1Id = created.result?.uuid;
+            console.log('Created D1 database ai-gateway-soul:', d1Id);
+          } else {
+            console.log('Found D1 database ai-gateway-soul:', d1Id);
+          }
+          if (!d1Id) throw new Error('D1 database "ai-gateway-soul" not found/created');
 
           const tpl = readFileSync('wrangler.jsonc.example', 'utf8');
           const cfg = tpl
@@ -60,18 +113,51 @@ jobs:
           console.log('Generated wrangler.jsonc (KV + D1 resolved, secrets preserved)');
           EOF
 
-      - name: Deploy ai-gateway Worker via Wrangler (preserves existing secrets)
+      - name: Apply D1 migrations to ai-gateway-soul
+        if: steps.cf.outputs.configured == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_KEY: ${{ secrets.CLOUDFLARE_API_KEY }}
+          CLOUDFLARE_EMAIL: ${{ secrets.CLOUDFLARE_EMAIL }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        # Migrations were manual-only, so a fresh DB silently dropped gw_logs /
+        # gw_rate_buckets. --force skips the confirm prompt in CI; re-applying
+        # 0001_init.sql is idempotent (CREATE TABLE/INDEX IF NOT EXISTS).
+        run: npx --yes wrangler@4 d1 migrations apply ai-gateway-soul --config wrangler.jsonc --remote --force
+
+      - name: Deploy ai-gateway Worker via Wrangler (preserves existing secrets)
+        if: steps.cf.outputs.configured == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_KEY: ${{ secrets.CLOUDFLARE_API_KEY }}
+          CLOUDFLARE_EMAIL: ${{ secrets.CLOUDFLARE_EMAIL }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npx --yes wrangler@4 deploy --config wrangler.jsonc
 
       - name: Smoke test /health endpoint
+        if: steps.cf.outputs.configured == 'true'
+        env:
+          # Set the GATEWAY_HEALTH_URL repository variable (e.g.
+          # https://ai-gateway.your-subdomain.workers.dev/health) to enable this.
+          GATEWAY_HEALTH_URL: ${{ vars.GATEWAY_HEALTH_URL }}
         run: |
-          sleep 5
-          curl -fsSL "https://ai-gateway.shashikantkashyap900.workers.dev/health" | node -e "
-          let s = ''; process.stdin.on('data', d => s += d); process.stdin.on('end', () => {
-            const j = JSON.parse(s);
-            if (!j.ok) { console.error('Health check failed:', s); process.exit(1); }
-            console.log('Live /health OK:', j.bindings);
-          });"
+          if [ -z "$GATEWAY_HEALTH_URL" ]; then
+            echo "::notice::Skipping health smoke test: set the GATEWAY_HEALTH_URL repository variable."
+            exit 0
+          fi
+          URL="$GATEWAY_HEALTH_URL"
+          for attempt in 1 2 3 4 5; do
+            if body=$(curl -fsSL --max-time 20 "$URL") && echo "$body" | node -e "
+            let s = ''; process.stdin.on('data', d => s += d); process.stdin.on('end', () => {
+              const j = JSON.parse(s);
+              if (!j.ok) { console.error('Health check failed:', s); process.exit(1); }
+              console.log('Live /health OK:', j.bindings);
+            });"; then
+              echo "Health check passed on attempt $attempt: $URL"
+              exit 0
+            fi
+            echo "Health check attempt $attempt/5 failed: ${body:-no response}"
+            [ "$attempt" -lt 5 ] && sleep $((attempt * 3))
+          done
+          echo "::error::Health check never passed after 5 attempts: $URL"
+          exit 1

@@ -1,19 +1,20 @@
 [Unit]
 Description=Sentient Gateway — Zero-Pause Free-Tier AI Inference Router
-Documentation=https://github.com/xyro-nyx/sentient/tree/main/gateway
+Documentation=https://github.com/thesentientproject/sentient-inference/tree/main/gateway
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-# Replace YOUR_USER and /opt/sentient-gateway with your install user and path
-User=pi
-WorkingDirectory=/opt/sentient-gateway
+# Template: install with `sudo sh deploy/systemd/install.sh` (replaces __PLACEHOLDER__ values).
+User=__GATEWAY_USER__
+WorkingDirectory=__GATEWAY_DIR__
 Environment=HOST=0.0.0.0
 Environment=PORT=8787
-Environment=DATA_DIR=/opt/sentient-gateway/.data
-EnvironmentFile=/opt/sentient-gateway/.env
-ExecStart=/usr/bin/env node /opt/sentient-gateway/scripts/local-server.mjs
+Environment=DATA_DIR=__GATEWAY_DIR__/.data
+# Leading '-' makes a missing .env non-fatal; local-server generates a token under .data.
+EnvironmentFile=-__GATEWAY_DIR__/.env
+ExecStart=__NODE_BIN__ __GATEWAY_DIR__/scripts/local-server.mjs
 Restart=always
 RestartSec=5
 StandardOutput=journal

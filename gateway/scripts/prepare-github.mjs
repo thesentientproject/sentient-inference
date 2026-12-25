@@ -143,6 +143,7 @@ const KEEP_SCRIPTS = new Set([
   'nove-pipeline.mjs',
   'probe-keys.mjs',
   'setup.mjs',
+  'sync-command-center.mjs',
   'test-gateway.mjs',
   'test-research-upgrades.mjs',
   'env-helper.mjs',
@@ -258,7 +259,7 @@ writeFileSync(join(OUT, 'package.json'), JSON.stringify({
     'llm-router'
   ],
   license: 'MIT',
-  repository: { 'type': 'git', 'url': 'git+https://github.com/xyro-nyx/sentient.git' },
+  repository: { 'type': 'git', 'url': 'git+https://github.com/thesentientproject/sentient-inference.git' },
   homepage: 'https://thesentientproject.github.io/'
 }, null, 2));
 console.log('  package.json');
@@ -267,4 +268,4 @@ console.log(`\nReady to push: ${OUT}`);
 console.log('Next:');
 console.log(`  cd ${OUT}`);
 console.log('  git init && git add -A && git commit -m "The Sentient Project — free-tier router with analytics, budgets and Puter.js fallback"');
-console.log('  git remote add origin https://github.com/<you>/sentient.git && git push -u origin main');
+console.log('  git remote add origin https://github.com/<you>/sentient-gateway.git && git push -u origin main');

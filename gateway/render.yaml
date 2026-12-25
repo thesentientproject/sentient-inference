@@ -1,3 +1,5 @@
+# Render Blueprint when gateway/ is the repository root (standalone gateway repo).
+# In the monorepo, Render uses ../render.yaml with rootDir: gateway instead.
 services:
   - type: web
     name: ai-gateway-render

@@ -1,11 +1,13 @@
 # Optional Render companion service for probe offload.
-# Copy to render.yaml and set the three sync:false values in the Render dashboard.
+# Use from the repository root: copy to render.yaml, then set the three sync:false
+# values in the Render dashboard. rootDir makes build/start commands run inside gateway/.
 services:
   - type: web
-    name: ai-gateway-render
+    name: sentient-render-companion
     runtime: node
     plan: free
     region: singapore
+    rootDir: gateway
     buildCommand: node --check render/server.mjs
     startCommand: node render/server.mjs
     healthCheckPath: /health

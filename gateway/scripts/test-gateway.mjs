@@ -1350,12 +1350,19 @@ async function run() {
     const htmlHome = await fetch(`${baseUrl}/`, { headers: { Accept: 'text/html' } });
     assert.equal(htmlHome.status, 200);
     const homeBody = await htmlHome.text();
-    assert.ok(homeBody.includes('Sentient AI') && homeBody.includes('renderMarkdown'), 'Expected WebApp HTML at GET / with Accept: text/html');
+    assert.ok(homeBody.includes('Sentient Command Center') && homeBody.includes('sessionStorage'), 'Expected Command Center HTML at GET / with Accept: text/html');
+    assert.ok(!homeBody.includes('shashikantkashyap900'), 'Command Center must not hardcode a personal endpoint');
+    assert.ok(!homeBody.includes("localStorage.setItem('sentient_cc_token'"), 'Command Center must keep auth token in sessionStorage only');
 
     const appPage = await fetch(`${baseUrl}/app`);
     assert.equal(appPage.status, 200);
     const appBody = await appPage.text();
-    assert.ok(appBody.includes('chatMsgs') && appBody.includes('studioView'), 'Expected WebApp & Studio shells at GET /app');
+    assert.equal(appBody, homeBody, 'GET /app and browser GET / must serve the same Command Center page');
+
+    const legacyStudio = await fetch(`${baseUrl}/dashboard`);
+    assert.equal(legacyStudio.status, 200);
+    const legacyBody = await legacyStudio.text();
+    assert.ok(legacyBody.includes('chatMsgs') && legacyBody.includes('studioView'), 'Expected legacy Studio shell at GET /dashboard');
 
     const manifestRes = await fetch(`${baseUrl}/manifest.webmanifest`);
     assert.equal(manifestRes.status, 200);

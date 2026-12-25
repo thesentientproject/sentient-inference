@@ -43,7 +43,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/xyro-nyx/sentient.git"
+    "url": "git+https://github.com/thesentientproject/sentient-inference.git"
   },
   "homepage": "https://thesentientproject.github.io/"
 }

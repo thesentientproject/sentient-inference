@@ -1,6 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { loadSecrets, buildWorkerEnv } from './env-helper.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const SCRIPT_NAME = process.env.CF_WORKER_NAME || 'ai-gateway';
 
@@ -16,6 +20,8 @@ async function cfRequest(url, headers, opts = {}) {
 }
 
 async function main() {
+  // Keep the Worker-served Command Center in sync before uploading src/*.js.
+  execSync(`"${process.execPath}" "${path.join(__dirname, 'sync-command-center.mjs')}"`, { stdio: 'inherit' });
   const secrets = loadSecrets();
   const accountId = secrets.cloudflare?.accountId;
   if (!accountId) throw new Error('Missing CF_ACCOUNT_ID (set in .env, environment, or .secrets.local.json)');

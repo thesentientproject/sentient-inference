@@ -49,8 +49,18 @@ const runtimeEnv = {
   COHERE_KEYS: process.env.COHERE_KEYS || '[]',
   XKIRO_KEYS: process.env.XKIRO_KEYS || '[]',
   FREEMODEL_KEYS: process.env.FREEMODEL_KEYS || '[]',
+  OPENCODE_KEYS: process.env.OPENCODE_KEYS || '[]',
+  KILO_KEYS: process.env.KILO_KEYS || '[]',
+  POLLINATIONS_KEYS: process.env.POLLINATIONS_KEYS || '[]',
   ANYAPI_KEYS: process.env.ANYAPI_KEYS || '[]',
-  PUTER_KEYS: process.env.PUTER_KEYS || '[]'
+  PUTER_KEYS: process.env.PUTER_KEYS || '[]',
+  TAVILY_API_KEY: process.env.TAVILY_API_KEY || '',
+  BRAVE_SEARCH_API_KEY: process.env.BRAVE_SEARCH_API_KEY || '',
+  SERPER_API_KEY: process.env.SERPER_API_KEY || '',
+  EXA_API_KEY: process.env.EXA_API_KEY || '',
+  SEARXNG_URL: process.env.SEARXNG_URL || '',
+  JINA_READER_URL: process.env.JINA_READER_URL || '',
+  CRAWL4AI_URL: process.env.CRAWL4AI_URL || ''
 };
 
 const ctx = {
@@ -111,6 +121,9 @@ async function hydrateVaultFromCloudflare() {
       COHERE_KEYS: p.cohere || [],
       XKIRO_KEYS: p.xkiro || [],
       FREEMODEL_KEYS: p.freemodel || [],
+      OPENCODE_KEYS: p.opencode || [],
+      KILO_KEYS: p.kilo || [],
+      POLLINATIONS_KEYS: p.pollinations || [],
       ANYAPI_KEYS: p.anyapi || [],
       PUTER_KEYS: p.puter || []
     };

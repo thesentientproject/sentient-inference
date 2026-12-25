@@ -11,7 +11,7 @@ This repository strictly enforces `FREE_ONLY_PRINCIPLE`:
 ## Local Development Setup
 
 ```bash
-git clone https://github.com/xyro-nyx/sentient.git
+git clone https://github.com/thesentientproject/sentient-inference.git
 cd sentient/gateway
 cp .env.example .env
 # Add one or more free provider keys (e.g., GROQ_KEYS, GEMINI_KEYS, OPENROUTER_KEYS)

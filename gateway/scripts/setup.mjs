@@ -68,7 +68,7 @@ if (!checkOnly) {
 }
 
 console.log('\nVerifying Worker bundle & syntax...');
-execSync(`"${process.execPath}" "${path.join(__dirname, 'bundle.mjs')}"`, { cwd: ROOT, stdio: 'inherit' });
+execSync(`"${process.execPath}" "${path.join(__dirname, 'bundle.mjs')}"${checkOnly ? ' --check' : ''}`, { cwd: ROOT, stdio: 'inherit' });
 
 const entryScripts = [
   'local-server.mjs',
@@ -77,12 +77,36 @@ const entryScripts = [
   'model-autopilot.mjs',
   'deploy-and-backup.mjs',
   'deploy-cf.mjs',
-  'command-center.mjs'
+  'command-center.mjs',
+  'sync-command-center.mjs'
 ];
 for (const s of entryScripts) {
   execSync(`"${process.execPath}" --check "${path.join(__dirname, s)}"`, { cwd: ROOT, stdio: 'inherit' });
 }
 console.log(`  Verified : ${entryScripts.length} platform scripts passed syntax check`);
+
+const platformFiles = [
+  ['Dockerfile', 'FROM node:22-alpine'],
+  ['docker-compose.yml', 'env_file:'],
+  ['render.yaml', 'startCommand: node render/server.mjs'],
+  ['deploy/systemd/sentient-gateway.service', 'EnvironmentFile=-__GATEWAY_DIR__/.env'],
+  ['deploy/systemd/install.sh', 'systemctl enable --now'],
+  ['deploy/termux/start-sentient-gateway.sh', '#!/data/data/com.termux/files/usr/bin/sh'],
+  ['deploy/macos/com.sentient.gateway.plist', '<key>ProgramArguments</key>'],
+  ['deploy/macos/install-launchd.sh', 'launchctl bootstrap'],
+  ['deploy/windows/install-task.ps1', 'Register-ScheduledTask']
+];
+for (const [rel, needle] of platformFiles) {
+  const full = path.join(ROOT, rel);
+  if (!fs.existsSync(full)) throw new Error(`Missing platform file: ${rel}`);
+  const text = fs.readFileSync(full, 'utf8');
+  if (!text.includes(needle)) throw new Error(`Platform file ${rel} is missing expected content: ${needle}`);
+}
+const ccHtml = fs.readFileSync(path.join(ROOT, 'command-center', 'index.html'), 'utf8');
+if (ccHtml.includes('shashikantkashyap900') || ccHtml.includes("localStorage.setItem('sentient_cc_token'")) {
+  throw new Error('Command Center UI must not hardcode endpoints or persist the gateway token in localStorage');
+}
+console.log(`  Verified : ${platformFiles.length} platform files + Command Center auth rules`);
 
 async function verifyLocalServerSmoke() {
   const port = 18791;
@@ -120,15 +144,24 @@ async function verifyLocalServerSmoke() {
     });
 
     const health = await fetch(`http://127.0.0.1:${port}/`);
+    const home = await fetch(`http://127.0.0.1:${port}/`, { headers: { Accept: 'text/html' } });
     const unauth = await fetch(`http://127.0.0.1:${port}/v1/models`);
     const auth = await fetch(`http://127.0.0.1:${port}/v1/models`, {
       headers: { Authorization: `Bearer ${testToken}` }
     });
-    const studio = await fetch(`http://127.0.0.1:${port}/app`);
-    if (health.status !== 200 || unauth.status !== 401 || auth.status !== 200 || studio.status !== 200) {
-      throw new Error(`Unexpected smoke statuses: /=${health.status}, unauth=${unauth.status}, auth=${auth.status}, /app=${studio.status}`);
+    const app = await fetch(`http://127.0.0.1:${port}/app`);
+    const legacy = await fetch(`http://127.0.0.1:${port}/dashboard`);
+    const appHtml = await app.text();
+    const homeHtml = await home.text();
+    if (health.status !== 200 || home.status !== 200 || unauth.status !== 401 || auth.status !== 200 || app.status !== 200 || legacy.status !== 200) {
+      throw new Error(`Unexpected smoke statuses: /=${health.status}, html=${home.status}, unauth=${unauth.status}, auth=${auth.status}, /app=${app.status}, /dashboard=${legacy.status}`);
     }
-    console.log(`  Smoke OK : HTTP health, bearer auth & /app verified on ${process.platform}/${process.arch}`);
+    if (!homeHtml.includes('Sentient Command Center') || !appHtml.includes('Sentient Command Center') || appHtml !== homeHtml) {
+      throw new Error('Command Center was not served identically at / (browser) and /app');
+    }
+    const healthJson = await health.json();
+    if (!healthJson.ok) throw new Error('Root JSON health check failed');
+    console.log(`  Smoke OK : JSON health, Command Center / + /app, legacy /dashboard & bearer auth verified on ${process.platform}/${process.arch}`);
   } finally {
     try { srv.kill('SIGTERM'); } catch {}
     await new Promise(resolve => {
@@ -156,11 +189,12 @@ console.log('\nNext steps for your platform:');
 if (isTermux) {
   console.log('  Start Local Server : npm run serve');
   console.log('  Auto-Sync Daemon   : npm run autopilot -- --ensure');
-  console.log('  Termux:Boot Script : mkdir -p ~/.termux/boot && cp deploy/termux/start-sentient-gateway.sh ~/.termux/boot/');
+  console.log('  Termux:Boot Script : mkdir -p ~/.termux/boot && cp deploy/termux/start-sentient-gateway.sh ~/.termux/boot/ && chmod +x ~/.termux/boot/start-sentient-gateway.sh');
   console.log('  Cloudflare Deploy  : npm run deploy:cf   (pure Node fetch — no wrangler binary required)');
 } else if (process.platform === 'win32') {
   console.log('  PowerShell (Local) : npm run serve');
   console.log('  Custom Port/LAN    : $env:HOST="0.0.0.0"; $env:PORT="8787"; npm run serve');
+  console.log('  Start at Logon     : powershell -ExecutionPolicy Bypass -File deploy\\windows\\install-task.ps1');
   console.log('  Docker Compose     : docker compose up -d --build');
   console.log('  Cloudflare Workers : npm run deploy');
 } else {
@@ -168,8 +202,10 @@ if (isTermux) {
   console.log('  LAN / Remote Bind  : HOST=0.0.0.0 PORT=8787 npm run serve');
   console.log('  Docker Compose     : docker compose up -d --build');
   if (process.platform === 'linux') {
-    console.log('  Systemd (Linux/Pi) : sudo cp deploy/systemd/sentient-gateway.service /etc/systemd/system/');
+    console.log('  Systemd (Linux/Pi) : sudo sh deploy/systemd/install.sh');
+  } else if (process.platform === 'darwin') {
+    console.log('  macOS LaunchAgent  : sh deploy/macos/install-launchd.sh');
   }
   console.log('  Cloudflare Workers : npm run deploy');
 }
-console.log('  Unit Tests         : npm run test:unit\n');
+console.log('  Command Center     : http://127.0.0.1:8787/ (or /app) after serve\n  Unit Tests         : npm run test:unit\n');

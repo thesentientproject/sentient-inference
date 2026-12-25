@@ -1,9 +1,12 @@
+# Render Blueprint for the monorepo root (Render looks for render.yaml here).
+# Deploys the optional Render companion runner (see gateway/render/README notes in gateway/README.md).
 services:
   - type: web
-    name: ai-gateway-render
+    name: sentient-render-companion
     runtime: node
     plan: free
     region: singapore
+    rootDir: gateway
     buildCommand: node --check render/server.mjs
     startCommand: node render/server.mjs
     healthCheckPath: /health

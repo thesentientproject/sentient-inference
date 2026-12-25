@@ -12,7 +12,7 @@ import {
 
 export const DEFAULT_GATEWAY_URL =
   (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_GATEWAY_URL?.trim() ||
-  "https://ai-gateway.shashikantkashyap900.workers.dev";
+  "http://127.0.0.1:8787";
 
 export const THEMES: ThemeOption[] = [
   {

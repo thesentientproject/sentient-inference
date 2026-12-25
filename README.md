@@ -77,8 +77,10 @@ cd sentient-inference
 ```bash
 cd gateway
 npm run setup      # creates .env with a generated GATEWAY_TOKEN
-npm run serve      # starts on http://127.0.0.1:8787
+npm run serve      # http://127.0.0.1:8787/ (Command Center at / and /app)
 ```
+
+Log in to the Command Center with the `GATEWAY_TOKEN` from `gateway/.env`; the browser keeps it only in `sessionStorage`.
 
 Deploy to the edge:
 
@@ -111,14 +113,14 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk   # optional
 
 ## Configuration
 
-Ready-to-copy, secret-free templates live in [`config/`](config/):
+Ready-to-copy, secret-free templates live in [`config/`](config/) (canonical gateway templates also live in [`gateway/`](gateway/)):
 
-- `config/.env.example` — every environment variable, with placeholders only
+- `config/.env.example` — environment variables mirror, with placeholders only (canonical: `gateway/.env.example`)
 - `config/wrangler.toml.example` — Cloudflare Workers bindings (KV, D1, AI, cron)
-- `config/render.yaml.example` — optional Render companion for probe offload
-- `config/docker-compose.yml` — self-hosted Docker stack
+- `config/render.yaml.example` — Render Blueprint for the optional companion (`rootDir: gateway`; repo root also ships a ready `render.yaml`)
+- `config/docker-compose.yml` — self-hosted Docker stack (builds `../gateway`; canonical: `gateway/docker-compose.yml`)
 
-Copy a template, fill in your own values, and keep the filled file out of git.
+Copy a template, fill in your own values, and keep the filled file out of git. Per-platform service files are in [`gateway/deploy/`](gateway/deploy/) (systemd + install script, macOS launchd + installer, Windows Task Scheduler PowerShell, Termux:Boot script).
 
 ---
 
@@ -126,7 +128,7 @@ Copy a template, fill in your own values, and keep the filled file out of git.
 
 | Package | Target | Notes |
 |---|---|---|
-| **Gateway** | Cloudflare Workers, Docker, Render, Linux/systemd, Termux | See `gateway/README.md` for the full "deploy anywhere" matrix. |
+| **Gateway** | Cloudflare Workers, Docker/Compose, Render (optional companion), Linux/Raspberry Pi (systemd), macOS (launchd), Windows (Task Scheduler), Android/Termux (Termux:Boot), local Node | See `gateway/README.md` for the full "deploy anywhere" matrix with per-platform install commands. |
 | **Web** | Cloudflare Pages / any static host | `pnpm build` then serve `web/dist`. |
 | **Android** | GitHub Actions / local Gradle | JDK 17 + Android SDK 35; APK uploaded as a workflow artifact. |
 
@@ -143,7 +145,7 @@ In order:
 5. [netmoat](https://github.com/xyro-nyx/netmoat) — no-root Android firewall
 
 Security policy and contributing guides live in each package (`SECURITY.md`, `CONTRIBUTING.md`).
-Maintainer: [@xyro-nyx](https://github.com/xyro-nyx).
+Maintainer: [@thesentientproject](https://github.com/thesentientproject).
 
 > The private credentials/source mirror (`sentient-config`) is intentionally **not** part of this
 > public repository. It holds secrets and stays private.

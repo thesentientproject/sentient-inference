@@ -53,5 +53,5 @@ const server = http.createServer((req, res) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`Sentient Command Center running at http://${HOST}:${PORT}`);
-  console.log('Login with your Gateway Endpoint (e.g. https://ai-gateway.shashikantkashyap900.workers.dev) and Gateway Token.');
+  console.log('Login with your Gateway Endpoint (e.g. http://127.0.0.1:8787) and Gateway Token.');
 });

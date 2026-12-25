@@ -41,11 +41,15 @@ const MODULES = [
   'mcp.js',
   'router.js',
   'dashboard.js',
+  'command-center-html.js',
   'semcache.js',
   'memory.js',
   'memory_manager.js',
   'worker.js'
 ];
+
+const syncArgs = process.argv.includes('--check') ? ' --check' : '';
+execSync(`"${process.execPath}" "${join(__dirname, 'sync-command-center.mjs')}"${syncArgs}`, { stdio: 'inherit' });
 
 function stripModuleSyntax(code, filename) {
   // Strip single-line and multi-line relative imports: import ... from './...' or '../...';

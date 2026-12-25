@@ -114,7 +114,7 @@ process.on('SIGTERM', () => shutdown('SIGTERM'));
 server.listen(opts.port, opts.host, () => {
   const shownHost = opts.host === '0.0.0.0' ? 'localhost' : opts.host;
   console.log(`Sentient Gateway (${process.platform}/${process.arch}) listening on http://${opts.host}:${opts.port}`);
-  console.log(`Local endpoint: http://${shownHost}:${opts.port}  |  Studio UI: http://${shownHost}:${opts.port}/app`);
+  console.log(`Local endpoint: http://${shownHost}:${opts.port}  |  Command Center: http://${shownHost}:${opts.port}/app`);
   console.log(`KV storage: ${path.resolve(opts.dataDir)}  |  Canary cron: ${opts.cron ? 'enabled (10m)' : 'disabled'}`);
   if (!process.env.GATEWAY_TOKEN && !secrets.hasFileSecrets) {
     console.log(`Gateway Token: ${secrets.gatewayToken}`);

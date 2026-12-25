@@ -11,8 +11,8 @@
 <h3>Zero-Pause Free AI Inference API &amp; Coding-Agent Router (<code>OpenAI</code> · <code>Anthropic</code> · <code>MCP</code>)</h3>
 
 <p>
-  <a href="https://github.com/xyro-nyx/sentient/actions/workflows/gateway-ci.yml"><img src="https://github.com/xyro-nyx/sentient/actions/workflows/gateway-ci.yml/badge.svg" alt="CI" /></a>
-  <a href="https://github.com/xyro-nyx/sentient/releases"><img src="https://img.shields.io/github/v/release/xyro-nyx/sentient?color=7c3aed" alt="Release" /></a>
+  <a href="https://github.com/thesentientproject/sentient-inference/actions/workflows/gateway-ci.yml"><img src="https://github.com/thesentientproject/sentient-inference/actions/workflows/gateway-ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/thesentientproject/sentient-inference/releases"><img src="https://img.shields.io/github/v/release/thesentientproject/sentient-inference?color=7c3aed" alt="Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f59e0b.svg" alt="License: MIT" /></a>
   <a href="https://workers.cloudflare.com"><img src="https://img.shields.io/badge/Edge-Cloudflare%20Workers-f38020?logo=cloudflare&logoColor=white" alt="Cloudflare Workers" /></a>
   <a href="#deploy-anywhere"><img src="https://img.shields.io/badge/Platforms-Linux%20%7C%20macOS%20%7C%20Windows%20%7C%20Docker%20%7C%20RPi%20%7C%20Termux-0ea5e9" alt="Cross-Platform" /></a>
@@ -27,7 +27,7 @@
   <a href="#virtual-models--endpoints">Virtual Models &amp; API</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="#deploy-anywhere">Deploy Anywhere</a> ·
-  <a href="https://github.com/xyro-nyx/sentient/tree/main/web">Web UI</a>
+  <a href="https://github.com/thesentientproject/sentient-inference/tree/main/web">Web UI</a>
 </p>
 
 </div>
@@ -107,7 +107,8 @@ Use stable virtual model IDs so client configs never break when individual free-
 - `POST /v1/research` — Multi-source deep research synthesis
 - `POST /v1/context/outline` — Compact repository symbol/outline mapper for coding agents
 - `POST /v1/agent/subagent` &amp; `/v1/agent/jobs` — Background agent orchestration &amp; checkpointing
-- `GET /app` — Built-in Studio &amp; Artifacts Canvas web interface
+- `GET /` (browsers) &amp; `GET /app` — Sentient Command Center web interface (same page locally and on Workers)
+- `GET /dashboard` — Legacy Studio &amp; Artifacts Canvas shell
 
 </details>
 
@@ -142,28 +143,34 @@ node scripts/model-autopilot.mjs --canary --sync-opencode
 Zero third-party npm dependencies (`Node.js 18+`). Deploy on Cloudflare's edge or self-host across **Linux, macOS, Windows, Docker, Raspberry Pi (`arm64`/`armv7`), and Termux (Android)** with persistent file-backed KV state (`.data/gateway-kv.json`) and built-in 10-minute canary recovery.
 
 ```bash
-git clone https://github.com/xyro-nyx/sentient.git
-cd sentient/gateway
+git clone https://github.com/thesentientproject/sentient-inference.git
+cd sentient-inference/gateway
 npm run setup   # Creates .env with auto-generated GATEWAY_TOKEN & verifies bundle
+npm run serve   # http://127.0.0.1:8787/ (Command Center at / and /app)
 ```
+
+The Command Center is served by the gateway itself in every mode: open `http://127.0.0.1:8787/` locally or `https://YOUR-WORKER.workers.dev/` on Cloudflare, then log in with `GATEWAY_TOKEN`. The token is kept only in `sessionStorage` and cleared when the tab closes. API clients and `curl` still get JSON health from `GET /`; `/app` always returns the Command Center, and `/dashboard` keeps the legacy Studio UI.
 
 ### Cloudflare Workers (Edge Serverless)
 
 ```bash
-# Option A: Cross-platform API deployer (reads .env / env vars — no wrangler required)
+# Option A: Cross-platform API deployer (reads .env / env vars — no wrangler binary required)
 npm run deploy:cf   # or npm run deploy
 
-# Option B: Wrangler CLI
+# Option B: Wrangler CLI (requires a platform Wrangler supports, e.g. desktop OS or CI)
 cp wrangler.toml.example wrangler.toml
+# replace REPLACE_WITH_YOUR_KV_NAMESPACE_ID (npx wrangler kv namespace create GATEWAY_KV)
 npx wrangler deploy
 ```
 
 ### Docker &amp; Docker Compose (`x86_64`, Apple Silicon `arm64`, Raspberry Pi `arm64/armv7`)
 
 ```bash
-# Reads keys from .env and persists KV state in Docker volume sentient_data
-docker compose up -d --build
+npm run setup                 # ensures .env exists with a token (or copy .env.example -> .env)
+docker compose up -d --build  # optional .env via env_file (Compose 2.24+); state in sentient_data volume
 ```
+
+Docker loads `.env` automatically when present (optional `env_file`), maps host `${PORT:-8787}` to container `8787`, and persists KV state in the `sentient_data` volume. If you did not run `npm run setup`, the gateway generates a token into the volume and prints it in `docker compose logs sentient-gateway`.
 
 ### Linux &amp; Raspberry Pi (Bare-Metal + `systemd`)
 
@@ -171,30 +178,48 @@ docker compose up -d --build
 # Run directly on port 8787 (bind 0.0.0.0 for LAN access)
 HOST=0.0.0.0 PORT=8787 npm run serve
 
-# Or install as a boot-time systemd service (see deploy/systemd/sentient-gateway.service)
-sudo cp deploy/systemd/sentient-gateway.service /etc/systemd/system/
-sudo systemctl enable --now sentient-gateway
+# Or install as a boot-time systemd service (generates a unit for your user + checkout path)
+npm run setup
+sudo sh deploy/systemd/install.sh
+# If node is only on your user's PATH (nvm/asdf): sudo NODE_BIN="$(command -v node)" sh deploy/systemd/install.sh
+systemctl status sentient-gateway
+journalctl -u sentient-gateway -f
 ```
+
+The `EnvironmentFile` is optional (`-` prefix), so the service still starts without `.env` and writes a generated token to `.data/.gateway-token`.
 
 ### macOS &amp; Windows
 
-```powershell
-# Windows (PowerShell)
-npm run setup
-$env:HOST="127.0.0.1"; $env:PORT="8787"; npm run serve
+```bash
+# macOS (Terminal): run in foreground, or install a launchd agent for login startup
+cd gateway
+npm run setup && npm run serve
+sh deploy/macos/install-launchd.sh
+# logs: ~/Library/Logs/sentient-gateway.{out,err}.log
 ```
 
-```bash
-# macOS (Terminal)
-npm run setup && npm run serve
+```powershell
+# Windows (PowerShell)
+cd gateway
+npm run setup
+npm run serve
+# Optional: start at logon via Task Scheduler
+powershell -ExecutionPolicy Bypass -File deploy\windows\install-task.ps1
+# Status: Get-ScheduledTask -TaskName SentientGateway | Get-ScheduledTaskInfo
 ```
+
+On Windows PowerShell, override settings with `$env:HOST="0.0.0.0"; $env:PORT="8787"; npm run serve`.
+
+### Render (Optional Companion Service)
+
+Render Blueprints must live at the repository root (`render.yaml`). This repo's root `render.yaml` sets `rootDir: gateway` and runs `node render/server.mjs`; `gateway/render.yaml` is the equivalent for a standalone gateway checkout. The Render service is the optional probe/pipeline companion (requires `GATEWAY_URL`, `GATEWAY_TOKEN`, and a matching `RENDER_SHARED_SECRET` in both Render and the Worker). Render free instances spin down on idle and have an ephemeral filesystem, so deploy the main gateway on Cloudflare Workers or a persistent self-hosted host and point the companion at it. The Command Center itself is served by the main gateway.
 
 ### Android / Termux (Zero-Root, Pure Node Deploy)
 
 ```bash
 pkg install -y nodejs git
-git clone https://github.com/xyro-nyx/sentient.git
-cd sentient/gateway
+git clone https://github.com/thesentientproject/sentient-inference.git
+cd sentient-inference/gateway
 
 # Initialize .env, resolve Termux $PREFIX/tmp safely, and start local gateway
 npm run setup && npm run serve
@@ -203,11 +228,13 @@ npm run setup && npm run serve
 npm run autopilot -- --ensure
 npm run deploy:cf
 
-# Optional: auto-start at device boot with Termux:Boot
+# Optional: auto-start at device boot with Termux:Boot (install the Termux:Boot app and open it once)
 mkdir -p ~/.termux/boot
 cp deploy/termux/start-sentient-gateway.sh ~/.termux/boot/
 chmod +x ~/.termux/boot/start-sentient-gateway.sh
 ```
+
+The boot script uses Termux's `sh` shebang, takes `termux-wake-lock`, and auto-detects common clone paths (`~/sentient-inference/gateway`, `~/sentient/gateway`, `~/projects/...`, etc.). If your checkout is elsewhere, edit `GATEWAY_DIR` at the top of the copied boot script. Logs go to `$TMPDIR/sentient-gateway.log` (usually `$PREFIX/tmp`).
 
 <details>
 <summary><strong>Repository Layout</strong></summary>
@@ -217,11 +244,14 @@ gateway/
 ├── assets/                 # Vector banner and documentation visuals
 ├── command-center/         # Localhost Material 3 management console
 ├── deploy/
-│   ├── systemd/            # Linux / Raspberry Pi systemd unit template
+│   ├── systemd/            # Linux / Raspberry Pi unit template + install.sh
+│   ├── macos/              # LaunchAgent template + install-launchd.sh
+│   ├── windows/            # Task Scheduler logon installer (PowerShell)
 │   └── termux/             # Android Termux:Boot startup script
 ├── render/                 # Optional Render companion runner
 ├── scripts/
 │   ├── bundle.mjs          # Zero-dependency Worker module bundler
+│   ├── sync-command-center.mjs # Generates src/command-center-html.js from command-center/index.html
 │   ├── deploy-cf.mjs       # Cross-platform Cloudflare Workers + KV/D1 deployer
 │   ├── local-kv.mjs        # File-backed Cloudflare KV shim for self-hosting
 │   ├── local-server.mjs    # Standalone HTTP/SSE server + 10m canary cron
@@ -232,6 +262,7 @@ gateway/
 ├── src/                    # Modular Cloudflare Worker runtime
 ├── Dockerfile              # Multi-arch Alpine container image
 ├── docker-compose.yml      # One-command container stack with persistent KV volume
+├── render.yaml             # Render Blueprint for a standalone gateway checkout
 └── wrangler.toml.example   # Wrangler deployment template
 ```
 
@@ -242,10 +273,10 @@ gateway/
 ## Ecosystem
 
 - **Project Portal**: [thesentientproject.github.io](https://thesentientproject.github.io/)
-- **Web Frontend**: [sentient/web](https://github.com/xyro-nyx/sentient/tree/main/web) — React + TypeScript + Vite + Tailwind web client
+- **Web Frontend**: [sentient-inference/web](https://github.com/thesentientproject/sentient-inference/tree/main/web) — React + TypeScript + Vite + Tailwind web client
 - **Security Policy**: [SECURITY.md](SECURITY.md)
 - **Contributing**: [CONTRIBUTING.md](CONTRIBUTING.md)
-- **Maintainer**: [@xyro-nyx](https://github.com/xyro-nyx) / [@thesentientproject](https://github.com/thesentientproject)
+- **Maintainer**: [@thesentientproject](https://github.com/thesentientproject)
 
 ## License
 

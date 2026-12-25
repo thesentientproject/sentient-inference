@@ -1,35 +1,28 @@
 # Self-hosted Sentient Gateway (Docker Compose)
 # Run from the repository root:
-#   cp config/.env.example .env
+#   cp config/.env.example config/.env
 #   docker compose -f config/docker-compose.yml up -d --build
+#
+# Prefer the canonical stack in gateway/:
+#   cd gateway && npm run setup && docker compose up -d --build
 services:
   sentient-gateway:
     build:
-      context: .
+      context: ../gateway
       dockerfile: Dockerfile
     container_name: sentient-gateway
     restart: unless-stopped
     ports:
       - "${PORT:-8787}:8787"
+    env_file:
+      - path: .env
+        required: false
+      - path: ../gateway/.env
+        required: false
     environment:
       HOST: "0.0.0.0"
       PORT: "8787"
       DATA_DIR: "/data"
-      GATEWAY_TOKEN: "${GATEWAY_TOKEN:-}"
-      GROQ_KEYS: "${GROQ_KEYS:-}"
-      GEMINI_KEYS: "${GEMINI_KEYS:-}"
-      OPENROUTER_KEYS: "${OPENROUTER_KEYS:-}"
-      NVIDIA_KEYS: "${NVIDIA_KEYS:-}"
-      MISTRAL_KEYS: "${MISTRAL_KEYS:-}"
-      GITHUB_KEYS: "${GITHUB_KEYS:-}"
-      COHERE_KEYS: "${COHERE_KEYS:-}"
-      XKIRO_KEYS: "${XKIRO_KEYS:-}"
-      FREEMODEL_KEYS: "${FREEMODEL_KEYS:-}"
-      OPENCODE_KEYS: "${OPENCODE_KEYS:-}"
-      KILO_KEYS: "${KILO_KEYS:-}"
-      POLLINATIONS_KEYS: "${POLLINATIONS_KEYS:-}"
-      ANYAPI_KEYS: "${ANYAPI_KEYS:-}"
-      PUTER_TOKENS: "${PUTER_TOKENS:-}"
     volumes:
       - sentient_data:/data
 

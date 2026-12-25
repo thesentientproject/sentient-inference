@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'gateway/src/**'
+      - 'gateway/command-center/**'
       - 'gateway/migrations/**'
       - 'gateway/scripts/**'
       - 'gateway/package.json'
@@ -31,10 +32,27 @@ jobs:
       - name: Run unit tests & syntax checks
         run: |
           for f in src/*.js; do node --check "$f"; done
+          node scripts/sync-command-center.mjs --check
           npm run test:unit
           node scripts/test-free-only-policy.mjs
 
+      - name: Check Cloudflare credentials
+        id: cf
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_KEY: ${{ secrets.CLOUDFLARE_API_KEY }}
+          CLOUDFLARE_EMAIL: ${{ secrets.CLOUDFLARE_EMAIL }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CLOUDFLARE_ACCOUNT_ID" ] && { [ -n "$CLOUDFLARE_API_TOKEN" ] || { [ -n "$CLOUDFLARE_API_KEY" ] && [ -n "$CLOUDFLARE_EMAIL" ]; }; }; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping Cloudflare deploy: configure CLOUDFLARE_ACCOUNT_ID plus CLOUDFLARE_API_TOKEN (or CLOUDFLARE_API_KEY + CLOUDFLARE_EMAIL) repository secrets."
+          fi
+
       - name: Generate wrangler.jsonc from existing account resources
+        if: steps.cf.outputs.configured == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_API_KEY: ${{ secrets.CLOUDFLARE_API_KEY }}
@@ -96,6 +114,7 @@ jobs:
           EOF
 
       - name: Apply D1 migrations to ai-gateway-soul
+        if: steps.cf.outputs.configured == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_API_KEY: ${{ secrets.CLOUDFLARE_API_KEY }}
@@ -107,6 +126,7 @@ jobs:
         run: npx --yes wrangler@4 d1 migrations apply ai-gateway-soul --config wrangler.jsonc --remote --force
 
       - name: Deploy ai-gateway Worker via Wrangler (preserves existing secrets)
+        if: steps.cf.outputs.configured == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_API_KEY: ${{ secrets.CLOUDFLARE_API_KEY }}
@@ -115,12 +135,17 @@ jobs:
         run: npx --yes wrangler@4 deploy --config wrangler.jsonc
 
       - name: Smoke test /health endpoint
+        if: steps.cf.outputs.configured == 'true'
         env:
-          # Override via the GATEWAY_HEALTH_URL repo variable to probe another
-          # deployment; defaults to production.
+          # Set the GATEWAY_HEALTH_URL repository variable (e.g.
+          # https://ai-gateway.your-subdomain.workers.dev/health) to enable this.
           GATEWAY_HEALTH_URL: ${{ vars.GATEWAY_HEALTH_URL }}
         run: |
-          URL="${GATEWAY_HEALTH_URL:-https://ai-gateway.shashikantkashyap900.workers.dev/health}"
+          if [ -z "$GATEWAY_HEALTH_URL" ]; then
+            echo "::notice::Skipping health smoke test: set the GATEWAY_HEALTH_URL repository variable."
+            exit 0
+          fi
+          URL="$GATEWAY_HEALTH_URL"
           for attempt in 1 2 3 4 5; do
             if body=$(curl -fsSL --max-time 20 "$URL") && echo "$body" | node -e "
             let s = ''; process.stdin.on('data', d => s += d); process.stdin.on('end', () => {

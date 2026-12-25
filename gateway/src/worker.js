@@ -124,6 +124,7 @@ import {
 import { runMaintenanceBots, getMaintenanceSnapshot, applyMaintenanceProposal, dismissMaintenanceProposal } from './maintenance.js';
 import { syncDynamicCatalog, hydrateCatalogFromCache, scanFreeProviders } from './sync.js';
 import { renderDashboardHTML } from './dashboard.js';
+import { renderCommandCenterHTML } from './command-center-html.js';
 import { executeStructuredJson } from './structured.js';
 import { handleMCPRequest } from './mcp.js';
 import {
@@ -2221,7 +2222,7 @@ export default {
     }
 
     if (request.method === 'GET' && path === '/app') {
-      return new Response(renderDashboardHTML('chat'), {
+      return new Response(renderCommandCenterHTML(), {
         status: 200,
         headers: { 'Content-Type': 'text/html; charset=utf-8' }
       });
@@ -2234,14 +2235,14 @@ export default {
       });
     }
 
-    // Content-negotiated root homepage: serve AI WebApp to browsers, JSON health to API/curl clients
+    // Content-negotiated root homepage: serve Command Center to browsers, JSON health to API/curl clients
     const wantsHtmlRoot = request.method === 'GET'
       && path === '/'
       && (request.headers.get('accept') || '').includes('text/html')
       && !request.headers.get('authorization')
       && !request.headers.get('x-api-key');
     if (wantsHtmlRoot) {
-      return new Response(renderDashboardHTML('chat'), {
+      return new Response(renderCommandCenterHTML(), {
         status: 200,
         headers: { 'Content-Type': 'text/html; charset=utf-8' }
       });

@@ -13,7 +13,7 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
 import { join } from 'path';
 
-const GATEWAY_URL = 'https://ai-gateway.shashikantkashyap900.workers.dev';
+const GATEWAY_URL = (process.env.GATEWAY_URL || 'http://127.0.0.1:8787').replace(/\/+$/, '');
 const GATEWAY_TOKEN = process.env.GATEWAY_TOKEN || process.env.NOVE_GATEWAY_TOKEN || '';
 const NOVEL_ID = 'fdbda7eb-336f-48ac-95dc-66c83bce8db0';
 const PIPELINE_DIR = '/data/user/0/ai.antigem/files/home/projects/novel-workspace/pipeline';

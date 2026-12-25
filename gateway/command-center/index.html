@@ -275,11 +275,11 @@
   <div class="login-card">
     <span class="brand-pill">100% FREE-AI PRINCIPLE · M3 CONTROL PLANE</span>
     <h1>Sentient Command Center</h1>
-    <p class="sub">Connect to your Cloudflare Workers AI Gateway using your server endpoint address and admin gateway token.</p>
+    <p class="sub">Connect to your Sentient Gateway (local Node or Cloudflare Workers) using the server endpoint address and admin gateway token.</p>
     <form id="loginForm">
       <div class="field">
         <label for="loginEndpoint">Server Endpoint Address</label>
-        <input id="loginEndpoint" class="m3-input mono" type="url" required value="https://ai-gateway.shashikantkashyap900.workers.dev" placeholder="https://ai-gateway.your-subdomain.workers.dev" />
+        <input id="loginEndpoint" class="m3-input mono" type="url" required placeholder="http://127.0.0.1:8787 or https://ai-gateway.your-subdomain.workers.dev" />
       </div>
       <div class="field">
         <label for="loginToken">Gateway Token (Admin Credentials)</label>
@@ -288,9 +288,7 @@
           <button type="button" id="toggleLoginEye" class="eye-btn">Show</button>
         </div>
       </div>
-      <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--md-on-surface-variant);margin-bottom:16px;cursor:pointer;">
-        <input id="rememberCreds" type="checkbox" checked /> Remember endpoint &amp; token in this browser
-      </label>
+      <p class="sub" style="font-size:12px;margin:-8px 0 16px;">The token stays in this tab's session storage and is cleared when the browser closes.</p>
       <div id="loginErr" class="chip chip-err hidden" style="margin-bottom:12px;width:100%;justify-content:center;padding:8px 12px;border-radius:12px;"></div>
       <button id="loginBtn" type="submit" class="btn btn-filled btn-full">Authenticate &amp; Open Command Center</button>
     </form>
@@ -1067,12 +1065,9 @@ $('loginForm').onsubmit = async (e) => {
     const ep = $('loginEndpoint').value;
     const tok = $('loginToken').value;
     await authenticate(ep, tok);
-    if ($('rememberCreds').checked) {
-      localStorage.setItem('sentient_cc_endpoint', state.endpoint);
-      localStorage.setItem('sentient_cc_token', state.token);
-    } else {
-      localStorage.removeItem('sentient_cc_token');
-    }
+    localStorage.setItem('sentient_cc_endpoint', state.endpoint);
+    sessionStorage.setItem('sentient_cc_token', state.token);
+    localStorage.removeItem('sentient_cc_token');
     toast('Authenticated to gateway', 'ok');
   } catch (err) {
     $('loginErr').textContent = err.message;
@@ -1092,8 +1087,9 @@ $('themeToggleBtn').onclick = $('railThemeBtn').onclick = () => {
 $('accentSelect').onchange = () => applyTheme(document.documentElement.getAttribute('data-theme'), $('accentSelect').value);
 $('refreshAllBtn').onclick = () => refreshAll().then(() => toast('Refreshed', 'ok')).catch(e => toast(e.message, 'err'));
 $('logoutBtn').onclick = () => {
-  localStorage.removeItem('sentient_cc_token');
+  sessionStorage.removeItem('sentient_cc_token');
   state.token = '';
+  $('loginToken').value = '';
   $('appShell').classList.add('hidden');
   $('loginView').classList.remove('hidden');
 };
@@ -1305,11 +1301,18 @@ $('loadBackupBtn').onclick = () => api('/v1/admin/backup').then(r => { $('backup
   applyTheme(savedTheme, savedAccent);
 
   const ep = localStorage.getItem('sentient_cc_endpoint');
-  const tok = localStorage.getItem('sentient_cc_token');
-  if (ep) $('loginEndpoint').value = ep;
+  const tok = sessionStorage.getItem('sentient_cc_token');
+  localStorage.removeItem('sentient_cc_token');
+  if (ep) {
+    $('loginEndpoint').value = ep;
+  } else if (/^https?:$/.test(location.protocol) && location.port !== '4311') {
+    $('loginEndpoint').value = location.origin;
+  }
   if (ep && tok) {
     $('loginToken').value = tok;
-    authenticate(ep, tok).catch(() => {});
+    authenticate(ep, tok).catch(() => {
+      sessionStorage.removeItem('sentient_cc_token');
+    });
   }
 })();
 </script>

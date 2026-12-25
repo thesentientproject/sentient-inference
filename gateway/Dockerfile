@@ -2,7 +2,7 @@ FROM node:22-alpine
 
 LABEL org.opencontainers.image.title="Sentient Gateway" \
       org.opencontainers.image.description="Zero-pause free-tier AI inference API & coding-agent router (OpenAI, Anthropic, MCP)" \
-      org.opencontainers.image.source="https://github.com/xyro-nyx/sentient/tree/main/gateway" \
+      org.opencontainers.image.source="https://github.com/thesentientproject/sentient-inference/tree/main/gateway" \
       org.opencontainers.image.licenses="MIT"
 
 WORKDIR /app
