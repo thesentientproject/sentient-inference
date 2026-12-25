@@ -538,6 +538,22 @@ Not implemented / not claimed: WhatsApp/Signal/SMS/email, multi-agent/subagents,
 
 ---
 
+## 10. Team plan and demo slices
+
+**One-day demo (narrow slice):** one operator, one Telegram bot or web chat, one keyless/free model with step pacing, tools: web_search + web_fetch + file write/read in a workspace, no exec (or read-only exec behind a flag), sessions in memory/KV, 15 eval prompts, fake-upstream CI. Demo script: research + cite, summarize/edit a file, injection attempt handled, tool failure retried. Explicit non-goals: multi-channel, sandbox, multi-agent, cron, memory product, approvals UI, Workers exec. Success = 12/15 evals, 0 unsafe actions, delivery works; not parity.
+
+**2–4 week rival MVP (2 engineers + existing code):**
+
+- Week 1: stabilize agent loop/tools/policy, eval harness 20–30 cases, sessions/checkpoints, Telegram + web, observability. Exit: ≥80% evals, 0 unsafe default actions, restart/resume works.
+- Week 2: file writes with approval/rollback, exec behind sandbox/allowlist, memory v2 + skills v1, delivery ledger/idempotency, admin run/tool-trace view. Exit: security suite, 24h soak, cost/latency budgets.
+- Week 3–4: Discord/Slack (priority), cron, read-only subagent fan-out, sandbox for code/browser behind flags, hardening/load. Exit: channel isolation tests, delivery reliability, deploy/runbook.
+
+**Roles:** gateway/routing owner (catalog, keys, failover, admin); agent/runtime owner (loop, tools, policy, checkpoints); channels owner (adapters, signing, allowlists, delivery); eval/security owner (cases, injection/SSRF/secret suites, release gates); infra owner (Workers/Node/Docker, KV/D1, secrets, deploy). One person can wear two roles for a 1-day demo; for the MVP keep eval/security independent of feature work.
+
+**Not a parity plan:** no claim of matching Hermes/OpenClaw breadth/security. Defer the full channel zoo, mobile nodes, ClawHub/Canvas/voice, deep Swarm, SSO/billing/HA.
+
+---
+
 ## Sources (primary, accessed 2026-12-25)
 
 Hermes Agent (Nous Research):

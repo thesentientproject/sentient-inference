@@ -48,11 +48,16 @@ const env = {
   GATEWAY_KV: localKv,
   AGENT_WORKSPACE: path.join(opts.dataDir, 'workspace')
 };
-// Runtime agent knobs are process.env, while the worker env object is built
-// from .env/secrets; copy the AGENT_* namespace so local, Docker and InstaBox
-// picks up the same settings the Command Center shows.
+// Runtime agent/channel knobs are process.env, while the worker env object is
+// built from .env/secrets; copy the namespaces so local, Docker and InstaBox
+// pick up the same settings the Command Center shows.
+const RUNTIME_ENV_KEYS = new Set([
+  'TELEGRAM_WEBHOOK_SECRET', 'TELEGRAM_BOT_TOKEN',
+  'SLACK_SIGNING_SECRET', 'SLACK_BOT_TOKEN',
+  'DISCORD_CHANNEL_SECRET', 'WEBHOOK_CHANNEL_SECRET'
+]);
 for (const [key, value] of Object.entries(process.env)) {
-  if (key.startsWith('AGENT_') && value !== undefined) env[key] = value;
+  if ((key.startsWith('AGENT_') || RUNTIME_ENV_KEYS.has(key)) && value !== undefined) env[key] = value;
 }
 env.__AGENT_RUNTIME = createLocalToolRuntime({
   workspaceDir: env.AGENT_WORKSPACE,
