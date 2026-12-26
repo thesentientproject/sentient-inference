@@ -66,7 +66,7 @@ function fakeProvider(responses) {
   };
 }
 
-const tempRoot = process.env.SG_TEST_TMP || '/data/user/0/ai.antigem/files/usr/tmp/opencode';
+const tempRoot = process.env.SG_TEST_TMP || path.join(os.tmpdir(), 'sentient-gateway-tests');
 await fs.mkdir(tempRoot, { recursive: true });
 const store = { state: emptyState(), keyOverrides: {}, memoryKv: new Map() };
 const workspace = await fs.mkdtemp(path.join(tempRoot, 'sg-agent-'));
@@ -203,7 +203,7 @@ const fakeKv = {
 const kvRuntime = createKvRuntime(fakeKv, { prefix: 'test:' });
 const kvWrite = await runToolCall(kvRuntime, 'file_write', { path: 'a/b.txt', content: 'kv content' });
 const kvRead = await runToolCall(kvRuntime, 'file_read', { path: 'a/b.txt' });
-ok('KV runtime file write/read', kvWrite.ok && kvRead.ok && kvRead.output === 'kv content', kvRead.error);
+ok('KV runtime file write/read', kvWrite.ok && kvRead.ok && kvRead.output.includes('kv content') && /<untrusted_data source="file_read"/.test(kvRead.output) && (await kvRuntime.readFile('a/b.txt')) === 'kv content', kvRead.error);
 ok('KV runtime list', (await runToolCall(kvRuntime, 'file_list', { path: 'a', recursive: true })).ok);
 
 const failed = results.filter(r => !r.pass);

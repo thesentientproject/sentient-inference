@@ -5,6 +5,7 @@
  * JSON echo otherwise), and per-chat sessions. No network or API keys required.
  */
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { handleChannelMessage } from '../src/core/channels.js';
@@ -45,7 +46,7 @@ function fakeFetch(responses, log) {
   };
 }
 
-const tempRoot = process.env.SG_TEST_TMP || '/data/user/0/ai.antigem/files/usr/tmp/opencode';
+const tempRoot = process.env.SG_TEST_TMP || path.join(os.tmpdir(), 'sentient-gateway-tests');
 await fs.mkdir(tempRoot, { recursive: true });
 const workspace = await fs.mkdtemp(path.join(tempRoot, 'sg-channels-'));
 const memoryKv = new Map();

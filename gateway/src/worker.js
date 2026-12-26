@@ -13,14 +13,15 @@ import {
   jsonResponse,
   readJson
 } from './core/http.js';
-import { emptyState, getStore, saveKeyOverrides, saveState } from './core/state.js';
+import { emptyState, getD1OffloadHooks, getStore, registerD1OffloadHooks, saveKeyOverrides, saveState } from './core/state.js';
 import { getRuntimeConfig, mergeModelOverride } from './core/config.js';
 import { buildCatalogEntries, getCatalogView, listVisibleModels, routeChat } from './core/router.js';
 import { classifyProviderModels, discoverProvider } from './core/catalog.js';
 import { anthropicToOpenAIRequest } from './core/adapters.js';
 import { AGENT_TOOL_NAMES } from './core/agent-tools.js';
 import { agentSse, runAgentLoop } from './core/agent.js';
-import { runAgentRuntime } from './core/agent-runtime.js';
+import { approveAgentRun, getAgentRunStatus, runAgentRuntime } from './core/agent-runtime.js';
+import { hasD1, insertGatewayLog } from './store/d1.js';
 import { handleChannelMessage } from './core/channels.js';
 import { checkForUpdate } from './core/update-check.js';
 import { availableKeys, getGroupRuntime, groupQuotaRemaining, keySummary, resetRuntimeState } from './core/keys.js';
@@ -67,6 +68,50 @@ function unauthorized() {
   const res = errorResponse(401, 'Unauthorized', 'unauthorized');
   res.headers.set('WWW-Authenticate', 'Bearer realm="sentient-inference"');
   return res;
+}
+
+function ensureD1OffloadHooks(env) {
+  if (!hasD1(env) || getD1OffloadHooks()) return;
+  registerD1OffloadHooks({
+    async onLog(e, item) {
+      return insertGatewayLog(e, item);
+    },
+    async onStateSaved(e, stateObj) {
+      return insertGatewayLog(e, {
+        id: `state_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        level: 'info',
+        source: 'state',
+        message: 'Gateway state snapshot saved',
+        detail: stateObj?.updatedAt || null
+      });
+    },
+    async onKeysSaved(e) {
+      return insertGatewayLog(e, {
+        id: `keys_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        level: 'info',
+        source: 'keystore',
+        message: 'Gateway key overrides updated'
+      });
+    },
+    async onStateCleared(e) {
+      return insertGatewayLog(e, {
+        id: `clear_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        level: 'warn',
+        source: 'state',
+        message: 'Gateway persistent state cleared'
+      });
+    }
+  });
+}
+
+function checkAgentAuth(request, env, store) {
+  const bearer = extractBearerToken(request);
+  const paidHeader = (request.headers.get('x-paid-token') || '').trim();
+  const config = getRuntimeConfig(env, store);
+  const gatewayOk = isAdminAuthorized(request, env);
+  const presentedToken = paidHeader || bearer;
+  const paidOk = Boolean(config.routing.paidToken) && constantTimeEqual(presentedToken, config.routing.paidToken);
+  return { authorized: gatewayOk || paidOk, isAdminCaller: gatewayOk };
 }
 
 function publicHealth(env) {
@@ -865,13 +910,8 @@ async function handleRequest(request, env, url, path, method) {
   }
 
   if (method === 'POST' && path === '/v1/agent') {
-    const bearer = extractBearerToken(request);
-    const paidHeader = (request.headers.get('x-paid-token') || '').trim();
-    const config = getRuntimeConfig(env, store);
-    const gatewayOk = isAdminAuthorized(request, env);
-    const presentedToken = paidHeader || bearer;
-    const paidOk = Boolean(config.routing.paidToken) && constantTimeEqual(presentedToken, config.routing.paidToken);
-    if (!gatewayOk && !paidOk) return unauthorized();
+    const auth = checkAgentAuth(request, env, store);
+    if (!auth.authorized) return unauthorized();
     const body = await readJson(request);
     if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
     const result = await runAgentRuntime({
@@ -881,7 +921,7 @@ async function handleRequest(request, env, url, path, method) {
       clientFormat: 'openai',
       fetchImpl: fetch,
       now: Date.now(),
-      readOnly: true,
+      isAdminCaller: auth.isAdminCaller,
       signal: request.signal,
       deadlineAt: Number(env.AGENT_RUN_TIMEOUT_MS) ? Date.now() + Number(env.AGENT_RUN_TIMEOUT_MS) : null
     });
@@ -889,16 +929,35 @@ async function handleRequest(request, env, url, path, method) {
     return result;
   }
 
+  if (method === 'POST' && path === '/v1/agent/approve') {
+    const auth = checkAgentAuth(request, env, store);
+    if (!auth.authorized) return unauthorized();
+    const body = await readJson(request);
+    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    return approveAgentRun({
+      env,
+      store,
+      body,
+      fetchImpl: fetch,
+      now: Date.now(),
+      isAdminCaller: auth.isAdminCaller,
+      signal: request.signal
+    });
+  }
+
+  if (method === 'GET' && path.startsWith('/v1/agent/runs/') && path.split('/').length === 5) {
+    const auth = checkAgentAuth(request, env, store);
+    if (!auth.authorized) return unauthorized();
+    let runId;
+    try { runId = decodeURIComponent(path.slice('/v1/agent/runs/'.length)); } catch { return errorResponse(400, 'Invalid run id', 'invalid_run_id'); }
+    return getAgentRunStatus({ env, store, runId, now: Date.now() });
+  }
+
   if (method === 'POST' && path === '/v1/agent/run') {
     // Compatibility alias for the web/Android client shape during migration.
     // Delegates to /v1/agent and maps the canonical response to the web shape.
-    const bearer = extractBearerToken(request);
-    const paidHeader = (request.headers.get('x-paid-token') || '').trim();
-    const config = getRuntimeConfig(env, store);
-    const gatewayOk = isAdminAuthorized(request, env);
-    const presentedToken = paidHeader || bearer;
-    const paidOk = Boolean(config.routing.paidToken) && constantTimeEqual(presentedToken, config.routing.paidToken);
-    if (!gatewayOk && !paidOk) return unauthorized();
+    const auth = checkAgentAuth(request, env, store);
+    if (!auth.authorized) return unauthorized();
     const body = await readJson(request);
     if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
 
@@ -918,7 +977,7 @@ async function handleRequest(request, env, url, path, method) {
       clientFormat: 'openai',
       fetchImpl: fetch,
       now: Date.now(),
-      readOnly: true,
+      isAdminCaller: auth.isAdminCaller,
       signal: request.signal,
       deadlineAt: Number(env.AGENT_RUN_TIMEOUT_MS) ? Date.now() + Number(env.AGENT_RUN_TIMEOUT_MS) : null
     });
@@ -986,6 +1045,7 @@ export default {
       return new Response(null, { status: 204, headers: { ...baseHeaders(), ...cors } });
     }
     env.GATEWAY_VERSION = env.GATEWAY_VERSION || VERSION;
+    ensureD1OffloadHooks(env);
     if (env.GATEWAY_KV) await hydrateSkillsAndMcpsFromKV(env);
     try {
       const response = await handleRequest(request, env, url, path, method);

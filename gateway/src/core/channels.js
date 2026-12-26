@@ -10,7 +10,7 @@
  * are deliberately not claimed here; see docs/research/cross-channel-agent-plan.md.
  */
 import { constantTimeEqual } from './http.js';
-import { runAgentLoop } from './agent.js';
+import { runAgentRuntime } from './agent-runtime.js';
 import { handleDoctorMessage } from './doctor-bot.js';
 
 const MAX_TEXT = 4000;
@@ -256,13 +256,16 @@ export async function handleChannelMessage({
     { role: 'user', content: canonical.message.text }
   ];
   const model = String(env.AGENT_DEFAULT_MODEL || 'auto');
-  const result = await runAgentLoop({
+  // Unattended channels strictly default to read-only safe execution (never exposing unattended mutations).
+  const result = await runAgentRuntime({
     env,
     store,
     body: { model, messages, stream: false },
     clientFormat: 'openai',
     fetchImpl,
-    now
+    now,
+    readOnly: true,
+    isAdminCaller: false
   });
   if (!result.ok || result.status !== 200) {
     const detail = result.status === 200 ? '' : await result.text().catch(() => '');
@@ -281,7 +284,7 @@ export async function handleChannelMessage({
     mode: delivery.mode,
     deliveryError: delivery.error,
     steps: data.gateway_steps,
-    toolEvents: (data.gateway_tool_events || []).map(e => ({ name: e.name, ok: e.ok }))
+    toolEvents: (data.gateway_tool_events || []).map(e => ({ name: e.tool || e.name, ok: e.ok }))
   });
 }
 
