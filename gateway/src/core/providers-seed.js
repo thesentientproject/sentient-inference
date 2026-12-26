@@ -1644,5 +1644,51 @@ export const PROVIDERS_SEED = [
         }
       ]
     }
+  },
+  {
+    "id": "cloudflare",
+    "label": "Cloudflare (AI Gateway / Workers AI)",
+    "protocol": "openai",
+    "baseUrl": "https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}/ai/v1",
+    "baseUrlEnv": "CLOUDFLARE_BASE_URL",
+    "timeoutMs": 60000,
+    "enabled": true,
+    "headers": {
+      "cf-aig-gateway-id": "default"
+    },
+    "groups": [
+      {
+        "name": "free",
+        "env": "CLOUDFLARE_KEYS",
+        "allowedTiers": "free"
+      },
+      {
+        "name": "paid",
+        "env": "CLOUDFLARE_PAID_KEYS",
+        "allowedTiers": "paid"
+      }
+    ],
+    "catalog": {
+      "models": [
+        {
+          "id": "@cf/google/gemma-4-26b-a4b-it",
+          "tier": "free",
+          "classification": {
+            "source": "tag",
+            "evidence": "seed"
+          },
+          "enabled": true
+        },
+        {
+          "id": "@cf/deepseek-ai/deepseek-v4.1-flash-1214",
+          "tier": "paid",
+          "classification": {
+            "source": "tag",
+            "evidence": "seed"
+          },
+          "enabled": true
+        }
+      ]
+    }
   }
 ];

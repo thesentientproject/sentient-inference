@@ -1,7 +1,7 @@
 # Agent Approval & Resume (Phase 2 Design)
 
 Date: 2026-12-26
-Status: Proposed (awaiting approval)
+Status: Approved (2026-12-26, by user)
 Builds on: `2026-12-25-unified-agent-runtime-design.md`
 
 ## Goal
