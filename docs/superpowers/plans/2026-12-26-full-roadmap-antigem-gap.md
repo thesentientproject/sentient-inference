@@ -30,12 +30,17 @@ No local toolchain blocker. `rustc`/`cargo` (needed for Tauri) is absent on the 
 | 5 | **Android dual flavors (Play vs Operator)** | Single `com.sentient.operator` app | Dual productFlavors + dual manifests + SHA-256 signed self-updates; Accessibility operator features |
 | 6 | **Auth/pairing wiring** | D1 `gw_workspaces`/`gw_devices` schema + helpers exist | QR pairing endpoint, scoped `gw_tokens`, worker auth enforcement, RBAC checks |
 | 7 | **Automation** | `channels.js` + webhook secrets + Telegram/Slack outbound | Cron/heartbeat triggers, completion/failure notifications, Discord outbound, quiet hours, channel approval-queue policy |
-| 8 | **Desktop (Tauri) — LAST** | Web Studio; Instabox stack VPS with Rust | Tauri v2 project built on the VPS, not on the phone |
+| 8 | **Desktop — PWA first, Tauri LAST** | Web build; Instabox stack VPS with Rust for Tauri | PWA from the web build; Tauri v2 later on the VPS |
 | 9 | **Connect to PC** | None | LAN device discovery + agent sharing between phone and desktop |
 | 10 | **Community ecosystem** | None | Plugin API/store, mini apps, translations, pets |
 | 11 | **Visual Mind, memory/learning, containers, subagents, evals** | None | Separate later phases per PDF |
 
 ### Product decisions (user, 2026-12-26)
+
+**Locked UI/UX design system** — see `docs/superpowers/specs/2026-12-26-sentient-companion-ui-design-lock.md` (Status: Locked).
+- Web: **Next.js + shadcn/ui + Tailwind CSS**. Android: **Expo + React Native Reusables + NativeWind**. Desktop: **PWA first, Tauri later** (Tauri on Instabox stack VPS, last). **No Tamagui**, no default zinc shadcn dashboard look.
+- Visual tokens: deep navy `#070B1A`, glass cards, violet → cyan gradient accents, Inter, Lucide, 16px card radius, 24px rounded glowing composer.
+- Layout: left history sidebar, top model pill with quota ring, center chat, agent process timeline card, suggestion cards.
 
 **Cross-channel coverage — every social/messenger app.**
 Goal is to cover all social media messenger apps, not just the current four. Existing base: `gateway/src/core/channels.js` handles `telegram`, `discord`, `slack`, `webhook` (inbound normalization + webhook secret verification; outbound delivery for Telegram and Slack). Planned additions: **Line, WeChat, KakaoTalk, Signal**, and others as adapters are added. Each adapter needs inbound payload normalization, signature/secret verification, and outbound delivery; channels stay read-only/deny for mutations unless an explicit approval policy is later granted.
@@ -60,7 +65,7 @@ Goal is to cover all providers by default. Existing base: **50 seeded providers*
 5. **Automation** — cron/heartbeat + notifications on top of `channels.js`.
 6. **Dual Android flavors + community ecosystem**.
 7. **Visual Mind / memory / containers / evals** (PDF later phases).
-8. **Desktop (Tauri v2) — LAST**, built on the **Instabox stack VPS** (Rust toolchain lives there, not on the phone). Connect to PC follows once desktop exists.
+8. **Desktop — PWA first, then Tauri v2 LAST** on the **Instabox stack VPS** (Rust lives there, not on the phone). Connect to PC follows once desktop exists.
 
 ## Bottom line
 Toolchain is **ready**. The Android app, channel webhooks, and D1 device/pairing schema already exist. What's lacking is **feature wiring and product completion** — most importantly Phase 2 approval UI (web + Android), auth/pairing endpoints, automation triggers, and the terminal/editor/flavor features that make it match AntiGem. Tauri desktop is deliberately last and will be built on the Instabox stack VPS.
