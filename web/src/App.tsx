@@ -36,12 +36,14 @@ import {
   resolvePersonalityId,
 } from "./lib/workspace";
 import {
+  ApprovalRequiredError,
   CORE_MODEL_IDS,
   DEFAULT_GATEWAY_URL,
   THEMES,
   fetchModels,
   fetchSkills,
   generateImage,
+  resumeAgentApproval,
   runAgentLoop,
   streamChatCompletion,
 } from "./lib/gateway";
@@ -125,6 +127,19 @@ export function App() {
   const [studioTab, setStudioTab] = useState<StudioTabId | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [pendingApproval, setPendingApproval] = useState<{
+    chatId: string;
+    messageId: string;
+    runId: string;
+    approvalId: string;
+    tool: string;
+    risk: string;
+    argsPreview?: string;
+    expiresAt?: string;
+    approving?: boolean;
+    editing?: boolean;
+    editText?: string;
+  } | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -451,7 +466,18 @@ export function App() {
         );
       }
     } catch (e) {
-      if ((e as Error).name !== "AbortError") {
+      if (useAgent && e instanceof ApprovalRequiredError) {
+        setPendingApproval({
+          chatId: cid,
+          messageId: aMsgId,
+          runId: e.runId,
+          approvalId: e.approval.id,
+          tool: e.approval.tool,
+          risk: e.approval.risk,
+          argsPreview: e.approval.args_preview,
+          expiresAt: e.approval.expires_at,
+        });
+      } else if ((e as Error).name !== "AbortError") {
         updateChat(cid, (c) => ({
           ...c,
           messages: c.messages.map((m) =>
@@ -462,6 +488,43 @@ export function App() {
     } finally {
       abortRef.current = null;
       setIsStreaming(false);
+    }
+  }
+
+  async function decideApproval(decision: "approve" | "deny", editedArgs?: Record<string, unknown>) {
+    if (!pendingApproval || pendingApproval.approving) return;
+    const { chatId, messageId, runId, approvalId } = pendingApproval;
+    setPendingApproval((p) => (p ? { ...p, approving: true } : p));
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setIsStreaming(true);
+    try {
+      const res = await resumeAgentApproval(
+        baseUrl,
+        token,
+        { runId, approvalId, decision, editedArgs },
+        controller.signal,
+      );
+      updateChat(chatId, (c) => ({
+        ...c,
+        messages: c.messages.map((m) =>
+          m.id === messageId
+            ? {
+                ...m,
+                content: res.reply || m.content,
+                toolTrace: [...(m.toolTrace || []), ...(res.toolTrace || [])],
+                meta: `${res.provider || "agent"} / ${res.model || "auto"} · ${res.steps || 1} step(s)`,
+              }
+            : m,
+        ),
+      }));
+      setPendingApproval(null);
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") notify(`Approval: ${(e as Error).message}`);
+    } finally {
+      abortRef.current = null;
+      setIsStreaming(false);
+      setPendingApproval((p) => (p ? { ...p, approving: false } : p));
     }
   }
 
@@ -873,6 +936,79 @@ export function App() {
                   </div>
                 ),
               )}
+            </div>
+          )}
+
+          {pendingApproval && pendingApproval.chatId === activeChat.id && (
+            <div
+              className="mx-auto mt-4 max-w-3xl rounded-2xl border p-4 space-y-3"
+              style={{ borderColor: "#d97706", background: "var(--surface)" }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-amber-500">Approval required</span>
+                <span className="text-xs rounded-md px-2 py-0.5 border" style={{ borderColor: "var(--border)" }}>
+                  {pendingApproval.tool} · {pendingApproval.risk}
+                </span>
+              </div>
+              {pendingApproval.argsPreview && (
+                <pre
+                  className="text-xs overflow-x-auto rounded-lg p-2.5 border"
+                  style={{ borderColor: "var(--border)", background: "var(--bg)" }}
+                >
+                  {pendingApproval.argsPreview}
+                </pre>
+              )}
+              {pendingApproval.editing && (
+                <textarea
+                  value={pendingApproval.editText || ""}
+                  onChange={(e) => setPendingApproval((p) => (p ? { ...p, editText: e.target.value } : p))}
+                  rows={3}
+                  placeholder='Edited tool arguments as JSON, e.g. {"path":"safe.txt"}'
+                  className="w-full text-xs rounded-lg p-2.5 border font-mono"
+                  style={{ borderColor: "var(--border)", background: "var(--bg)", color: "var(--text)" }}
+                />
+              )}
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  disabled={pendingApproval.approving}
+                  onClick={() => {
+                    let edited: Record<string, unknown> | undefined;
+                    if (pendingApproval.editing) {
+                      try {
+                        edited = JSON.parse(pendingApproval.editText || "{}");
+                      } catch {
+                        notify("Edited args must be valid JSON");
+                        return;
+                      }
+                    }
+                    void decideApproval("approve", edited);
+                  }}
+                  className="px-3 py-1.5 rounded-lg font-medium text-white bg-teal-600 hover:bg-teal-500 disabled:opacity-50"
+                >
+                  {pendingApproval.approving ? "Working…" : "Approve"}
+                </button>
+                <button
+                  type="button"
+                  disabled={pendingApproval.approving}
+                  onClick={() => void decideApproval("deny")}
+                  className="px-3 py-1.5 rounded-lg font-medium text-white bg-red-600 hover:bg-red-500 disabled:opacity-50"
+                >
+                  Deny
+                </button>
+                <button
+                  type="button"
+                  disabled={pendingApproval.approving}
+                  onClick={() => setPendingApproval((p) => (p ? { ...p, editing: !p.editing, editText: p.editText || p.argsPreview || "{}" } : p))}
+                  className="px-3 py-1.5 rounded-lg border hover:bg-white/5 disabled:opacity-50"
+                  style={{ borderColor: "var(--border)" }}
+                >
+                  {pendingApproval.editing ? "Cancel edit" : "Edit args"}
+                </button>
+                {pendingApproval.expiresAt && (
+                  <span className="ml-auto opacity-70">Expires {pendingApproval.expiresAt}</span>
+                )}
+              </div>
             </div>
           )}
         </div>

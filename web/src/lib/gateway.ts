@@ -1,4 +1,4 @@
-import {
+import type {
   BridgeDeviceInfo,
   PublishPack,
   RemoteMcpInfo,
@@ -191,6 +191,27 @@ export async function streamChatCompletion(
   }
 }
 
+export interface PendingApproval {
+  id: string;
+  tool: string;
+  risk: "read" | "reversible" | "consequential" | string;
+  args?: Record<string, unknown>;
+  args_preview?: string;
+  idempotency_key?: string;
+  expires_at?: string;
+}
+
+export class ApprovalRequiredError extends Error {
+  runId: string;
+  approval: PendingApproval;
+  constructor(message: string, runId: string, approval: PendingApproval) {
+    super(message);
+    this.name = "ApprovalRequiredError";
+    this.runId = runId;
+    this.approval = approval;
+  }
+}
+
 export async function runAgentLoop(
   baseUrl: string,
   token: string,
@@ -214,6 +235,9 @@ export async function runAgentLoop(
     }),
   });
   const j = await res.json();
+  if (res.status === 409 && j?.error?.code === "approval_required" && j?.run_id && j?.approval) {
+    throw new ApprovalRequiredError(j.error.message || "Tool requires approval", j.run_id, j.approval);
+  }
   if (!res.ok) {
     throw new Error(j?.error?.message || `HTTP ${res.status}`);
   }
@@ -223,6 +247,42 @@ export async function runAgentLoop(
     model?: string;
     steps?: number;
     toolTrace?: Array<{ tool: string; durationMs?: number }>;
+  };
+}
+
+export async function resumeAgentApproval(
+  baseUrl: string,
+  token: string,
+  payload: {
+    runId: string;
+    approvalId: string;
+    decision: "approve" | "deny";
+    editedArgs?: Record<string, unknown>;
+  },
+  signal?: AbortSignal,
+) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/agent/approve`, {
+    method: "POST",
+    headers: authHeaders(token),
+    signal,
+    body: JSON.stringify({
+      run_id: payload.runId,
+      approval_id: payload.approvalId,
+      decision: payload.decision,
+      ...(payload.editedArgs ? { edited_args: payload.editedArgs } : {}),
+    }),
+  });
+  const j = await res.json();
+  if (!res.ok) {
+    throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  }
+  return j as {
+    reply?: string;
+    provider?: string;
+    model?: string;
+    steps?: number;
+    toolTrace?: Array<{ tool: string; durationMs?: number }>;
+    status?: string;
   };
 }
 
