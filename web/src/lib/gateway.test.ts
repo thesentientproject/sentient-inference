@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   ApprovalRequiredError,
   GatewayError,
+  fetchQuota,
   resumeAgentApproval,
   runAgentLoop,
 } from "./gateway.ts";
@@ -149,4 +150,19 @@ test("resumeAgentApproval forwards AbortSignal and surfaces stale-claim errors",
     /Approval already claimed/,
   );
   assert.equal(seenSignal, controller.signal);
+});
+
+test("fetchQuota sums capped group limits and reports null when no limits exist", async () => {
+  stubFetch(async () => new Response(JSON.stringify({
+    ok: true,
+    groups: [
+      { quotaLimit: 1000, quotaUsed: 280 },
+      { quotaLimit: 800, quotaUsed: 1000 },
+      { quotaLimit: null, quotaUsed: 50 },
+    ],
+  }), { status: 200 }));
+  assert.deepEqual(await fetchQuota("http://127.0.0.1:8787", "tok"), { percent: 71, used: 1280, limit: 1800 });
+
+  stubFetch(async () => new Response(JSON.stringify({ ok: true, groups: [{ quotaLimit: null, quotaUsed: 50 }] }), { status: 200 }));
+  assert.deepEqual(await fetchQuota("http://127.0.0.1:8787", "tok"), { percent: null, used: null, limit: null });
 });

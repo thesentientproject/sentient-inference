@@ -177,11 +177,10 @@ export function Composer({
             setDragging(false);
             processFiles(e.dataTransfer.files);
           }}
-          className="rounded-[24px] border transition-colors shadow-lg"
+          className="rounded-[24px] border transition-colors composer-glow backdrop-blur-xl"
           style={{
             background: "var(--composer)",
             borderColor: dragging ? "var(--accent)" : "var(--border-strong)",
-            boxShadow: "var(--shadow)",
           }}
         >
           {/* Attachments Shelf */}
@@ -406,7 +405,7 @@ export function Composer({
                 disabled={!canSend}
                 onClick={onSend}
                 className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition disabled:opacity-35"
-                style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
+                style={{ background: "var(--gradient-accent)", color: "#ffffff" }}
                 title="Send message"
               >
                 <ArrowUp className="w-4 h-4 stroke-[2.5]" />

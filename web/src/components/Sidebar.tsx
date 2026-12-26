@@ -95,7 +95,12 @@ export function Sidebar({
             alt="Sentient"
             className="w-8 h-8 shrink-0"
           />
-          <span className="font-serif text-[18px] font-bold tracking-tight">Sentient</span>
+          <span className="text-[16px] font-semibold tracking-tight leading-tight">
+            Sentient
+            <span className="block text-[10px] font-medium" style={{ color: "var(--muted)" }}>
+              Companion
+            </span>
+          </span>
         </div>
         <button
           type="button"
@@ -119,15 +124,14 @@ export function Sidebar({
             onNewChat();
             onCloseMobile();
           }}
-          className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[13.5px] font-medium border transition hover:opacity-90"
+          className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-2xl text-[13.5px] font-medium transition hover:brightness-110"
           style={{
-            background: "var(--surface)",
-            borderColor: "var(--border)",
-            color: "var(--text)",
+            background: "var(--gradient-accent)",
+            color: "#ffffff",
           }}
         >
-          <Plus className="w-4 h-4" style={{ color: "var(--accent)" }} />
-          New chat
+          <Plus className="w-4 h-4" />
+          New Chat
         </button>
 
         {chats.length > 4 && (

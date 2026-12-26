@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
+  CalendarDays,
   Check,
+  Code2,
   Copy,
   Download,
   FolderKanban,
@@ -9,10 +11,13 @@ import {
   Palette,
   PanelLeftOpen,
   RotateCcw,
+  Search,
   Settings,
+  Sparkles,
   SquarePen,
   Volume2,
   Wrench,
+  Zap,
 } from "lucide-react";
 import {
   Attachment,
@@ -42,6 +47,7 @@ import {
   GatewayError,
   THEMES,
   fetchModels,
+  fetchQuota,
   fetchSkills,
   generateImage,
   resumeAgentApproval,
@@ -100,7 +106,7 @@ export function App() {
 
   const [theme, setTheme] = useState<ThemeId>(() => {
     const saved = localStorage.getItem(STORAGE_THEME) as ThemeId | null;
-    return THEMES.some((t) => t.id === saved) ? (saved as ThemeId) : "claude-dark";
+    return THEMES.some((t) => t.id === saved) ? (saved as ThemeId) : "aurora";
   });
 
   const [chats, setChats] = useState<ChatSession[]>(() => {
@@ -114,6 +120,7 @@ export function App() {
   });
   const [activeId, setActiveId] = useState<string>(() => chats[0]?.id || "");
   const [models, setModels] = useState<string[]>(CORE_MODEL_IDS);
+  const [quota, setQuota] = useState<{ percent: number | null; used: number | null; limit: number | null }>({ percent: null, used: null, limit: null });
   const [skills, setSkills] = useState<SkillInfo[]>([]);
   const [projects, setProjects] = useState<ProjectItem[]>(loadProjects);
   const [personalities, setPersonalities] = useState<CustomPersonality[]>(loadCustomPersonalities);
@@ -190,6 +197,7 @@ export function App() {
     if (!token) return;
     fetchModels(baseUrl, token).then(setModels);
     fetchSkills(baseUrl, token).then(setSkills);
+    fetchQuota(baseUrl, token).then(setQuota).catch(() => {});
   }, [baseUrl, token]);
 
   // Auto-scroll on message update
@@ -608,26 +616,71 @@ export function App() {
               </button>
             )}
 
-            {/* Model Pill Selector */}
-            <select
-              value={activeChat.model}
-              onChange={(e) =>
-                updateChat(activeChat.id, (c) => ({ ...c, model: e.target.value }))
-              }
-              className="px-3 py-1.5 rounded-xl text-[13.5px] font-medium border outline-none max-w-[185px] sm:max-w-[260px] truncate cursor-pointer"
-              style={{
-                background: "var(--surface)",
-                borderColor: "var(--border)",
-                color: "var(--text)",
-              }}
-              title="Select AI Model or Smart Group"
+            {/* Model Pill with Quota Ring */}
+            <div
+              className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-2xl border backdrop-blur-md"
+              style={{ background: "var(--surface)", borderColor: "var(--border)" }}
             >
-              {models.map((m) => (
-                <option key={m} value={m}>
-                  {m === "auto" ? "Sentient AI Auto" : m}
-                </option>
-              ))}
-            </select>
+              <Sparkles className="w-4 h-4 shrink-0 text-violet-400" />
+              <select
+                value={activeChat.model}
+                onChange={(e) =>
+                  updateChat(activeChat.id, (c) => ({ ...c, model: e.target.value }))
+                }
+                className="bg-transparent text-[13.5px] font-medium outline-none max-w-[150px] sm:max-w-[210px] truncate cursor-pointer"
+                style={{ color: "var(--text)" }}
+                title="Select AI Model or Smart Group"
+              >
+                {models.map((m) => (
+                  <option key={m} value={m} style={{ background: "#070B1A" }}>
+                    {m === "auto" ? "Sentient-1 Pro" : m}
+                  </option>
+                ))}
+              </select>
+              <span
+                className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium"
+                style={{ background: "rgba(52, 211, 153, 0.14)", color: "#34d399" }}
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                {activeChat.model === "paid" ? "Paid" : "Free"}
+              </span>
+              <svg width="30" height="30" viewBox="0 0 36 36" className="shrink-0" aria-label="Quota usage">
+                <defs>
+                  <linearGradient id="quotaGradient" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stopColor="#8b5cf6" />
+                    <stop offset="100%" stopColor="#22d3ee" />
+                  </linearGradient>
+                </defs>
+                <circle cx="18" cy="18" r="14" fill="none" stroke="var(--border-strong)" strokeWidth="3" />
+                <circle
+                  cx="18"
+                  cy="18"
+                  r="14"
+                  fill="none"
+                  stroke="url(#quotaGradient)"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                  strokeDasharray={`${2 * Math.PI * 14}`}
+                  strokeDashoffset={`${2 * Math.PI * 14 * (1 - (quota.percent ?? 0) / 100)}`}
+                  transform="rotate(-90 18 18)"
+                />
+                <text
+                  x="18"
+                  y="21.5"
+                  textAnchor="middle"
+                  fill="var(--text)"
+                  fontSize="9"
+                  fontWeight="600"
+                >
+                  {quota.percent === null ? "--" : `${quota.percent}%`}
+                </text>
+              </svg>
+              {quota.limit !== null && (
+                <span className="hidden md:inline text-[11px]" style={{ color: "var(--muted)" }}>
+                  {quota.used} / {quota.limit}
+                </span>
+              )}
+            </div>
 
             {projects.length > 0 && (
               <button
@@ -650,6 +703,16 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <span
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-2xl border text-xs font-medium"
+              style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+              title="Agent runtime status"
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${isStreaming ? "bg-cyan-400 pulse-glow" : "bg-emerald-400"}`}
+              />
+              <span style={{ color: "var(--text-soft)" }}>{isStreaming ? "Live" : "Idle"}</span>
+            </span>
             <button
               type="button"
               onClick={handleNewChat}
@@ -722,88 +785,75 @@ export function App() {
         <div ref={scrollRef} className="flex-1 overflow-y-auto px-3 sm:px-6">
           {activeChat.messages.length === 0 ? (
             <div className="min-h-full flex flex-col items-center justify-center py-10 max-w-[800px] mx-auto text-center">
-              {/* Hero Brand Card */}
               <div
-                className="w-full max-w-[520px] rounded-3xl overflow-hidden relative mb-8 group"
-                style={{
-                  border: "1px solid var(--border)",
-                  background: "linear-gradient(135deg, var(--surface), var(--surface-2))",
-                  boxShadow: "var(--shadow-glow)",
-                }}
+                className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-xs font-medium mb-5 backdrop-blur-md"
+                style={{ background: "var(--surface)", borderColor: "var(--border)", color: "var(--text-soft)" }}
               >
-                <div className="absolute inset-0 bg-[url('./opening.jpg')] bg-cover bg-center opacity-60 group-hover:opacity-80 transition-opacity duration-500" />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
-                <div className="relative z-10 p-8 flex items-center gap-4">
-                  <img
-                    src="./assets/logo-mark.png"
-                    alt="Sentient Logo"
-                    className="w-12 h-12 shrink-0 rounded-xl border border-white/10"
-                  />
-                  <div className="text-left">
-                    <div className="text-white font-semibold text-[26px] tracking-tight leading-none">Sentient</div>
-                    <div className="text-zinc-300/90 text-[10.5px] uppercase tracking-[0.2em] font-medium mt-1">THE SENTIENT PROJECT</div>
-                  </div>
-                </div>
-              </div>
-
-              <h1 className="text-white font-light text-[3rem] sm:text-[4rem] tracking-tight mb-3 leading-tight fade-in">
+                <Sparkles className="w-3.5 h-3.5 text-violet-400" />
                 {getGreeting()}
+              </div>
+              <h1 className="font-semibold text-[2.4rem] sm:text-[3.5rem] tracking-tight mb-3 leading-tight fade-in">
+                How can I help you today?
               </h1>
-              <p className="text-text-soft text-lg mb-8 max-w-[600px] leading-relaxed fade-in" style={{ animationDelay: "0.1s" }}>
-                Your personal agentic AI companion. Chat, browse, generate, and build — all from one workspace.
+              <p className="text-[15px] mb-9 max-w-[520px] leading-relaxed fade-in" style={{ color: "var(--muted)", animationDelay: "0.1s" }}>
+                Your companion for thinking, building and getting things done — powered by the agent you choose.
               </p>
 
-              {/* Quick Actions Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-[600px] fade-in" style={{ animationDelay: "0.2s" }}>
+              {/* Suggestion Cards */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 w-full max-w-[860px] fade-in" style={{ animationDelay: "0.2s" }}>
                 {[
                   {
-                    title: "Browse & summarize live web",
-                    desc: "Agentic browser tool for any URL",
-                    prompt: "Fetch and summarize https://news.ycombinator.com",
-                    agent: true,
-                    icon: "🌐",
+                    title: "Plan my week",
+                    desc: "Turn goals into a clear schedule.",
+                    prompt: "Help me plan my week around my top goals",
+                    icon: CalendarDays,
+                    tint: "#8b5cf6",
                   },
                   {
-                    title: "Check cron & system health",
-                    desc: "Inspect schedules and providers",
-                    prompt: "Check all active gateway cron schedules",
-                    agent: true,
-                    icon: "⚙️",
+                    title: "Research & summarize",
+                    desc: "Search the web and distill key points.",
+                    prompt: "Research the latest on AI agent runtimes and summarize the key points",
+                    icon: Search,
+                    tint: "#38bdf8",
                   },
                   {
-                    title: "Generate FLUX illustration",
-                    desc: "Create custom artwork and scenes",
-                    prompt: "/img sunlit futuristic library, detailed anime style",
-                    agent: false,
-                    icon: "🎨",
+                    title: "Build something",
+                    desc: "Write, code and debug with agents.",
+                    prompt: "Build a small todo app and explain the architecture",
+                    icon: Code2,
+                    tint: "#a78bfa",
                   },
                   {
-                    title: "Open Novel Publish Studio",
-                    desc: "Format chapters for Royal Road & more",
-                    action: () => setStudioTab("publish"),
-                    icon: "📚",
+                    title: "Automate a task",
+                    desc: "Let agents handle repetitive steps.",
+                    prompt: "Draft an automation plan for triaging my inbox",
+                    icon: Zap,
+                    tint: "#22d3ee",
                   },
-                ].map((card) => (
-                  <button
-                    key={card.title}
-                    type="button"
-                    onClick={() => {
-                      if (card.action) card.action();
-                      else if (card.prompt) submitPrompt(card.prompt, card.agent);
-                    }}
-                    className="flex items-center gap-3 px-5 py-4 rounded-2xl border text-left transition-all hover:border-accent/50 hover:bg-surface-hover hover:scale-[1.01]"
-                    style={{
-                      background: "var(--surface)",
-                      borderColor: "var(--border)",
-                    }}
-                  >
-                    <span className="text-2xl shrink-0">{card.icon}</span>
-                    <div>
-                      <div className="text-text font-medium text-sm leading-tight">{card.title}</div>
-                      <div className="text-text-soft text-xs leading-snug">{card.desc}</div>
-                    </div>
-                  </button>
-                ))}
+                ].map((card) => {
+                  const Icon = card.icon;
+                  return (
+                    <button
+                      key={card.title}
+                      type="button"
+                      onClick={() => submitPrompt(card.prompt, true)}
+                      className="glass-panel p-4 text-left transition hover:border-violet-400/40"
+                    >
+                      <div
+                        className="w-8 h-8 rounded-lg flex items-center justify-center mb-3"
+                        style={{ background: `${card.tint}22`, color: card.tint }}
+                      >
+                        <Icon className="w-4 h-4" />
+                      </div>
+                      <div className="font-medium text-[13.5px] leading-tight" style={{ color: "var(--text)" }}>
+                        {card.title}
+                      </div>
+                      <div className="text-[12px] leading-snug mt-1" style={{ color: "var(--muted)" }}>
+                        {card.desc}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           ) : (
@@ -856,24 +906,40 @@ export function App() {
                       className="w-6 h-6 shrink-0 mt-0.5 drop-shadow-[0_0_10px_rgba(0,180,255,0.3)]"
                     />
                     <div className="flex-1 min-w-0">
-                      {/* Tool Trace Chips */}
+                      {/* Agent Process Timeline */}
                       {msg.toolTrace && msg.toolTrace.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5 mb-2.5">
-                          {msg.toolTrace.map((t, i) => (
-                            <span
-                              key={i}
-                              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] border"
-                              style={{
-                                background: "var(--surface)",
-                                borderColor: "var(--border)",
-                                color: "var(--muted)",
-                              }}
-                            >
-                              <Wrench className="w-3 h-3" style={{ color: "var(--accent)" }} />
-                              {t.tool}
-                              {t.durationMs ? ` · ${t.durationMs}ms` : ""}
+                        <div className="glass-panel mb-3 overflow-hidden" style={{ borderRadius: "var(--card-radius)" }}>
+                          <div
+                            className="flex items-center justify-between px-4 py-2.5 border-b"
+                            style={{ borderColor: "var(--border)" }}
+                          >
+                            <div className="flex items-center gap-2 text-[13px] font-semibold" style={{ color: "var(--text)" }}>
+                              <Sparkles className="w-4 h-4 text-violet-400" />
+                              Agent process
+                            </div>
+                            <span className="inline-flex items-center gap-1.5 text-[11px]" style={{ color: "var(--muted)" }}>
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                              {isStreaming && idx === activeChat.messages.length - 1 ? "Live" : "Complete"}
                             </span>
-                          ))}
+                          </div>
+                          <div className="divide-y" style={{ borderColor: "var(--border)" }}>
+                            {msg.toolTrace.map((t, i) => (
+                              <div key={i} className="flex items-center gap-3 px-4 py-2.5 text-[12.5px]">
+                                <span
+                                  className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+                                  style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
+                                >
+                                  <Wrench className="w-3.5 h-3.5" />
+                                </span>
+                                <span className="font-medium truncate" style={{ color: "var(--text-soft)" }}>
+                                  {t.tool}
+                                </span>
+                                <span className="ml-auto shrink-0" style={{ color: "var(--muted)" }}>
+                                  {t.durationMs ? `${t.durationMs}ms` : t.ok === false ? "Failed" : "Done"}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
                         </div>
                       )}
 
@@ -962,8 +1028,8 @@ export function App() {
 
           {pendingApproval && pendingApproval.chatId === activeChat.id && (
             <div
-              className="mx-auto mt-4 max-w-3xl rounded-2xl border p-4 space-y-3"
-              style={{ borderColor: "#d97706", background: "var(--surface)" }}
+              className="glass-panel mx-auto mt-4 max-w-3xl p-4 space-y-3"
+              style={{ borderColor: "rgba(251, 191, 36, 0.55)", borderRadius: "var(--card-radius)" }}
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-sm font-semibold text-amber-500">Approval required</span>

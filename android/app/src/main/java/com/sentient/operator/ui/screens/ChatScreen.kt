@@ -418,7 +418,7 @@ fun ChatScreen(
                         onValueChange = { input = it },
                         modifier = Modifier.weight(1f),
                         placeholder = { Text("Message the operator…") },
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(24.dp),
                         maxLines = 5
                     )
                     IconButton(

@@ -31,10 +31,10 @@ export const THEMES: ThemeOption[] = [
   },
   {
     id: "aurora",
-    label: "Midnight Aurora",
-    dot: "#f38020",
-    metaColor: "#090d16",
-    desc: "Deep slate & glow",
+    label: "Dark Aurora",
+    dot: "#8b5cf6",
+    metaColor: "#070B1A",
+    desc: "Deep navy, violet → cyan glass",
   },
   {
     id: "sakura",
@@ -332,6 +332,32 @@ export async function generateImage(baseUrl: string, token: string, prompt: stri
   return {
     dataUrl: `data:${mime};base64,${j.data[0].b64_json}`,
     meta: `${prov} / ${mdl}`,
+  };
+}
+
+export async function fetchQuota(baseUrl: string, token: string): Promise<{
+  percent: number | null;
+  used: number | null;
+  limit: number | null;
+}> {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/quota`, {
+    headers: authHeaders(token),
+  });
+  if (!res.ok) return { percent: null, used: null, limit: null };
+  const j = await res.json();
+  const groups = Array.isArray(j?.groups) ? j.groups : [];
+  let used = 0;
+  let limit = 0;
+  for (const g of groups) {
+    if (typeof g.quotaLimit === "number" && g.quotaLimit > 0) {
+      used += Number(g.quotaUsed) || 0;
+      limit += g.quotaLimit;
+    }
+  }
+  return {
+    percent: limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : null,
+    used: limit > 0 ? used : null,
+    limit: limit > 0 ? limit : null,
   };
 }
 
