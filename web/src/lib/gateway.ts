@@ -201,6 +201,17 @@ export interface PendingApproval {
   expires_at?: string;
 }
 
+export class GatewayError extends Error {
+  code?: string;
+  status?: number;
+  constructor(message: string, code?: string, status?: number) {
+    super(message);
+    this.name = "GatewayError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
 export class ApprovalRequiredError extends Error {
   runId: string;
   approval: PendingApproval;
@@ -210,6 +221,16 @@ export class ApprovalRequiredError extends Error {
     this.runId = runId;
     this.approval = approval;
   }
+}
+
+function isApprovalRequiredPayload(j: unknown): j is { error: { code: string; message?: string }; run_id: string; approval: PendingApproval } {
+  const p = j as { error?: { code?: string; message?: string }; run_id?: unknown; approval?: { id?: unknown; tool?: unknown } } | null;
+  return Boolean(
+    p && p.error?.code === "approval_required" &&
+    typeof p.run_id === "string" &&
+    typeof p.approval?.id === "string" &&
+    typeof p.approval?.tool === "string",
+  );
 }
 
 export async function runAgentLoop(
@@ -235,11 +256,11 @@ export async function runAgentLoop(
     }),
   });
   const j = await res.json();
-  if (res.status === 409 && j?.error?.code === "approval_required" && j?.run_id && j?.approval) {
+  if (res.status === 409 && isApprovalRequiredPayload(j)) {
     throw new ApprovalRequiredError(j.error.message || "Tool requires approval", j.run_id, j.approval);
   }
   if (!res.ok) {
-    throw new Error(j?.error?.message || `HTTP ${res.status}`);
+    throw new GatewayError(j?.error?.message || `HTTP ${res.status}`, j?.error?.code, res.status);
   }
   return j as {
     reply?: string;
@@ -273,16 +294,25 @@ export async function resumeAgentApproval(
     }),
   });
   const j = await res.json();
-  if (!res.ok) {
-    throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  if (res.status === 409 && isApprovalRequiredPayload(j)) {
+    throw new ApprovalRequiredError(j.error.message || "Tool requires approval", j.run_id, j.approval);
   }
-  return j as {
-    reply?: string;
-    provider?: string;
-    model?: string;
-    steps?: number;
-    toolTrace?: Array<{ tool: string; durationMs?: number }>;
-    status?: string;
+  if (!res.ok) {
+    throw new GatewayError(j?.error?.message || `HTTP ${res.status}`, j?.error?.code, res.status);
+  }
+  // /v1/agent/approve returns the canonical /v1/agent shape, not /v1/agent/run's alias shape.
+  return {
+    reply: j?.choices?.[0]?.message?.content,
+    toolTrace: Array.isArray(j?.gateway_tool_events)
+      ? j.gateway_tool_events.map((e: { tool: string; durationMs?: number; ok?: boolean }) => ({
+          tool: e.tool,
+          durationMs: e.durationMs,
+          ok: e.ok,
+        }))
+      : [],
+    provider: j?.gateway_provider,
+    model: j?.gateway_model,
+    steps: j?.gateway_steps,
   };
 }
 

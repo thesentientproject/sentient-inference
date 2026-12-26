@@ -39,6 +39,7 @@ import {
   ApprovalRequiredError,
   CORE_MODEL_IDS,
   DEFAULT_GATEWAY_URL,
+  GatewayError,
   THEMES,
   fetchModels,
   fetchSkills,
@@ -467,16 +468,7 @@ export function App() {
       }
     } catch (e) {
       if (useAgent && e instanceof ApprovalRequiredError) {
-        setPendingApproval({
-          chatId: cid,
-          messageId: aMsgId,
-          runId: e.runId,
-          approvalId: e.approval.id,
-          tool: e.approval.tool,
-          risk: e.approval.risk,
-          argsPreview: e.approval.args_preview,
-          expiresAt: e.approval.expires_at,
-        });
+        setPendingApproval(approvalCardState(e, cid, aMsgId));
       } else if ((e as Error).name !== "AbortError") {
         updateChat(cid, (c) => ({
           ...c,
@@ -489,6 +481,19 @@ export function App() {
       abortRef.current = null;
       setIsStreaming(false);
     }
+  }
+
+  function approvalCardState(e: ApprovalRequiredError, chatId: string, messageId: string) {
+    return {
+      chatId,
+      messageId,
+      runId: e.runId,
+      approvalId: e.approval.id,
+      tool: e.approval.tool,
+      risk: e.approval.risk,
+      argsPreview: e.approval.args_preview,
+      expiresAt: e.approval.expires_at,
+    };
   }
 
   async function decideApproval(decision: "approve" | "deny", editedArgs?: Record<string, unknown>) {
@@ -512,7 +517,7 @@ export function App() {
             ? {
                 ...m,
                 content: res.reply || m.content,
-                toolTrace: [...(m.toolTrace || []), ...(res.toolTrace || [])],
+                toolTrace: res.toolTrace,
                 meta: `${res.provider || "agent"} / ${res.model || "auto"} · ${res.steps || 1} step(s)`,
               }
             : m,
@@ -520,7 +525,23 @@ export function App() {
       }));
       setPendingApproval(null);
     } catch (e) {
-      if ((e as Error).name !== "AbortError") notify(`Approval: ${(e as Error).message}`);
+      if ((e as Error).name === "AbortError") return;
+      if (e instanceof ApprovalRequiredError) {
+        setPendingApproval(approvalCardState(e, chatId, messageId));
+      } else if (
+        e instanceof GatewayError &&
+        ["approval_expired", "run_not_found", "already_claimed", "approval_mismatch", "unknown_outcome"].includes(e.code || "")
+      ) {
+        updateChat(chatId, (c) => ({
+          ...c,
+          messages: c.messages.map((m) =>
+            m.id === messageId ? { ...m, content: `Approval unavailable: ${e.message}` } : m,
+          ),
+        }));
+        setPendingApproval(null);
+      } else {
+        notify(`Approval: ${(e as Error).message}`);
+      }
     } finally {
       abortRef.current = null;
       setIsStreaming(false);
@@ -974,9 +995,14 @@ export function App() {
                   disabled={pendingApproval.approving}
                   onClick={() => {
                     let edited: Record<string, unknown> | undefined;
-                    if (pendingApproval.editing) {
+                    if (pendingApproval.editing && pendingApproval.editText !== pendingApproval.argsPreview) {
                       try {
-                        edited = JSON.parse(pendingApproval.editText || "{}");
+                        const parsed = JSON.parse(pendingApproval.editText || "{}");
+                        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+                          notify("Edited args must be a JSON object");
+                          return;
+                        }
+                        edited = parsed as Record<string, unknown>;
                       } catch {
                         notify("Edited args must be valid JSON");
                         return;
