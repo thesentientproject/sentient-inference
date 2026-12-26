@@ -87,6 +87,12 @@ enum class Personality(val label: String, val prompt: String) {
     )
 }
 
+enum class AppThemeId(val label: String) {
+    AURORA("Dark Aurora"),
+    MIDNIGHT("Obsidian Amber"),
+    DAYLIGHT("Daylight")
+}
+
 data class AppSettings(
     val gatewayUrl: String = DEFAULT_GATEWAY_URL,
     val token: String = "",
@@ -104,7 +110,8 @@ data class AppSettings(
     val speakReplies: Boolean = false,
     val agentic: Boolean = false,
     val agentSkill: String = "",
-    val agentMcps: List<String> = emptyList()
+    val agentMcps: List<String> = emptyList(),
+    val themeId: AppThemeId = AppThemeId.AURORA
 )
 
 data class PickedImage(

@@ -2,12 +2,14 @@ package com.sentient.operator.ui.theme
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import com.sentient.operator.data.AppThemeId
 
 /**
- * LOCKED Sentient Companion — Dark Aurora (2026-12-26).
- * Deep navy #070B1A, glass navy surfaces, violet → cyan accents.
+ * LOCKED Sentient Companion — Dark Aurora default (2026-12-26),
+ * with dynamic runtime theme switching persisted per device.
  * See docs/superpowers/specs/2026-12-26-sentient-companion-ui-design-lock.md
  */
 private val AuroraColors = darkColorScheme(
@@ -34,13 +36,56 @@ private val AuroraColors = darkColorScheme(
     onErrorContainer = Color(0xFFFFE4E9)
 )
 
+private val MidnightColors = darkColorScheme(
+    primary = Color(0xFFF38020),
+    onPrimary = Color(0xFF140A02),
+    primaryContainer = Color(0xFF6B3308),
+    onPrimaryContainer = Color(0xFFFFF3E8),
+    secondary = Color(0xFF38BDF8),
+    onSecondary = Color(0xFF04141F),
+    secondaryContainer = Color(0xFF0C3B58),
+    onSecondaryContainer = Color(0xFFE0F6FF),
+    background = Color(0xFF0A0C10),
+    onBackground = Color(0xFFF1F5F9),
+    surface = Color(0xFF12161F),
+    onSurface = Color(0xFFF1F5F9),
+    surfaceVariant = Color(0xFF191E2A),
+    onSurfaceVariant = Color(0xFF8492A6),
+    outline = Color(0xFF2B3345),
+    outlineVariant = Color(0xFF232A3A),
+    error = Color(0xFFF87171)
+)
+
+private val DaylightColors = lightColorScheme(
+    primary = Color(0xFF6D28D9),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFEDE9FE),
+    onPrimaryContainer = Color(0xFF2E1065),
+    secondary = Color(0xFF0891B2),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFCFFAFE),
+    onSecondaryContainer = Color(0xFF083344),
+    background = Color(0xFFFAFAFF),
+    onBackground = Color(0xFF141730),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF141730),
+    surfaceVariant = Color(0xFFEEF0F8),
+    onSurfaceVariant = Color(0xFF4B5578),
+    outline = Color(0xFFC7CDE0),
+    error = Color(0xFFDC2626)
+)
+
 @Composable
 fun SentientTheme(
-    darkTheme: Boolean = true,
+    themeId: AppThemeId = AppThemeId.AURORA,
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = AuroraColors,
+        colorScheme = when (themeId) {
+            AppThemeId.AURORA -> AuroraColors
+            AppThemeId.MIDNIGHT -> MidnightColors
+            AppThemeId.DAYLIGHT -> DaylightColors
+        },
         content = content
     )
 }

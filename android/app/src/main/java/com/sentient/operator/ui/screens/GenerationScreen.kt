@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.sentient.operator.data.AppThemeId
 import com.sentient.operator.data.Personality
 import com.sentient.operator.ui.AppViewModel
 import com.sentient.operator.ui.components.LabeledField
@@ -127,6 +128,31 @@ fun GenerationScreen(vm: AppViewModel) {
                                     personalityMenu = false
                                 }
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            SectionCard(
+                title = "Appearance",
+                subtitle = "Theme applies immediately and is saved on this device."
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AppThemeId.entries.forEach { option ->
+                        val onClick = { vm.update { it.copy(themeId = option) } }
+                        if (vm.settings.themeId == option) {
+                            Button(onClick = onClick, modifier = Modifier.weight(1f)) {
+                                Text(option.label)
+                            }
+                        } else {
+                            OutlinedButton(onClick = onClick, modifier = Modifier.weight(1f)) {
+                                Text(option.label)
+                            }
                         }
                     }
                 }

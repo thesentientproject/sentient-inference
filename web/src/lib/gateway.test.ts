@@ -7,6 +7,7 @@ import {
   resumeAgentApproval,
   runAgentLoop,
 } from "./gateway.ts";
+import { DEFAULT_ACCENT, normalizeAccent } from "./theme.ts";
 
 const originalFetch = globalThis.fetch;
 
@@ -165,4 +166,10 @@ test("fetchQuota sums capped group limits and reports null when no limits exist"
 
   stubFetch(async () => new Response(JSON.stringify({ ok: true, groups: [{ quotaLimit: null, quotaUsed: 50 }] }), { status: 200 }));
   assert.deepEqual(await fetchQuota("http://127.0.0.1:8787", "tok"), { percent: null, used: null, limit: null });
+});
+
+test("normalizeAccent accepts valid hex pairs and rejects CSS injection", async () => {
+  assert.deepEqual(normalizeAccent({ primary: "#ff00aa", secondary: "#00e5ff" }), { primary: "#ff00aa", secondary: "#00e5ff" });
+  assert.deepEqual(normalizeAccent({ primary: "red; background:url(x)", secondary: "bad" }), DEFAULT_ACCENT);
+  assert.deepEqual(normalizeAccent(null), DEFAULT_ACCENT);
 });

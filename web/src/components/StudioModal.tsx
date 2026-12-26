@@ -29,6 +29,7 @@ import {
   SkillInfo,
   ThemeId,
 } from "../types";
+import { AccentColors, DEFAULT_ACCENT } from "../lib/theme";
 import { WorkspaceContextPanel } from "./WorkspaceContextPanel";
 import { SoulPlannerPanel } from "./SoulPlannerPanel";
 import {
@@ -78,6 +79,8 @@ interface StudioModalProps {
   onSaveConnection: (url: string, token: string) => void;
   theme: ThemeId;
   onSelectTheme: (t: ThemeId) => void;
+  accent: AccentColors;
+  onChangeAccent: (a: AccentColors) => void;
   activeMcps?: string[];
   onToggleChatMcp?: (id: string) => void;
   onExtensionsUpdated?: () => void;
@@ -106,6 +109,8 @@ export function StudioModal({
   onSaveConnection,
   theme,
   onSelectTheme,
+  accent,
+  onChangeAccent,
   activeMcps = [],
   onToggleChatMcp,
   onExtensionsUpdated,
@@ -420,6 +425,42 @@ export function StudioModal({
                       </button>
                     );
                   })}
+                </div>
+                <div
+                  className="flex flex-wrap items-center gap-3 p-3 rounded-xl border"
+                  style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                >
+                  <span className="text-xs font-medium" style={{ color: "var(--text-soft)" }}>
+                    Custom accent
+                  </span>
+                  <label className="inline-flex items-center gap-1.5 text-[11px]" style={{ color: "var(--muted)" }}>
+                    <input
+                      type="color"
+                      aria-label="Primary accent color"
+                      value={accent.primary}
+                      onChange={(e) => onChangeAccent({ ...accent, primary: e.target.value })}
+                      className="w-7 h-7 rounded cursor-pointer border-0 bg-transparent p-0"
+                    />
+                    Primary
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-[11px]" style={{ color: "var(--muted)" }}>
+                    <input
+                      type="color"
+                      aria-label="Secondary accent color"
+                      value={accent.secondary}
+                      onChange={(e) => onChangeAccent({ ...accent, secondary: e.target.value })}
+                      className="w-7 h-7 rounded cursor-pointer border-0 bg-transparent p-0"
+                    />
+                    Secondary
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => onChangeAccent(DEFAULT_ACCENT)}
+                    className="ml-auto text-[11px] px-2 py-1 rounded-lg border hover:opacity-80"
+                    style={{ borderColor: "var(--border)", color: "var(--muted)" }}
+                  >
+                    Reset to Aurora
+                  </button>
                 </div>
               </div>
             </>

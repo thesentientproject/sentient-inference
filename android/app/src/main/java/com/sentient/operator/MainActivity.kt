@@ -16,8 +16,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            SentientTheme {
-                val viewModel: AppViewModel = viewModel()
+            val viewModel: AppViewModel = viewModel()
+            SentientTheme(themeId = viewModel.settings.themeId) {
                 AppRoot(viewModel)
             }
         }

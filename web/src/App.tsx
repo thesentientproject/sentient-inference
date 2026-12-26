@@ -54,6 +54,7 @@ import {
   runAgentLoop,
   streamChatCompletion,
 } from "./lib/gateway";
+import { AccentColors, DEFAULT_ACCENT, applyAccent, clearAccent, loadAccent } from "./lib/theme";
 import { Sidebar } from "./components/Sidebar";
 import { Composer } from "./components/Composer";
 import { MarkdownBody } from "./components/MarkdownBody";
@@ -108,6 +109,7 @@ export function App() {
     const saved = localStorage.getItem(STORAGE_THEME) as ThemeId | null;
     return THEMES.some((t) => t.id === saved) ? (saved as ThemeId) : "aurora";
   });
+  const [accent, setAccent] = useState<AccentColors>(() => loadAccent());
 
   const [chats, setChats] = useState<ChatSession[]>(() => {
     try {
@@ -191,6 +193,15 @@ export function App() {
     const opt = THEMES.find((t) => t.id === theme);
     if (meta && opt) meta.setAttribute("content", opt.metaColor);
   }, [theme]);
+
+  // Dynamic accent palette (persisted; default resets to locked Dark Aurora tokens)
+  useEffect(() => {
+    if (accent.primary === DEFAULT_ACCENT.primary && accent.secondary === DEFAULT_ACCENT.secondary) {
+      clearAccent();
+    } else {
+      applyAccent(accent);
+    }
+  }, [accent]);
 
   // Load models & skills when token/baseUrl changes
   useEffect(() => {
@@ -1162,6 +1173,8 @@ export function App() {
         }}
         theme={theme}
         onSelectTheme={setTheme}
+        accent={accent}
+        onChangeAccent={setAccent}
         activeMcps={activeChat.activeMcps || []}
         onToggleChatMcp={(mcpId) =>
           updateChat(activeChat.id, (c) => {

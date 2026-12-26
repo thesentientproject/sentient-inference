@@ -35,7 +35,10 @@ class Store(context: Context) {
             speakReplies = prefs.getBoolean(KEY_SPEAK_REPLIES, defaults.speakReplies),
             agentic = prefs.getBoolean(KEY_AGENTIC, defaults.agentic),
             agentSkill = prefs.getString(KEY_AGENT_SKILL, "") ?: "",
-            agentMcps = readStringList(prefs.getString(KEY_AGENT_MCPS, "[]"))
+            agentMcps = readStringList(prefs.getString(KEY_AGENT_MCPS, "[]")),
+            themeId = runCatching {
+                AppThemeId.valueOf(prefs.getString(KEY_THEME, AppThemeId.AURORA.name)!!)
+            }.getOrDefault(AppThemeId.AURORA)
         )
     }
 
@@ -55,6 +58,7 @@ class Store(context: Context) {
             .putBoolean(KEY_AGENTIC, settings.agentic)
             .putString(KEY_AGENT_SKILL, settings.agentSkill)
             .putString(KEY_AGENT_MCPS, JSONArray(settings.agentMcps).toString())
+            .putString(KEY_THEME, settings.themeId.name)
             .apply()
         saveProviders(settings.providers)
     }
@@ -303,6 +307,7 @@ class Store(context: Context) {
         const val KEY_AGENTIC = "agentic"
         const val KEY_AGENT_SKILL = "agent_skill"
         const val KEY_AGENT_MCPS = "agent_mcps"
+        const val KEY_THEME = "theme"
         const val KEY_PROVIDERS = "providers"
         const val KEY_MESSAGES = "messages"
         const val KEY_MEMORY = "memory"
