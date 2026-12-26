@@ -117,6 +117,7 @@ async function main() {
     'core/agent-tools.js',
     'core/agent.js',
     'core/agent-runtime.js',
+    'skills.js',
   'core/channels.js',
     'core/update-check.js',
     'core/update-apply.js',
