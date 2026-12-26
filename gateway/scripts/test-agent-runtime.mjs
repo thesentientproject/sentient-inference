@@ -71,7 +71,7 @@ function fakeProvider(responses) {
 }
 
 const store = { state: emptyState(), keyOverrides: {}, memoryKv: new Map() };
-const tempRoot = process.env.SG_TEST_TMP || '/data/user/0/ai.antigem/files/usr/tmp/opencode';
+const tempRoot = process.env.SG_TEST_TMP || path.join(os.tmpdir(), 'sentient-gateway-tests');
 await fs.mkdir(tempRoot, { recursive: true });
 const workspace = await fs.mkdtemp(path.join(tempRoot, 'sg-agent-runtime-'));
 
