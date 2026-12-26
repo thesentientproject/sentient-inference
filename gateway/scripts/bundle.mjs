@@ -17,6 +17,7 @@ const TMP_BUNDLE_DIR = join(TMP_DIR, 'bundle');
 const DEPLOY_DIR = join(ROOT, '.deploy');
 
 const MODULES = [
+  'skills.js',
   'core/http.js',
   'core/state.js',
   'core/keys.js',
