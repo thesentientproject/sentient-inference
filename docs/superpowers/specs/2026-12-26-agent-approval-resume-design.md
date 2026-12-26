@@ -38,7 +38,7 @@ Why not: couples `/v1/agent` to SOUL plan schema/D1, inherits admin/Level-3 sema
 
 ### Policy (evaluated before execution)
 
-Policy source order (most specific wins): request override (only for admin-trusted callers) < skill policy < MCP/tool registry policy < runtime default. Default remains `deny` for mutating tools.
+Policy precedence (most specific wins): request override (only for admin-trusted callers) > skill policy > MCP/tool registry policy > runtime default. Default remains `deny` for mutating tools.
 
 Decision per tool call:
 - `allow` — execute (only for explicitly allowed read-safe/reversible cases configured by policy; never blanket allow-all).
@@ -77,10 +77,11 @@ Key: `agent_run:{run_id}` (TTL, default 15 min, cap 30 min). Value contains:
 - working messages (including tool results already appended) and pending tool call
 - counters: `steps`, `toolCalls`, `deadlineAt`
 - `gateway_tool_events`, `gateway_attempts`
-- pending approval record: id, tool, risk, args (capped/redacted), idempotency key, decision
+- pending approval record: id, tool, risk, args (capped/redacted for display), idempotency key, decision
+- pending call args kept server-side so approved execution performs the exact approved action (never returned in responses or audit)
 - result claim marker for the idempotency key
 
-Secrets/tokens are never stored; args are redacted by existing secret-redaction rules and size-capped.
+All client-facing approval payloads, public run views, and audit entries redact args with the existing secret-redaction rules and are size-capped. Env tokens are never stored in snapshots; the private KV snapshot is TTL-bounded.
 
 ### Resume endpoint
 
@@ -103,8 +104,8 @@ Optional: `GET /v1/agent/runs/{run_id}` for client polling/recovery (admin-only)
 
 - Tool side effects are never retried automatically. Unknown outcome (timeout after execution started, lost response) => tool result `unknown_outcome`, run fails closed (no auto-resume, no re-exec).
 - Provider failover reruns only the model call; appended tool results (including approved tool results) are preserved.
-- Resume after worker restart is supported only from the KV snapshot; if snapshot expired/missing, return `410 approval_expired`.
-- Mutating MCP tools require an idempotency key; tools that cannot supply/accept one run only under explicit `allow` policy, not `ask`-then-retry.
+- Resume after worker restart is supported only from the KV snapshot; missing run returns `404 run_not_found`, expired snapshot/approval returns `410 approval_expired`.
+- Mutating MCP tools use the same internal `started`/`completed` marker around the single call. MCP has no standard idempotency-key field, so a timeout or lost response after `started` is an unknown outcome that fails closed and is never retried; only explicit `allow` may skip human approval, and it still never auto-retries.
 
 ### Limits / safety
 
@@ -126,7 +127,7 @@ Optional: `GET /v1/agent/runs/{run_id}` for client polling/recovery (admin-only)
 - Approve executes once; repeated approve returns same result (idempotency).
 - Deny returns recoverable tool error and run continues.
 - Edited args revalidated; tool mismatch rejected.
-- Snapshot expiry => 410; missing run => 404.
+- Snapshot expiry => 410; missing run => 404; wrong approval id => 409.
 - Unknown-outcome tool is not retried/replayed.
 - Provider failover after approval preserves tool result.
 - Policy precedence (request/skill/MCP/default) and `consequential` default.
