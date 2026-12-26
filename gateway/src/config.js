@@ -590,7 +590,7 @@ export const PROVIDER_META = {
     // requiring keys, drop keyless and set KILO_KEYS instead.
     label: 'Kilo Gateway (free pool, keyless)',
     protocol: 'openai',
-    baseUrl: 'https://api.kilo.ai/api/gateway',
+    baseUrl: 'https://ai-gateway.kilo.ai/api/v1',
     envKey: 'KILO_KEYS',
     keyless: true,
     supportsTools: true,
@@ -709,7 +709,7 @@ export const PROVIDER_META = {
   together: {
     label: 'Together AI',
     protocol: 'openai',
-    baseUrl: 'https://api.together.xyz/v1',
+    baseUrl: 'https://api.together.ai/v1',
     envKey: 'TOGETHER_KEYS',
     supportsTools: true,
     timeoutMs: 15000
@@ -717,7 +717,7 @@ export const PROVIDER_META = {
   hyperbolic: {
     label: 'Hyperbolic',
     protocol: 'openai',
-    baseUrl: 'https://api.hyperbolic.xyz/v1',
+    baseUrl: 'https://api.hyperbolic.ai/inference/v1',
     envKey: 'HYPERBOLIC_KEYS',
     supportsTools: false,
     timeoutMs: 15000
@@ -844,7 +844,7 @@ export const PROVIDER_META = {
   bazaarlink: {
     label: 'BazaarLink (:free pool)',
     protocol: 'openai',
-    baseUrl: 'https://bazaarlink.ai/api/v1',
+    baseUrl: 'https://api.bazaarlink.ai/v1',
     envKey: 'BAZAARLINK_KEYS',
     supportsTools: true,
     timeoutMs: 25000

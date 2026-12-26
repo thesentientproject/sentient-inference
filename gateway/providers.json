@@ -250,7 +250,7 @@
       "baseUrl": "https://models.github.ai/inference",
       "baseUrlEnv": "GITHUB_BASE_URL",
       "timeoutMs": 60000,
-      "enabled": true,
+      "enabled": false,
       "groups": [
         {
           "name": "free",
@@ -470,7 +470,7 @@
       "id": "kilo",
       "label": "Kilo Gateway (free pool, keyless)",
       "protocol": "openai",
-      "baseUrl": "https://api.kilo.ai/api/gateway",
+      "baseUrl": "https://ai-gateway.kilo.ai/api/v1",
       "baseUrlEnv": "KILO_BASE_URL",
       "timeoutMs": 60000,
       "enabled": true,
@@ -647,7 +647,7 @@
       "id": "together",
       "label": "Together AI",
       "protocol": "openai",
-      "baseUrl": "https://api.together.xyz/v1",
+      "baseUrl": "https://api.together.ai/v1",
       "baseUrlEnv": "TOGETHER_BASE_URL",
       "timeoutMs": 60000,
       "enabled": true,
@@ -671,7 +671,7 @@
       "id": "hyperbolic",
       "label": "Hyperbolic",
       "protocol": "openai",
-      "baseUrl": "https://api.hyperbolic.xyz/v1",
+      "baseUrl": "https://api.hyperbolic.ai/inference/v1",
       "baseUrlEnv": "HYPERBOLIC_BASE_URL",
       "timeoutMs": 60000,
       "enabled": true,
@@ -1227,7 +1227,7 @@
       "id": "bazaarlink",
       "label": "BazaarLink (:free pool)",
       "protocol": "openai",
-      "baseUrl": "https://bazaarlink.ai/api/v1",
+      "baseUrl": "https://api.bazaarlink.ai/v1",
       "baseUrlEnv": "BAZAARLINK_BASE_URL",
       "timeoutMs": 60000,
       "enabled": true,
@@ -1528,7 +1528,7 @@
       "baseUrl": "https://logfare.ai/v1",
       "baseUrlEnv": "LOGFARE_BASE_URL",
       "timeoutMs": 60000,
-      "enabled": true,
+      "enabled": false,
       "groups": [
         {
           "name": "free",

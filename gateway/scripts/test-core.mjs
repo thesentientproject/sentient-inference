@@ -57,6 +57,15 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/openai/v1/chat/completions') {
     if (body?.stream) {
       streamHead();
+      if (model === 'stream-tool-model') {
+        res.write(`data: ${JSON.stringify({ id: 'chatcmpl-tool', object: 'chat.completion.chunk', created: 1, model, choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'get_weather', arguments: '' } }] }, finish_reason: null }] })}\n\n`);
+        res.write(`data: ${JSON.stringify({ id: 'chatcmpl-tool', object: 'chat.completion.chunk', created: 1, model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: '{"city":' } }] }, finish_reason: null }] })}\n\n`);
+        res.write(`data: ${JSON.stringify({ id: 'chatcmpl-tool', object: 'chat.completion.chunk', created: 1, model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: '"Paris"}' } }] }, finish_reason: null }] })}\n\n`);
+        res.write(`data: ${JSON.stringify({ id: 'chatcmpl-tool', object: 'chat.completion.chunk', created: 1, model, choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] })}\n\n`);
+        res.write('data: [DONE]\n\n');
+        res.end();
+        return;
+      }
       res.write(`data: ${JSON.stringify({ id: 'chatcmpl-stream', object: 'chat.completion.chunk', created: 1, model, choices: [{ index: 0, delta: { role: 'assistant', content: 'stream-ok' }, finish_reason: null }] })}\n\n`);
       res.write(`data: ${JSON.stringify({ id: 'chatcmpl-stream', object: 'chat.completion.chunk', created: 1, model, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
       res.write('data: [DONE]\n\n');
@@ -124,6 +133,17 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/anthropic/v1/messages') {
     if (body?.stream) {
       streamHead();
+      if (model === 'claude-tool') {
+        res.write(`event: message_start\ndata: ${JSON.stringify({ type: 'message_start', message: { id: 'msg_tool', type: 'message', role: 'assistant', model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 4, output_tokens: 0 } } })}\n\n`);
+        res.write(`event: content_block_start\ndata: ${JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_1', name: 'get_weather', input: {} } })}\n\n`);
+        res.write(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"city":' } })}\n\n`);
+        res.write(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '"Paris"}' } })}\n\n`);
+        res.write(`event: content_block_stop\ndata: ${JSON.stringify({ type: 'content_block_stop', index: 0 })}\n\n`);
+        res.write(`event: message_delta\ndata: ${JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 3 } })}\n\n`);
+        res.write(`event: message_stop\ndata: ${JSON.stringify({ type: 'message_stop' })}\n\n`);
+        res.end();
+        return;
+      }
       res.write(`event: message_start\ndata: ${JSON.stringify({ type: 'message_start', message: { id: 'msg_s', type: 'message', role: 'assistant', model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 4, output_tokens: 0 } } })}\n\n`);
       res.write(`event: content_block_start\ndata: ${JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })}\n\n`);
       res.write(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'anth-stream' } })}\n\n`);
@@ -132,6 +152,18 @@ const server = http.createServer(async (req, res) => {
       res.write(`event: message_stop\ndata: ${JSON.stringify({ type: 'message_stop' })}\n\n`);
       res.end();
       return;
+    }
+    if (model === 'claude-tool') {
+      return send(200, {
+        id: 'msg_tool',
+        type: 'message',
+        role: 'assistant',
+        model,
+        content: [{ type: 'tool_use', id: 'toolu_1', name: 'get_weather', input: { city: 'Paris' } }],
+        stop_reason: 'tool_use',
+        stop_sequence: null,
+        usage: { input_tokens: 4, output_tokens: 3 }
+      }, { 'anthropic-version': '2023-06-01' });
     }
     return send(200, {
       id: 'msg_1',
@@ -151,10 +183,23 @@ const server = http.createServer(async (req, res) => {
     const gemModel = decodeURIComponent(gemMatch[1]);
     if (action === 'streamGenerateContent') {
       streamHead();
+      if (gemModel === 'gemini-tool') {
+        res.write(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ functionCall: { name: 'get_weather', args: { city: 'Paris' } } }] } }] })}\n\n`);
+        res.write(`data: ${JSON.stringify({ candidates: [{ content: { parts: [] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 2, totalTokenCount: 5 } })}\n\n`);
+        res.end();
+        return;
+      }
       res.write(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: 'gem-stream' }] } }] })}\n\n`);
       res.write(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: '' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 2, totalTokenCount: 5 } })}\n\n`);
       res.end();
       return;
+    }
+    if (gemModel === 'gemini-tool') {
+      return send(200, {
+        candidates: [{ content: { parts: [{ functionCall: { name: 'get_weather', args: { city: 'Paris' } } }] }, finishReason: 'STOP' }],
+        modelVersion: gemModel,
+        usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 2, totalTokenCount: 5 }
+      });
     }
     return send(200, {
       candidates: [{ content: { parts: [{ text: 'gemini-ok' }] }, finishReason: 'STOP' }],
@@ -649,17 +694,17 @@ async function testAdaptersAndStreaming() {
   const env = localEnv();
   await addProvider(env, {
     id: 'anth', label: 'Anthropic Fake', protocol: 'anthropic', baseUrl: `${ORIGIN}/anthropic/v1`,
-    models: [{ id: 'claude-test', tier: 'free' }],
+    models: [{ id: 'claude-test', tier: 'free' }, { id: 'claude-tool', tier: 'free' }],
     groups: [{ name: 'free', env: 'ANTH_KEYS', allowedTiers: 'free' }]
   });
   await addProvider(env, {
     id: 'gem', label: 'Gemini Fake', protocol: 'gemini', baseUrl: `${ORIGIN}/gemini/v1beta`,
-    models: [{ id: 'gemini-model', tier: 'free' }],
+    models: [{ id: 'gemini-model', tier: 'free' }, { id: 'gemini-tool', tier: 'free' }],
     groups: [{ name: 'free', env: 'GEM_KEYS', allowedTiers: 'free' }]
   });
   await addProvider(env, {
     id: 'oai', label: 'OpenAI Fake', protocol: 'openai', baseUrl: `${ORIGIN}/openai/v1`,
-    models: [{ id: 'stream-model', tier: 'free' }],
+    models: [{ id: 'stream-model', tier: 'free' }, { id: 'stream-tool-model', tier: 'free' }],
     groups: [{ name: 'free', env: 'OAI_KEYS', allowedTiers: 'free' }]
   });
   await setKeys(env, 'anth', 'free', ['anth-key']);
@@ -803,6 +848,167 @@ async function testAdaptersAndStreaming() {
   logger = upstream.requests.at(-1);
   eq(logger.body.tools[0].name, 'get_weather', 'tool name translated');
   eq(logger.body.tools[0].input_schema.type, 'object', 'tool schema translated');
+
+  // Documented OpenAI fields: max_completion_tokens and tool_choice none
+  res = await call(env, '/v1/chat/completions', {
+    method: 'POST',
+    body: {
+      model: 'anth/claude-test',
+      max_completion_tokens: 77,
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [{ type: 'function', function: { name: 'get_weather', parameters: { type: 'object', properties: {} } } }],
+      tool_choice: 'none'
+    }
+  });
+  eq(res.status, 200, 'anthropic max_completion_tokens request 200');
+  logger = upstream.requests.at(-1);
+  eq(logger.body.max_tokens, 77, 'max_completion_tokens mapped to Anthropic max_tokens');
+  eq(logger.body.tool_choice, { type: 'none' }, 'tool_choice none documented Anthropic shape');
+
+  // Documented Anthropic fields: tool_choice none and usage
+  res = await call(env, '/v1/messages', {
+    method: 'POST',
+    body: {
+      model: 'stream-model',
+      max_tokens: 20,
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [{ name: 'get_weather', input_schema: { type: 'object', properties: {} } }],
+      tool_choice: { type: 'none' }
+    }
+  });
+  eq(res.status, 200, 'anthropic tool_choice none request 200');
+  logger = upstream.requests.at(-1);
+  eq(logger.body.tool_choice, 'none', 'Anthropic tool_choice none mapped to OpenAI');
+
+  // Gemini: documented parametersJsonSchema and toolConfig
+  res = await call(env, '/v1/chat/completions', {
+    method: 'POST',
+    body: {
+      model: 'gem/gemini-model',
+      max_completion_tokens: 55,
+      top_k: 7,
+      seed: 42,
+      presence_penalty: 0.1,
+      frequency_penalty: 0.2,
+      response_format: { type: 'json_object' },
+      messages: [{ role: 'user', content: 'weather?' }],
+      tools: [{
+        type: 'function',
+        function: {
+          name: 'get_weather',
+          description: 'weather',
+          parameters: {
+            type: 'object',
+            additionalProperties: false,
+            properties: { city: { type: 'string' } },
+            required: ['city']
+          }
+        }
+      }],
+      tool_choice: { type: 'function', function: { name: 'get_weather' } }
+    }
+  });
+  eq(res.status, 200, 'gemini documented request 200');
+  logger = upstream.requests.at(-1);
+  eq(logger.body.tools[0].functionDeclarations[0].parametersJsonSchema.additionalProperties, false, 'Gemini uses documented parametersJsonSchema');
+  ok(logger.body.tools[0].functionDeclarations[0].parameters === undefined, 'Gemini parameters and parametersJsonSchema are mutually exclusive');
+  eq(logger.body.toolConfig, { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: ['get_weather'] } }, 'Gemini toolConfig named tool');
+  eq(logger.body.generationConfig.maxOutputTokens, 55, 'Gemini max_completion_tokens mapped');
+  eq(logger.body.generationConfig.topK, 7, 'Gemini topK mapped');
+  eq(logger.body.generationConfig.seed, 42, 'Gemini seed mapped');
+  eq(logger.body.generationConfig.presencePenalty, 0.1, 'Gemini presencePenalty mapped');
+  eq(logger.body.generationConfig.frequencyPenalty, 0.2, 'Gemini frequencyPenalty mapped');
+  eq(logger.body.generationConfig.responseMimeType, 'application/json', 'Gemini json_object responseMimeType');
+
+  res = await call(env, '/v1/chat/completions', {
+    method: 'POST',
+    body: {
+      model: 'gem/gemini-model',
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [{ type: 'function', function: { name: 'get_weather', parameters: { type: 'object', properties: {} } } }],
+      tool_choice: 'none'
+    }
+  });
+  eq(res.status, 200, 'gemini tool_choice none 200');
+  logger = upstream.requests.at(-1);
+  eq(logger.body.toolConfig, { functionCallingConfig: { mode: 'NONE' } }, 'Gemini tool_choice none maps to NONE');
+
+  // Gemini function call responses (non-stream and stream)
+  res = await call(env, '/v1/chat/completions', {
+    method: 'POST',
+    body: {
+      model: 'gem/gemini-tool',
+      messages: [{ role: 'user', content: 'weather?' }],
+      tools: [{ type: 'function', function: { name: 'get_weather', parameters: { type: 'object', properties: {} } } }]
+    }
+  });
+  eq(res.status, 200, 'gemini tool response 200');
+  eq(res.json.choices[0].finish_reason, 'tool_calls', 'Gemini functionCall finish_reason');
+  eq(res.json.choices[0].message.tool_calls[0].function.name, 'get_weather', 'Gemini functionCall name');
+  eq(res.json.choices[0].message.tool_calls[0].function.arguments, '{"city":"Paris"}', 'Gemini functionCall args');
+
+  res = await call(env, '/v1/chat/completions', {
+    method: 'POST',
+    body: {
+      model: 'gem/gemini-tool',
+      stream: true,
+      messages: [{ role: 'user', content: 'weather?' }],
+      tools: [{ type: 'function', function: { name: 'get_weather', parameters: { type: 'object', properties: {} } } }]
+    }
+  });
+  eq(res.status, 200, 'gemini tool stream 200');
+  includes(res.text, '"tool_calls"', 'Gemini stream tool_calls delta');
+  includes(res.text, 'get_weather', 'Gemini stream tool name');
+  includes(res.text, '"finish_reason":"tool_calls"', 'Gemini stream finish_reason tool_calls');
+
+  // Anthropic streaming tool_use -> OpenAI SSE tool_calls
+  res = await call(env, '/v1/chat/completions', {
+    method: 'POST',
+    body: {
+      model: 'anth/claude-tool',
+      stream: true,
+      messages: [{ role: 'user', content: 'weather?' }],
+      tools: [{ type: 'function', function: { name: 'get_weather', parameters: { type: 'object', properties: {} } } }]
+    }
+  });
+  eq(res.status, 200, 'anthropic tool stream to openai 200');
+  includes(res.text, '"tool_calls"', 'Anthropic tool_use mapped to OpenAI tool_calls delta');
+  includes(res.text, 'get_weather', 'Anthropic tool stream name');
+  excludes(res.text, 'input_json_delta', 'Anthropic input_json_delta not leaked into OpenAI delta');
+  includes(res.text, '"finish_reason":"tool_calls"', 'Anthropic tool stream finish_reason');
+
+  // Anthropic non-stream tool_use -> OpenAI tool_calls
+  res = await call(env, '/v1/chat/completions', {
+    method: 'POST',
+    body: {
+      model: 'anth/claude-tool',
+      messages: [{ role: 'user', content: 'weather?' }],
+      tools: [{ type: 'function', function: { name: 'get_weather', parameters: { type: 'object', properties: {} } } }]
+    }
+  });
+  eq(res.status, 200, 'anthropic tool non-stream 200');
+  eq(res.json.choices[0].finish_reason, 'tool_calls', 'Anthropic tool_use finish_reason');
+  eq(res.json.choices[0].message.tool_calls[0].function.arguments, '{"city":"Paris"}', 'Anthropic tool_use args mapped');
+
+  // OpenAI streaming tool_calls -> Anthropic SSE content blocks
+  res = await call(env, '/v1/messages', {
+    method: 'POST',
+    body: {
+      model: 'stream-tool-model',
+      stream: true,
+      max_tokens: 50,
+      messages: [{ role: 'user', content: 'weather?' }],
+      tools: [{ name: 'get_weather', input_schema: { type: 'object', properties: {} } }]
+    }
+  });
+  eq(res.status, 200, 'openai tool stream to anthropic 200');
+  includes(res.text, 'event: content_block_start', 'Anthropic tool block start');
+  includes(res.text, '"type":"tool_use"', 'Anthropic tool_use block');
+  includes(res.text, 'event: content_block_delta', 'Anthropic tool block delta');
+  includes(res.text, 'input_json_delta', 'Anthropic input_json_delta emitted');
+  includes(res.text, '{\\"city\\":', 'Anthropic tool argument fragment 1 emitted');
+  includes(res.text, '\\"Paris\\"}', 'Anthropic tool argument fragment 2 emitted');
+  includes(res.text, '"stop_reason":"tool_use"', 'Anthropic tool stop_reason');
 }
 
 async function testClassification() {

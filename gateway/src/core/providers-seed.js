@@ -249,7 +249,7 @@ export const PROVIDERS_SEED = [
     "baseUrl": "https://models.github.ai/inference",
     "baseUrlEnv": "GITHUB_BASE_URL",
     "timeoutMs": 60000,
-    "enabled": true,
+    "enabled": false,
     "groups": [
       {
         "name": "free",
@@ -469,7 +469,7 @@ export const PROVIDERS_SEED = [
     "id": "kilo",
     "label": "Kilo Gateway (free pool, keyless)",
     "protocol": "openai",
-    "baseUrl": "https://api.kilo.ai/api/gateway",
+    "baseUrl": "https://ai-gateway.kilo.ai/api/v1",
     "baseUrlEnv": "KILO_BASE_URL",
     "timeoutMs": 60000,
     "enabled": true,
@@ -646,7 +646,7 @@ export const PROVIDERS_SEED = [
     "id": "together",
     "label": "Together AI",
     "protocol": "openai",
-    "baseUrl": "https://api.together.xyz/v1",
+    "baseUrl": "https://api.together.ai/v1",
     "baseUrlEnv": "TOGETHER_BASE_URL",
     "timeoutMs": 60000,
     "enabled": true,
@@ -670,7 +670,7 @@ export const PROVIDERS_SEED = [
     "id": "hyperbolic",
     "label": "Hyperbolic",
     "protocol": "openai",
-    "baseUrl": "https://api.hyperbolic.xyz/v1",
+    "baseUrl": "https://api.hyperbolic.ai/inference/v1",
     "baseUrlEnv": "HYPERBOLIC_BASE_URL",
     "timeoutMs": 60000,
     "enabled": true,
@@ -1226,7 +1226,7 @@ export const PROVIDERS_SEED = [
     "id": "bazaarlink",
     "label": "BazaarLink (:free pool)",
     "protocol": "openai",
-    "baseUrl": "https://bazaarlink.ai/api/v1",
+    "baseUrl": "https://api.bazaarlink.ai/v1",
     "baseUrlEnv": "BAZAARLINK_BASE_URL",
     "timeoutMs": 60000,
     "enabled": true,
@@ -1527,7 +1527,7 @@ export const PROVIDERS_SEED = [
     "baseUrl": "https://logfare.ai/v1",
     "baseUrlEnv": "LOGFARE_BASE_URL",
     "timeoutMs": 60000,
-    "enabled": true,
+    "enabled": false,
     "groups": [
       {
         "name": "free",
