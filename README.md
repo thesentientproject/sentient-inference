@@ -143,6 +143,27 @@ The core runtime is **read-only**: mutating built-ins (`file_write`, `file_edit`
 
 Responses carry `gateway_tool_events`, `gateway_attempts`, `gateway_provider`, and `gateway_model` (final successful step). `POST /v1/agent/run` is a compatibility alias returning the web/Android shape (`reply`, `provider`, `model`, `steps`, `toolTrace`); remove it once all clients call `/v1/agent` directly. Skills and remote MCPs are managed via `/v1/skills*` and `/v1/admin/mcps*` (admin token required).
 
+### Phase 2 — Agent Approval & Resume
+
+Phase 2 adds human-in-the-loop approval for mutating agent actions, gated by `AGENT_MUTATIONS` (default `disabled`):
+
+- `AGENT_MUTATIONS=disabled` — phase-1 read-only behavior (default). Mutating built-ins and consequential MCP tools are withheld/denied.
+- `AGENT_MUTATIONS=ask` — mutating tools pause with `409 approval_required`; the client calls `POST /v1/agent/approve` to approve/deny/edit; the run resumes from the stored snapshot. Android and unattended channels remain read-only.
+- `AGENT_MUTATIONS=allow` — explicitly allowed tools execute without a prompt (never blanket allow-all; policy precedence: request override > skill > MCP/tool registry > runtime default).
+
+Endpoints:
+- `POST /v1/agent` — may return `409 approval_required` with `run_id`, `approval` (tool, risk, redacted args, idempotency key, expiry).
+- `POST /v1/agent/approve` — `{ run_id, approval_id, decision: approve|deny, edited_args? }`. Atomically claims the pending approval; executes the tool once using the stored idempotency key; repeated approve returns the stored result.
+- `GET /v1/agent/runs/{run_id}` — public (redacted) run view for recovery/polling.
+
+Safety rules:
+- Tool side effects are never retried automatically. Unknown outcome (timeout after `started`) → `unknown_outcome`, run fails closed, no replay.
+- Provider failover reruns only the model call; approved tool results are preserved.
+- Snapshot size cap 256 KB (`approval_state_too_large` on overflow); approval TTL default 10 min (max 30 min) → `410 approval_expired`; missing run → `404 run_not_found`; wrong approval id → `409 approval_mismatch`.
+- All client-facing payloads, public run views, and audit entries redact args with the existing secret-redaction rules; env tokens are never stored in snapshots.
+- Imported skills (`trustSource === 'imported'`) cannot grant `allow`; downgraded to `ask`.
+- Invalid `AGENT_MUTATIONS` values fall back to `disabled`.
+
 ---
 
 ## Deployment
