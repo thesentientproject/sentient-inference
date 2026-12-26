@@ -224,6 +224,31 @@ export const READ_ONLY_AGENT_TOOL_NAMES = new Set([
   'store_get'
 ]);
 
+export const MUTATING_AGENT_TOOL_NAMES = new Set([
+  'file_write',
+  'file_edit',
+  'file_move',
+  'file_delete',
+  'store_put',
+  'store_delete',
+  'exec'
+]);
+
+export const TOOL_RISK_LEVELS = {
+  web_search: 'read',
+  web_fetch: 'read',
+  file_read: 'read',
+  file_list: 'read',
+  store_get: 'read',
+  file_write: 'reversible',
+  file_edit: 'reversible',
+  file_move: 'reversible',
+  store_put: 'reversible',
+  file_delete: 'consequential',
+  store_delete: 'consequential',
+  exec: 'consequential'
+};
+
 export function filterReadOnlyAgentTools(definitions = AGENT_TOOL_DEFINITIONS) {
   return definitions.filter(tool => READ_ONLY_AGENT_TOOL_NAMES.has(tool.function.name));
 }
@@ -242,17 +267,49 @@ export function truncateText(text, max = DEFAULT_MAX_TOOL_OUTPUT) {
   return value.length <= max ? value : `${value.slice(0, max)}\n\n[truncated ${value.length - max} chars]`;
 }
 
+function decodePathRepeated(value) {
+  let current = String(value ?? '');
+  for (let i = 0; i < 2; i++) {
+    try {
+      const next = decodeURIComponent(current);
+      if (next === current) break;
+      current = next;
+    } catch {
+      break;
+    }
+  }
+  return current;
+}
+
+function isProtectedSecretSegment(part) {
+  const lower = String(part || '').toLowerCase();
+  return SECRET_SEGMENTS.has(lower) ||
+    SECRET_PREFIXES.some(prefix => lower.startsWith(prefix)) ||
+    SECRET_SUFFIXES.some(suffix => lower.endsWith(suffix));
+}
+
 export function normalizeWorkspacePath(input, { allowAbsolute = true } = {}) {
   if (typeof input !== 'string' || !input.trim()) throw new Error('Path is required');
   const raw = input.trim();
   if (raw.includes('\0')) throw new Error('Invalid path');
-  let p = allowAbsolute && raw.startsWith('/') ? raw.replace(/^\/+/, '') : raw;
-  p = p.replace(/\\/g, '/');
-  const parts = p.split('/').filter(Boolean);
-  if (parts.includes('..')) throw new Error('Path escapes the agent workspace');
-  if (parts.some(part => SECRET_SEGMENTS.has(part) || SECRET_PREFIXES.some(prefix => part.startsWith(prefix)) || SECRET_SUFFIXES.some(suffix => part.toLowerCase().endsWith(suffix)))) {
-    throw new Error('Access denied: protected credential or key file');
+  const decoded = decodePathRepeated(raw);
+  if (decoded.includes('\0')) throw new Error('Invalid path');
+
+  const checkParts = (candidate) => {
+    let p = allowAbsolute && candidate.startsWith('/') ? candidate.replace(/^\/+/, '') : candidate;
+    p = p.replace(/\\/g, '/');
+    const parts = p.split('/').filter(Boolean);
+    if (parts.includes('..')) throw new Error('Path escapes the agent workspace');
+    if (parts.some(isProtectedSecretSegment)) {
+      throw new Error('Access denied: protected credential or key file');
+    }
+    return parts;
+  };
+
+  if (decoded !== raw) {
+    checkParts(decoded);
   }
+  const parts = checkParts(raw);
   return parts.join('/');
 }
 
@@ -284,8 +341,35 @@ export function parseJsonToolCall(content) {
   return single ? [single] : null;
 }
 
+const ZERO_WIDTH_CHAR_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD]/g;
+const HTML_COMMENT_RE = /<!--[\s\S]*?-->/g;
+
+export function sanitizeUntrustedText(input) {
+  return String(input ?? '')
+    .replace(ZERO_WIDTH_CHAR_RE, '')
+    .replace(HTML_COMMENT_RE, ' ');
+}
+
+function escapeXmlAttr(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+export function wrapUntrustedData(source, meta = {}, content = '') {
+  const attrs = Object.entries(meta || {})
+    .filter(([, v]) => v !== undefined && v !== null && v !== '')
+    .map(([k, v]) => ` ${k.replace(/[^a-zA-Z0-9_-]/g, '_')}="${escapeXmlAttr(sanitizeUntrustedText(v))}"`)
+    .join('');
+  const cleaned = sanitizeUntrustedText(content)
+    .replace(/<(\/?)untrusted_data\b/gi, '&lt;$1untrusted_data');
+  return `<untrusted_data source="${escapeXmlAttr(source)}"${attrs}>\n${cleaned}\n</untrusted_data>`;
+}
+
 function decodeEntities(input) {
-  return String(input)
+  return sanitizeUntrustedText(String(input))
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/g, ' ')
     .replace(/&amp;/g, '&')
@@ -299,48 +383,97 @@ function decodeEntities(input) {
 }
 
 function stripHtml(html) {
-  return String(html)
+  return sanitizeUntrustedText(String(html))
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
     .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, ' ')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/\/(?:p|div|li|tr|h[1-6]|section|article)\s*>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')
+    .replace(ZERO_WIDTH_CHAR_RE, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
 function extractTitle(html) {
-  const match = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+  const cleaned = sanitizeUntrustedText(String(html));
+  const match = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(cleaned);
   return match ? decodeEntities(match[1]).slice(0, 300) : '';
 }
+
+const MAX_FETCH_REDIRECTS = 5;
 
 export async function webFetch(url, options = {}) {
   const {
     fetchImpl = globalThis.fetch,
     maxChars = 8000,
     timeoutMs = 15000,
-    maxBytes = 1024 * 1024
+    maxBytes = 1024 * 1024,
+    signal = null
   } = options;
   let parsed;
   try { parsed = new URL(String(url)); } catch { return { ok: false, error: 'Invalid URL' }; }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     return { ok: false, error: 'Only http/https URLs are supported' };
   }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: 'URL points to a blocked credentialed address' };
+  }
   if (!isPublicUrl(parsed)) return { ok: false, error: 'URL points to a blocked internal or private address' };
 
   const controller = new AbortController();
+  const onOuterAbort = () => controller.abort(signal?.reason);
+  if (signal) {
+    if (signal.aborted) onOuterAbort();
+    else signal.addEventListener('abort', onOuterAbort, { once: true });
+  }
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   if (typeof timer.unref === 'function') timer.unref();
   try {
-    const res = await fetchImpl(parsed, {
-      headers: {
-        'user-agent': 'SentientInferenceAgent/1.0 (+https://github.com/thesentientproject/sentient-inference)',
-        'accept': 'text/html,application/json,text/plain,*/*'
-      },
-      signal: controller.signal,
-      redirect: 'follow'
-    });
+    let currentUrl = parsed;
+    let res = null;
+    for (let hop = 0; hop <= MAX_FETCH_REDIRECTS; hop++) {
+      if (currentUrl.username || currentUrl.password) {
+        return { ok: false, error: 'URL points to a blocked credentialed address' };
+      }
+      if (currentUrl.protocol !== 'https:' && currentUrl.protocol !== 'http:') {
+        return { ok: false, error: 'Only http/https URLs are supported' };
+      }
+      if (!isPublicUrl(currentUrl)) {
+        return { ok: false, error: 'URL points to a blocked internal or private address' };
+      }
+      res = await fetchImpl(currentUrl, {
+        headers: {
+          'user-agent': 'SentientInferenceAgent/1.0 (+https://github.com/thesentientproject/sentient-inference)',
+          'accept': 'text/html,application/json,text/plain,*/*'
+        },
+        signal: controller.signal,
+        redirect: 'manual'
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location');
+        try { await res.body?.cancel?.(); } catch {}
+        if (!location) {
+          return { ok: false, error: `HTTP ${res.status} redirect missing Location header` };
+        }
+        if (hop >= MAX_FETCH_REDIRECTS) {
+          return { ok: false, error: `Too many redirects (max ${MAX_FETCH_REDIRECTS})` };
+        }
+        let nextUrl;
+        try { nextUrl = new URL(location, currentUrl); } catch {
+          return { ok: false, error: 'Invalid redirect Location URL' };
+        }
+        if (nextUrl.username || nextUrl.password) {
+          return { ok: false, error: 'Redirect target points to a blocked credentialed address' };
+        }
+        if ((nextUrl.protocol !== 'https:' && nextUrl.protocol !== 'http:') || !isPublicUrl(nextUrl)) {
+          return { ok: false, error: 'Redirect target points to a blocked internal or private address' };
+        }
+        currentUrl = nextUrl;
+        continue;
+      }
+      break;
+    }
     if (!res.ok) return { ok: false, error: `HTTP ${res.status} ${res.statusText || ''}`.trim() };
     const contentType = res.headers.get('content-type') || '';
     if (/application\/pdf|application\/octet-stream/i.test(contentType)) {
@@ -369,17 +502,18 @@ export async function webFetch(url, options = {}) {
     let title = '';
     let text;
     if (/json/i.test(contentType)) {
-      try { text = JSON.stringify(JSON.parse(raw), null, 2); } catch { text = raw; }
+      try { text = sanitizeUntrustedText(JSON.stringify(JSON.parse(raw), null, 2)); } catch { text = sanitizeUntrustedText(raw); }
     } else if (/html|xml/i.test(contentType)) {
       title = extractTitle(raw);
       text = stripHtml(raw);
     } else {
-      text = raw;
+      text = sanitizeUntrustedText(raw);
     }
+    const finalUrl = res.url || String(currentUrl);
     return {
       ok: true,
-      url: res.url || String(parsed),
-      finalUrl: res.url || String(parsed),
+      url: finalUrl,
+      finalUrl,
       status: res.status,
       contentType,
       title,
@@ -389,21 +523,122 @@ export async function webFetch(url, options = {}) {
     return { ok: false, error: err?.name === 'AbortError' ? 'Request timed out' : (err?.message || String(err)) };
   } finally {
     clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onOuterAbort);
   }
 }
 
-function isPublicUrl(url) {
-  const host = String(url.hostname || '').toLowerCase();
+function isPublicIpv4Octets(octets) {
+  if (!Array.isArray(octets) || octets.length !== 4) return false;
+  if (octets.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  const [a, b, c] = octets;
+  if (a === 0 || a === 10 || a === 127) return false;
+  if (a === 100 && b >= 64 && b <= 127) return false;
+  if (a === 169 && b === 254) return false;
+  if (a === 172 && b >= 16 && b <= 31) return false;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return false;
+  if (a === 192 && b === 168) return false;
+  if (a === 198 && (b === 18 || b === 19)) return false;
+  if (a === 198 && b === 51 && c === 100) return false;
+  if (a === 203 && b === 0 && c === 113) return false;
+  if (a >= 224) return false;
+  return true;
+}
+
+function parseIpv6ToGroups(raw) {
+  const addr = String(raw || '').toLowerCase();
+  if (!addr || addr.includes('%')) return null;
+  const parts = addr.split('::');
+  if (parts.length > 2) return null;
+
+  const parseSegmentList = (seg) => {
+    if (!seg) return [];
+    const tokens = seg.split(':');
+    const out = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (!tok) return null;
+      if (tok.includes('.')) {
+        if (i !== tokens.length - 1) return null;
+        const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(tok);
+        if (!ipv4) return null;
+        const octets = ipv4.slice(1).map(Number);
+        if (octets.some(n => n > 255)) return null;
+        out.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(tok)) return null;
+        out.push(parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+
+  if (parts.length === 1) {
+    const groups = parseSegmentList(parts[0]);
+    return groups && groups.length === 8 ? groups : null;
+  }
+  const left = parseSegmentList(parts[0]);
+  const right = parseSegmentList(parts[1]);
+  if (!left || !right) return null;
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...new Array(missing).fill(0), ...right];
+}
+
+function isPublicIpv6Groups(groups) {
+  if (!Array.isArray(groups) || groups.length !== 8) return false;
+  const allZeroExceptLast = groups.slice(0, 7).every(g => g === 0);
+  if (allZeroExceptLast && (groups[7] === 0 || groups[7] === 1)) return false; // :: and ::1
+  const g0 = groups[0];
+  if ((g0 & 0xfe00) === 0xfc00) return false; // fc00::/7 ULA
+  if ((g0 & 0xffc0) === 0xfe80) return false; // fe80::/10 link-local
+  if ((g0 & 0xff00) === 0xff00) return false; // ff00::/8 multicast
+  if (g0 === 0x0100 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0) return false; // 100::/64 discard
+  // ::ffff:0:0/96 (IPv4-mapped) or ::0:0/96 (IPv4-compatible)
+  const prefix5Zero = groups[0] === 0 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0 && groups[4] === 0;
+  if (prefix5Zero && (groups[5] === 0xffff || groups[5] === 0x0000)) {
+    const octets = [(groups[6] >> 8) & 0xff, groups[6] & 0xff, (groups[7] >> 8) & 0xff, groups[7] & 0xff];
+    return isPublicIpv4Octets(octets);
+  }
+  // NAT64 local-use 64:ff9b:1::/48 and well-known 64:ff9b::/96
+  if (g0 === 0x0064 && groups[1] === 0xff9b) {
+    if (groups[2] === 1) return false;
+    if (groups[2] === 0 && groups[3] === 0 && groups[4] === 0 && groups[5] === 0) {
+      const octets = [(groups[6] >> 8) & 0xff, groups[6] & 0xff, (groups[7] >> 8) & 0xff, groups[7] & 0xff];
+      return isPublicIpv4Octets(octets);
+    }
+  }
+  return true;
+}
+
+export function isPublicUrl(url) {
+  let parsed = url;
+  if (typeof url === 'string') {
+    try { parsed = new URL(url); } catch { return false; }
+  }
+  if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) return false;
+  if (parsed.username || parsed.password) return false;
+  const host = String(parsed.hostname || '').toLowerCase();
   if (!host) return false;
-  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return false;
-  if (['169.254.169.254', 'metadata.google.internal', 'metadata.google.com'].includes(host)) return false;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    ['169.254.169.254', 'metadata.google.internal', 'metadata.google.com', 'metadata', 'instance-data'].includes(host)
+  ) {
+    return false;
+  }
+  if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return false;
   const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (ipv4) {
-    const [a, b] = ipv4.slice(1).map(Number);
-    if (a === 0 || a === 10 || a === 127 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a === 100 && b >= 64 && b <= 127) return false;
-    return ipv4.slice(1).every(part => Number(part) <= 255);
+    return isPublicIpv4Octets(ipv4.slice(1).map(Number));
   }
-  if (host === '::1' || host.startsWith('[::1]') || host.startsWith('[fc') || host.startsWith('[fd') || host.startsWith('[fe80')) return false;
+  if (host.includes(':')) {
+    // Reject unbracketed IPv6 hostnames in URLs
+    if (!host.startsWith('[') || !host.endsWith(']')) return false;
+    const groups = parseIpv6ToGroups(host.slice(1, -1));
+    return isPublicIpv6Groups(groups);
+  }
   return true;
 }
 
@@ -618,32 +853,47 @@ export async function createToolRuntime(env, store, options = {}) {
 export async function runToolCall(runtime, name, args, options = {}) {
   const maxOutput = options.maxOutput || DEFAULT_MAX_TOOL_OUTPUT;
   const limit = (value, fallback) => Number.isFinite(Number(value)) ? Math.max(1, Number(value)) : fallback;
+  const wrap = options.wrapUntrusted !== false;
   try {
     switch (name) {
       case 'web_search': {
         const result = await runtime.webSearch(String(args.query || ''), {
           maxResults: limit(args.max_results, 5),
-          timeoutMs: options.fetchTimeoutMs || 15000
+          timeoutMs: options.fetchTimeoutMs || 15000,
+          signal: options.signal
         });
         if (!result.ok) return { ok: false, error: result.error };
         const lines = [`Web search for: ${result.query} (source: ${result.source})`];
         for (const item of result.results || []) {
           lines.push(`- ${item.title}\n  ${item.url}\n  ${item.snippet}`.trim());
         }
-        return { ok: true, output: truncateText(lines.join('\n'), maxOutput) };
+        const raw = truncateText(lines.join('\n'), maxOutput);
+        return {
+          ok: true,
+          output: wrap ? wrapUntrustedData('web_search', { query: result.query, source: result.source }, raw) : raw
+        };
       }
       case 'web_fetch': {
         const result = await runtime.webFetch(String(args.url || ''), {
           maxChars: limit(args.max_chars, 8000),
-          timeoutMs: options.fetchTimeoutMs || 15000
+          timeoutMs: options.fetchTimeoutMs || 15000,
+          signal: options.signal
         });
         if (!result.ok) return { ok: false, error: result.error };
         const header = [`Fetched: ${result.finalUrl || result.url}`, `Title: ${result.title || '(none)'}`, `Content-Type: ${result.contentType || 'text/plain'}`, ''];
-        return { ok: true, output: truncateText(header.concat(result.text).join('\n'), maxOutput) };
+        const raw = truncateText(header.concat(result.text).join('\n'), maxOutput);
+        return {
+          ok: true,
+          output: wrap ? wrapUntrustedData('web_fetch', { url: result.finalUrl || result.url }, raw) : raw
+        };
       }
       case 'file_read': {
         const text = await runtime.readFile(String(args.path), limit(args.max_chars, 20000));
-        return { ok: true, output: truncateText(text, maxOutput) };
+        const raw = truncateText(text, maxOutput);
+        return {
+          ok: true,
+          output: wrap ? wrapUntrustedData('file_read', { path: String(args.path || '') }, raw) : raw
+        };
       }
       case 'file_write': {
         const result = await runtime.writeFile(String(args.path), String(args.content ?? ''), Boolean(args.append));
@@ -686,7 +936,8 @@ export async function runToolCall(runtime, name, args, options = {}) {
         const result = await runtime.exec({
           command: String(args.command || ''),
           cwd: args.cwd ? String(args.cwd) : undefined,
-          timeoutMs: limit(args.timeout_ms, 10000)
+          timeoutMs: limit(args.timeout_ms, 10000),
+          signal: options.signal
         });
         if (!result.ok) return { ok: false, error: result.error || String(result.output || 'command failed') };
         return { ok: true, output: truncateText(result.output || '', maxOutput) };
@@ -725,4 +976,102 @@ export function agentRuntimePolicy(env = {}) {
     execMaxOutputChars: Math.max(1000, Math.min(100000, Number(env.AGENT_EXEC_MAX_OUTPUT_CHARS) || 20000)),
     stepDelayMs: Math.max(0, Math.min(300000, Number(env.AGENT_STEP_DELAY_MS) || 0))
   };
+}
+
+/**
+ * Validate tool arguments against JSON Schema + workspace path / SSRF / exec invariants.
+ * Used for both initial validation and `edited_args` revalidation on /v1/agent/approve.
+ */
+export function validateToolArgs(toolName, args, schemaOverride = null) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) {
+    return { ok: false, code: 'invalid_edited_args', error: 'Tool arguments must be a JSON object' };
+  }
+  const def = AGENT_TOOL_DEFINITIONS.find(t => t.function.name === toolName);
+  const schema = schemaOverride || def?.function?.parameters || null;
+  if (!def && !schema) {
+    return { ok: false, code: 'unknown_tool', error: `Unknown tool: ${toolName}` };
+  }
+
+  if (schema && schema.type === 'object') {
+    const props = schema.properties && typeof schema.properties === 'object' ? schema.properties : {};
+    const required = Array.isArray(schema.required) ? schema.required : [];
+    for (const req of required) {
+      if (args[req] === undefined || args[req] === null) {
+        return { ok: false, code: 'invalid_edited_args', error: `Missing required argument: ${req}` };
+      }
+    }
+    if (schema.additionalProperties === false) {
+      for (const key of Object.keys(args)) {
+        if (!Object.prototype.hasOwnProperty.call(props, key)) {
+          return { ok: false, code: 'invalid_edited_args', error: `Unexpected argument: ${key}` };
+        }
+      }
+    }
+    for (const [key, val] of Object.entries(args)) {
+      if (val === undefined) continue;
+      const spec = props[key];
+      if (!spec || typeof spec !== 'object') continue;
+      if (spec.type === 'string' && typeof val !== 'string') {
+        return { ok: false, code: 'invalid_edited_args', error: `Argument ${key} must be a string` };
+      }
+      if (spec.type === 'boolean' && typeof val !== 'boolean') {
+        return { ok: false, code: 'invalid_edited_args', error: `Argument ${key} must be a boolean` };
+      }
+      if (spec.type === 'integer') {
+        if (typeof val !== 'number' || !Number.isInteger(val)) {
+          return { ok: false, code: 'invalid_edited_args', error: `Argument ${key} must be an integer` };
+        }
+        if (spec.minimum !== undefined && val < spec.minimum) {
+          return { ok: false, code: 'invalid_edited_args', error: `Argument ${key} must be >= ${spec.minimum}` };
+        }
+        if (spec.maximum !== undefined && val > spec.maximum) {
+          return { ok: false, code: 'invalid_edited_args', error: `Argument ${key} must be <= ${spec.maximum}` };
+        }
+      }
+      if (spec.type === 'number') {
+        if (typeof val !== 'number' || !Number.isFinite(val)) {
+          return { ok: false, code: 'invalid_edited_args', error: `Argument ${key} must be a number` };
+        }
+        if (spec.minimum !== undefined && val < spec.minimum) {
+          return { ok: false, code: 'invalid_edited_args', error: `Argument ${key} must be >= ${spec.minimum}` };
+        }
+        if (spec.maximum !== undefined && val > spec.maximum) {
+          return { ok: false, code: 'invalid_edited_args', error: `Argument ${key} must be <= ${spec.maximum}` };
+        }
+      }
+    }
+  }
+
+  try {
+    if (toolName === 'file_read' || toolName === 'file_write' || toolName === 'file_edit' || toolName === 'file_delete') {
+      normalizeWorkspacePath(args.path);
+    } else if (toolName === 'file_list' && args.path) {
+      normalizeWorkspacePath(args.path, { allowAbsolute: false });
+    } else if (toolName === 'file_move') {
+      normalizeWorkspacePath(args.from);
+      normalizeWorkspacePath(args.to);
+    } else if (toolName === 'web_fetch') {
+      let parsed;
+      try { parsed = new URL(String(args.url || '')); } catch {
+        return { ok: false, code: 'invalid_edited_args', error: 'Invalid URL' };
+      }
+      if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !isPublicUrl(parsed)) {
+        return { ok: false, code: 'ssrf_blocked', error: 'URL points to a blocked internal, private, or credentialed address' };
+      }
+    } else if (toolName === 'exec') {
+      if (typeof args.command !== 'string' || !args.command.trim()) {
+        return { ok: false, code: 'invalid_edited_args', error: 'exec command must be a non-empty string' };
+      }
+      if (args.cwd !== undefined && args.cwd !== '') {
+        normalizeWorkspacePath(String(args.cwd));
+      }
+      if (/(?:^|[\s/\\])\.\.(?:$|[\s/\\])/.test(args.command)) {
+        return { ok: false, code: 'path_traversal', error: 'Path traversal (..) is blocked in exec arguments' };
+      }
+    }
+  } catch (err) {
+    return { ok: false, code: 'path_traversal', error: err?.message || 'Path validation failed' };
+  }
+
+  return { ok: true };
 }

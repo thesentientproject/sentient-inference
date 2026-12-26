@@ -203,7 +203,7 @@ const fakeKv = {
 const kvRuntime = createKvRuntime(fakeKv, { prefix: 'test:' });
 const kvWrite = await runToolCall(kvRuntime, 'file_write', { path: 'a/b.txt', content: 'kv content' });
 const kvRead = await runToolCall(kvRuntime, 'file_read', { path: 'a/b.txt' });
-ok('KV runtime file write/read', kvWrite.ok && kvRead.ok && kvRead.output === 'kv content', kvRead.error);
+ok('KV runtime file write/read', kvWrite.ok && kvRead.ok && kvRead.output.includes('kv content') && /<untrusted_data source="file_read"/.test(kvRead.output) && (await kvRuntime.readFile('a/b.txt')) === 'kv content', kvRead.error);
 ok('KV runtime list', (await runToolCall(kvRuntime, 'file_list', { path: 'a', recursive: true })).ok);
 
 const failed = results.filter(r => !r.pass);

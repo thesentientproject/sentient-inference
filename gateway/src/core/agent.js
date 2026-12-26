@@ -15,7 +15,7 @@ import {
   truncateText
 } from './agent-tools.js';
 import { openAIToAnthropicResponse } from './adapters.js';
-import { errorResponse, jsonResponse } from './http.js';
+import { collectRuntimeSecrets, errorResponse, jsonResponse, redactSecrets } from './http.js';
 import { routeChat } from './router.js';
 
 export const AGENT_SYSTEM_PROMPT = [
@@ -57,12 +57,12 @@ async function executeTool(runtime, call, policy) {
   return result;
 }
 
-function recordEvent(events, call, result) {
+function recordEvent(events, call, result, secrets = []) {
   events.push({
     name: call.name,
-    args: truncateText(JSON.stringify(call.args || {}), 1000),
+    args: redactSecrets(truncateText(JSON.stringify(call.args || {}), 1000), secrets),
     ok: Boolean(result.ok),
-    output: result.ok ? truncateText(result.output, 1200) : truncateText(result.error, 1200)
+    output: redactSecrets(result.ok ? truncateText(result.output, 1200) : truncateText(result.error, 1200), secrets)
   });
 }
 
@@ -109,6 +109,7 @@ export async function runAgentLoop({
   now = Date.now()
 }) {
   const policy = agentRuntimePolicy(env);
+  const runtimeSecrets = collectRuntimeSecrets(env, store);
   const runtime = await createToolRuntime(env, store, { fetchImpl, fetchTimeoutMs: policy.fetchTimeoutMs });
 
   if (!Array.isArray(body?.messages) || body.messages.length === 0) {
@@ -179,7 +180,7 @@ export async function runAgentLoop({
       });
       for (const call of calls) {
         const result = await executeTool(runtime, call, policy);
-        recordEvent(events, call, result);
+        recordEvent(events, call, result, runtimeSecrets);
         toolCalls++;
         working.push({
           role: 'tool',
@@ -193,7 +194,7 @@ export async function runAgentLoop({
       for (let i = 0; i < calls.length; i++) {
         const call = calls[i];
         const result = await executeTool(runtime, call, policy);
-        recordEvent(events, call, result);
+        recordEvent(events, call, result, runtimeSecrets);
         toolCalls++;
         working.push({
           role: 'user',

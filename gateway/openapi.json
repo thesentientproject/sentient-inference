@@ -333,7 +333,7 @@
         "required": [
           "messages"
         ],
-        "description": "Read-only core agent request. Client-supplied tools and streaming are rejected (400).",
+        "description": "Core agent request. Phase 1 defaults to read-only (AGENT_MUTATIONS=disabled); Phase 2 (AGENT_MUTATIONS=ask|allow) gates mutating tools via approval_policy and 409 approval_required. Client-supplied tools and streaming are rejected (400).",
         "properties": {
           "model": {
             "type": "string",
@@ -360,6 +360,26 @@
               "type": "string"
             },
             "description": "Required remote MCP ids (503 when missing)."
+          },
+          "conversation_id": {
+            "type": "string",
+            "description": "Optional conversation identifier persisted on agent runs."
+          },
+          "readOnly": {
+            "type": "boolean",
+            "description": "Force read-only mode for this request even when AGENT_MUTATIONS is enabled."
+          },
+          "approval_policy": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "allow",
+                "ask",
+                "deny"
+              ]
+            },
+            "description": "Optional per-tool or default approval override (admin callers only)."
           },
           "max_steps": {
             "type": "integer",
@@ -393,7 +413,7 @@
           },
           "args": {
             "type": "string",
-            "description": "JSON-encoded tool arguments."
+            "description": "JSON-encoded tool arguments (secret-redacted)."
           },
           "ok": {
             "type": "boolean"
@@ -411,7 +431,7 @@
       },
       "AgentResponse": {
         "type": "object",
-        "description": "OpenAI chat completion plus phase-1 agent trace fields.",
+        "description": "OpenAI chat completion plus phase-1/phase-2 agent trace fields.",
         "properties": {
           "choices": {
             "type": "array",
@@ -441,6 +461,337 @@
           "gateway_model": {
             "type": "string",
             "description": "Final successful step model."
+          },
+          "idempotent_replay": {
+            "type": "boolean",
+            "description": "True when POST /v1/agent/approve replayed a cached completed outcome."
+          }
+        }
+      },
+      "ApprovalPending": {
+        "type": "object",
+        "required": [
+          "id",
+          "tool",
+          "risk",
+          "args_preview",
+          "idempotency_key",
+          "expires_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "risk": {
+            "type": "string",
+            "enum": [
+              "read",
+              "reversible",
+              "consequential"
+            ]
+          },
+          "args": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Secret-redacted tool arguments."
+          },
+          "args_preview": {
+            "type": "string",
+            "description": "Secret-redacted, size-capped JSON preview of the pending tool arguments."
+          },
+          "idempotency_key": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "call_id": {
+            "type": "string"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "deny",
+              "expired"
+            ]
+          },
+          "decidedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ApprovalRequiredResponse": {
+        "type": "object",
+        "required": [
+          "error",
+          "run_id",
+          "approval"
+        ],
+        "description": "HTTP 409 pause payload when a mutating tool requires human approval before execution.",
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "type",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "const": "approval_required"
+              },
+              "type": {
+                "type": "string",
+                "const": "approval_required"
+              },
+              "message": {
+                "type": "string"
+              }
+            }
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "approval": {
+            "$ref": "#/components/schemas/ApprovalPending"
+          },
+          "gateway_tool_events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GatewayToolEvent"
+            }
+          },
+          "gateway_steps": {
+            "type": "integer"
+          },
+          "gateway_attempts": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "ApprovalExpiredResponse": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "description": "HTTP 410 response when an approval window has expired past its TTL.",
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "type",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "const": "approval_expired"
+              },
+              "type": {
+                "type": "string",
+                "const": "approval_expired"
+              },
+              "message": {
+                "type": "string"
+              },
+              "run_id": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "CircuitBreakerResponse": {
+        "type": "object",
+        "required": [
+          "error",
+          "gateway_tool_events",
+          "gateway_steps"
+        ],
+        "description": "HTTP 422 response when a tool fails 3 consecutive times with an identical error.",
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "type",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "const": "circuit_breaker_tripped"
+              },
+              "type": {
+                "type": "string",
+                "const": "circuit_breaker_tripped"
+              },
+              "message": {
+                "type": "string"
+              }
+            }
+          },
+          "gateway_tool_events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GatewayToolEvent"
+            }
+          },
+          "gateway_steps": {
+            "type": "integer"
+          },
+          "gateway_attempts": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "AgentApproveRequest": {
+        "type": "object",
+        "required": [
+          "run_id",
+          "decision"
+        ],
+        "description": "Decision payload for resuming or denying a paused agent run.",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "approval_id": {
+            "type": "string"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "deny"
+            ]
+          },
+          "edited_args": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Optional edited tool arguments revalidated against schema, path traversal, SSRF, and policy before claim."
+          }
+        }
+      },
+      "AgentRunStatusResponse": {
+        "type": "object",
+        "required": [
+          "ok",
+          "run"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "run": {
+            "type": "object",
+            "required": [
+              "id",
+              "workspace_id",
+              "conversation_id",
+              "status"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "workspace_id": {
+                "type": "string"
+              },
+              "conversation_id": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "running",
+                  "awaiting_approval",
+                  "completed",
+                  "failed",
+                  "expired",
+                  "cancelled"
+                ]
+              },
+              "mode": {
+                "type": "string"
+              },
+              "step_count": {
+                "type": "integer"
+              },
+              "tool_call_count": {
+                "type": "integer"
+              },
+              "error_streak": {
+                "type": "integer"
+              },
+              "expires_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "created_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "updated_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "approval": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ApprovalPending"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "gateway_tool_events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/GatewayToolEvent"
+                }
+              },
+              "gateway_attempts": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "result": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AgentResponse"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
           }
         }
       },
@@ -1902,8 +2253,8 @@
         "tags": [
           "Agent"
         ],
-        "summary": "Run the core read-only agent loop",
-        "description": "Executes a bounded non-streaming read-only agent run with skills and remote MCP tools. Mutating tools are denied with a recoverable tool-result error; no approval/resume flow. Default 5 steps (hard 6), 12 tool calls (hard 20), 90s wall-clock. Uses the legacy loop when AGENT_RUNTIME=legacy.",
+        "summary": "Run the unified agent loop (read-only by default, policy-gated mutations in Phase 2)",
+        "description": "Executes a bounded non-streaming agent run with skills and remote MCP tools. Phase 1 (AGENT_MUTATIONS=disabled) denies mutating tools with a recoverable tool-result error. Phase 2 (AGENT_MUTATIONS=ask|allow) pauses for approval with HTTP 409 approval_required and enforces a 3-strike identical-tool-error circuit breaker (HTTP 422 circuit_breaker_tripped). Default 5 steps (hard 6), 12 tool calls (hard 20), 90s wall-clock.",
         "security": [
           {
             "bearerAuth": []
@@ -1937,7 +2288,7 @@
             }
           },
           "400": {
-            "description": "Error",
+            "description": "Invalid request, unknown skill/MCP, or unsupported streaming/client tools",
             "content": {
               "application/json": {
                 "schema": {
@@ -1946,8 +2297,247 @@
               }
             }
           },
+          "409": {
+            "description": "approval_required — mutating tool execution paused pending POST /v1/agent/approve",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalRequiredResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "approval_state_too_large — persisted snapshot exceeded 256 KB limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "circuit_breaker_tripped — tool failed 3 consecutive times with identical error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CircuitBreakerResponse"
+                }
+              }
+            }
+          },
           "504": {
+            "description": "Agent run exceeded wall-clock timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
             "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/agent/approve": {
+      "post": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Approve or deny a paused Phase 2 agent action",
+        "description": "Atomically claims an awaiting_approval run (CAS), optionally revalidates edited_args, records tool_execution:{idempotency_key} before executing once, fails closed on unknown_outcome, and resumes the agent loop.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          },
+          {
+            "paidToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentApproveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Resumed agent completion (or idempotent_replay when already completed)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid decision, edited_args schema violation, tool_mismatch, or path_traversal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "policy_denied — tool is denied by runtime/skill policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "run_not_found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "approval_required (next pause), already_claimed, approval_mismatch, or unknown_outcome",
+            "content": {
+              "application/json": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ApprovalRequiredResponse"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                ]
+              }
+            }
+          },
+          "410": {
+            "description": "approval_expired — approval window elapsed past TTL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalExpiredResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "circuit_breaker_tripped — tool failed 3 consecutive times with identical error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CircuitBreakerResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/agent/runs/{run_id}": {
+      "get": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Inspect a persisted Phase 2 agent run status and redacted trace",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          },
+          {
+            "paidToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Agent run id (run_...)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Persisted run record with redacted events, attempts, and pending approval",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRunStatusResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "missing_run_id or invalid_run_id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "run_not_found",
             "content": {
               "application/json": {
                 "schema": {

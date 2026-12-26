@@ -63,6 +63,7 @@ export function createLocalToolRuntime(options = {}) {
     .split(',').map(s => s.trim()).filter(Boolean);
   const execTimeoutMs = options.execTimeoutMs || 10000;
   const execMaxOutputChars = options.execMaxOutputChars || 20000;
+  const killGraceMs = Number.isFinite(Number(options.killGraceMs)) ? Math.max(50, Number(options.killGraceMs)) : 3000;
   const maxFileBytes = options.maxFileBytes || MAX_FILE_BYTES;
 
   const toRelative = (input) => {
@@ -78,8 +79,65 @@ export function createLocalToolRuntime(options = {}) {
 
   const full = (rel) => path.join(root, rel);
 
+  async function resolveSafeExistingPath(rel) {
+    const realRoot = await fs.realpath(root);
+    const target = full(rel);
+    if (rel) {
+      const parts = rel.split('/').filter(Boolean);
+      let cur = root;
+      for (const part of parts) {
+        cur = path.join(cur, part);
+        const lst = await fs.lstat(cur);
+        if (lst.isSymbolicLink()) {
+          throw new Error(`Access denied: symlink blocked in workspace (${rel})`);
+        }
+      }
+    }
+    const realTarget = await fs.realpath(target);
+    if (isOutsideWorkspace(realTarget, realRoot)) {
+      throw new Error('Path escapes the agent workspace');
+    }
+    return { realRoot, target, realTarget };
+  }
+
+  async function assertSafeWritablePath(rel) {
+    const realRoot = await fs.realpath(root);
+    const parts = rel.split('/').filter(Boolean);
+    let cur = root;
+    for (const part of parts) {
+      cur = path.join(cur, part);
+      try {
+        const lst = await fs.lstat(cur);
+        if (lst.isSymbolicLink()) {
+          throw new Error(`Access denied: symlink blocked in workspace (${rel})`);
+        }
+      } catch (err) {
+        if (err?.code === 'ENOENT') break;
+        throw err;
+      }
+    }
+    let ancestor = path.dirname(full(rel));
+    while (ancestor && ancestor !== root && !isOutsideWorkspace(ancestor, root)) {
+      try {
+        const realAncestor = await fs.realpath(ancestor);
+        if (isOutsideWorkspace(realAncestor, realRoot)) {
+          throw new Error('Path escapes the agent workspace');
+        }
+        break;
+      } catch (err) {
+        if (err?.code === 'ENOENT') {
+          ancestor = path.dirname(ancestor);
+          continue;
+        }
+        throw err;
+      }
+    }
+    return { realRoot, target: full(rel) };
+  }
+
   async function assertFile(rel) {
-    const stat = await fs.stat(full(rel));
+    const { target } = await resolveSafeExistingPath(rel);
+    const stat = await fs.stat(target);
     if (!stat.isFile()) throw new Error(`Not a file: ${rel}`);
     return stat;
   }
@@ -109,7 +167,7 @@ export function createLocalToolRuntime(options = {}) {
       const rel = toRelative(p);
       const text = String(content ?? '');
       if (byteLength(text) > maxFileBytes) throw new Error(`File too large (max ${maxFileBytes} bytes)`);
-      const target = full(rel);
+      const { target } = await assertSafeWritablePath(rel);
       await fs.mkdir(path.dirname(target), { recursive: true });
       if (append) {
         const existing = await fs.readFile(target, 'utf8').catch(() => '');
@@ -126,6 +184,7 @@ export function createLocalToolRuntime(options = {}) {
 
     async editFile(p, oldString, newString, replaceAll = false) {
       const rel = toRelative(p);
+      await assertFile(rel);
       const current = await fs.readFile(full(rel), 'utf8');
       if (!current.includes(oldString)) throw new Error(`Text not found in ${rel}`);
       const next = replaceAll ? current.split(oldString).join(newString) : current.replace(oldString, newString);
@@ -137,15 +196,17 @@ export function createLocalToolRuntime(options = {}) {
     },
 
     async listDir(p = '', { recursive = false, maxEntries = 200 } = {}) {
-      const rel = toRelative(p || '');
-      const base = full(rel);
+      const rel = p ? toRelative(p) : '';
+      const { target: base } = await resolveSafeExistingPath(rel);
       const entries = [];
       async function walk(dir, prefix) {
         const dirents = await fs.readdir(dir, { withFileTypes: true });
         for (const dirent of dirents) {
           if (entries.length >= maxEntries) return;
           const relative = prefix ? `${prefix}/${dirent.name}` : dirent.name;
-          if (dirent.isDirectory()) {
+          if (dirent.isSymbolicLink()) {
+            entries.push({ path: relative, type: 'link' });
+          } else if (dirent.isDirectory()) {
             entries.push({ path: relative, type: 'dir' });
             if (recursive) await walk(path.join(dir, dirent.name), relative);
           } else if (dirent.isFile()) {
@@ -165,13 +226,15 @@ export function createLocalToolRuntime(options = {}) {
       const src = toRelative(from);
       const dest = toRelative(to);
       if (src === dest) throw new Error('Source and destination are the same');
+      await resolveSafeExistingPath(src);
+      await assertSafeWritablePath(dest);
       await fs.rename(full(src), full(dest));
       return { from: src, to: dest };
     },
 
     async deletePath(p, recursive = false) {
       const rel = toRelative(p);
-      const target = full(rel);
+      const { target } = await resolveSafeExistingPath(rel);
       const stat = await fs.stat(target);
       if (stat.isDirectory()) {
         if (!recursive) throw new Error(`Directory not empty (set recursive=true to delete ${rel})`);
@@ -221,9 +284,12 @@ export function createLocalToolRuntime(options = {}) {
       return { namespace: ns || 'agent', key: storeKey, deleted: true };
     },
 
-    async exec({ command, cwd, timeoutMs } = {}) {
+    async exec({ command, cwd, timeoutMs, signal } = {}) {
       if (!execEnabled) {
         return { ok: false, error: 'CLI execution is disabled. Set AGENT_EXEC_ENABLED=1 to allow allowlisted commands.' };
+      }
+      if (signal?.aborted) {
+        return { ok: false, error: 'Command aborted', signal: 'aborted' };
       }
       let args;
       try { args = splitCommand(String(command || '')); }
@@ -236,12 +302,32 @@ export function createLocalToolRuntime(options = {}) {
       let workDir = root;
       if (cwd) {
         const rel = toRelative(cwd);
-        workDir = full(rel);
-        try { await fs.stat(workDir); } catch { return { ok: false, error: `Working directory not found: ${cwd}` }; }
+        try {
+          const safe = await resolveSafeExistingPath(rel);
+          workDir = safe.realTarget;
+        } catch (err) {
+          return { ok: false, error: err?.code === 'ENOENT' ? `Working directory not found: ${cwd}` : (err?.message || `Working directory blocked: ${cwd}`) };
+        }
       }
+      const realRoot = await fs.realpath(root);
       for (const arg of args.slice(1)) {
-        if (arg.startsWith('/') && isOutsideWorkspace(arg, root)) {
-          return { ok: false, error: `Path outside workspace blocked: ${arg}` };
+        let decoded = arg;
+        for (let pass = 0; pass < 2; pass++) {
+          try {
+            const next = decodeURIComponent(decoded);
+            if (next === decoded) break;
+            decoded = next;
+          } catch {
+            break;
+          }
+        }
+        for (const candidate of [arg, decoded]) {
+          if (candidate === '..' || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(candidate)) {
+            return { ok: false, error: `Path outside workspace blocked: ${arg}` };
+          }
+          if (candidate.startsWith('/') && isOutsideWorkspace(candidate, realRoot)) {
+            return { ok: false, error: `Path outside workspace blocked: ${arg}` };
+          }
         }
       }
       const limit = Math.max(1000, Math.min(30000, Number(timeoutMs) || execTimeoutMs));
@@ -250,31 +336,74 @@ export function createLocalToolRuntime(options = {}) {
           cwd: workDir,
           env: sanitizedEnv(root),
           shell: false,
+          detached: process.platform !== 'win32',
           stdio: ['ignore', 'pipe', 'pipe']
         });
         let stdout = '';
         let stderr = '';
         let done = false;
-        const finish = (code, signal) => {
+        let terminating = false;
+        let termReason = null;
+        let graceTimer = null;
+
+        const killProcessGroup = (sig) => {
+          if (!child.pid) return;
+          try {
+            if (process.platform !== 'win32') process.kill(-child.pid, sig);
+            else child.kill(sig);
+          } catch {
+            try { child.kill(sig); } catch {}
+          }
+        };
+
+        const cleanupTimersAndListeners = () => {
+          clearTimeout(timer);
+          if (graceTimer) { clearTimeout(graceTimer); graceTimer = null; }
+          if (signal) signal.removeEventListener('abort', onAbort);
+        };
+
+        const finish = (code, exitSignal) => {
           if (done) return;
           done = true;
-          clearTimeout(timer);
+          cleanupTimersAndListeners();
+          const finalSignal = termReason || exitSignal || null;
           const output = truncateText(`${stdout}${stderr}`, execMaxOutputChars);
           resolve({
-            ok: code === 0 && !signal,
+            ok: code === 0 && !finalSignal,
             output,
             exitCode: code,
-            signal: signal || null
+            signal: finalSignal,
+            ...(termReason ? { error: termReason === 'aborted' ? 'Command aborted' : 'Command timed out' } : {})
           });
         };
-        const timer = setTimeout(() => {
-          child.kill('SIGKILL');
-          finish(null, 'timeout');
-        }, limit);
+
+        const terminateGroup = (reason) => {
+          if (done || terminating) return;
+          terminating = true;
+          termReason = reason;
+          killProcessGroup('SIGTERM');
+          graceTimer = setTimeout(() => {
+            killProcessGroup('SIGKILL');
+            setTimeout(() => finish(null, reason), 150).unref?.();
+          }, killGraceMs);
+          if (typeof graceTimer.unref === 'function') graceTimer.unref();
+        };
+
+        const onAbort = () => terminateGroup('aborted');
+        if (signal) {
+          if (signal.aborted) {
+            terminateGroup('aborted');
+          } else {
+            signal.addEventListener('abort', onAbort, { once: true });
+          }
+        }
+
+        const timer = setTimeout(() => terminateGroup('timeout'), limit);
+        if (typeof timer.unref === 'function') timer.unref();
         child.stdout.on('data', chunk => { if (stdout.length < execMaxOutputChars * 2) stdout += chunk.toString('utf8'); });
         child.stderr.on('data', chunk => { if (stderr.length < execMaxOutputChars * 2) stderr += chunk.toString('utf8'); });
         child.on('error', err => { if (!done) finish(null, err.message); });
-        child.on('close', (code, signal) => finish(code, signal));
+        child.on('close', (code, exitSignal) => finish(code, exitSignal));
       });
     }
   };

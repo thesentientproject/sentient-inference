@@ -13,6 +13,30 @@ const outPath = path.join(ROOT, 'src', 'openapi-json.js');
 const checkOnly = process.argv.includes('--check');
 
 const spec = JSON.parse(fs.readFileSync(specPath, 'utf8'));
+
+function assertPhase2OpenApiLock(doc) {
+  const paths = doc?.paths || {};
+  const schemas = doc?.components?.schemas || {};
+  const checks = [
+    [Boolean(paths['/v1/agent']?.post?.responses?.['409']), 'Missing /v1/agent POST 409 response'],
+    [Boolean(paths['/v1/agent']?.post?.responses?.['422']), 'Missing /v1/agent POST 422 response'],
+    [Boolean(paths['/v1/agent/approve']?.post?.responses?.['409']), 'Missing /v1/agent/approve POST 409 response'],
+    [Boolean(paths['/v1/agent/approve']?.post?.responses?.['410']), 'Missing /v1/agent/approve POST 410 response'],
+    [Boolean(paths['/v1/agent/approve']?.post?.responses?.['422']), 'Missing /v1/agent/approve POST 422 response'],
+    [Boolean(paths['/v1/agent/runs/{run_id}']?.get?.responses?.['200']), 'Missing /v1/agent/runs/{run_id} GET 200 response'],
+    [Boolean(schemas.ApprovalRequiredResponse), 'Missing ApprovalRequiredResponse schema'],
+    [Boolean(schemas.ApprovalExpiredResponse), 'Missing ApprovalExpiredResponse schema'],
+    [Boolean(schemas.CircuitBreakerResponse), 'Missing CircuitBreakerResponse schema']
+  ];
+  for (const [ok, msg] of checks) {
+    if (!ok) {
+      console.error(`OpenAPI Phase 2 lock check failed: ${msg}`);
+      process.exit(1);
+    }
+  }
+}
+
+assertPhase2OpenApiLock(spec);
 const content = `// Generated from openapi.json by scripts/sync-openapi.mjs — do not edit by hand.\nexport const OPENAPI_SPEC = ${JSON.stringify(spec)};\n`;
 
 if (checkOnly) {

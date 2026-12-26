@@ -17,17 +17,21 @@ const TMP_BUNDLE_DIR = join(TMP_DIR, 'bundle');
 const DEPLOY_DIR = join(ROOT, '.deploy');
 
 const MODULES = [
-  'skills.js',
+  'core/log.js',
+  'core/redact.js',
   'core/http.js',
+  'store/d1.js',
   'core/state.js',
   'core/keys.js',
   'core/providers-seed.js',
   'core/config.js',
+  'core/canonical.js',
   'core/adapters.js',
   'core/catalog.js',
   'core/router.js',
   'core/keystore.js',
   'core/agent-tools.js',
+  'skills.js',
   'core/agent.js',
   'core/agent-runtime.js',
   'core/channels.js',

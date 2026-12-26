@@ -1,7 +1,26 @@
 /**
  * Protocol adapters: OpenAI-compatible, Anthropic Messages and Google Gemini.
- * Internal canonical shape is OpenAI chat completions. No external deps.
+ * Uses CanonicalMessage IR (`./canonical.js`) for lossless same-family preservation,
+ * safe cross-family signature stripping, deterministic tool IDs, and stream buffering.
+ * Zero external deps.
  */
+import {
+  ANTHROPIC_MAX_STRICT_TOOLS,
+  StreamingToolDeltaBuffer,
+  anthropicToCanonicalMessages,
+  canonicalResponseFromAnthropic,
+  canonicalResponseFromGemini,
+  canonicalResponseFromOpenAI,
+  canonicalTextOf,
+  canonicalToAnthropicMessages,
+  canonicalToGeminiContents,
+  canonicalToOpenAIMessages,
+  createToolCallIdMap,
+  downgradeStrictSchema,
+  isCompleteToolArgsJson,
+  normalizeToolCallId,
+  openAIToCanonicalMessages
+} from './canonical.js';
 
 function trimSlash(url) {
   return String(url || '').replace(/\/+$/, '');
@@ -20,49 +39,6 @@ export function authHeadersForProvider(provider, secret) {
   return headers;
 }
 
-function textOf(content) {
-  if (content === null || content === undefined) return '';
-  if (typeof content === 'string') return content;
-  if (Array.isArray(content)) {
-    return content.map(part => {
-      if (typeof part === 'string') return part;
-      if (part?.type === 'text') return part.text || '';
-      if (part?.type === 'input_text') return part.text || '';
-      if (part?.type === 'output_text') return part.text || '';
-      return '';
-    }).join('');
-  }
-  return String(content);
-}
-
-function parseDataUrl(url) {
-  const match = /^data:([^;,]+);base64,(.*)$/s.exec(String(url || ''));
-  if (!match) return null;
-  return { mimeType: match[1], data: match[2] };
-}
-
-function mapOpenAIMessageContentToAnthropic(content) {
-  if (!Array.isArray(content)) return content ?? '';
-  const blocks = [];
-  for (const part of content) {
-    if (typeof part === 'string') blocks.push({ type: 'text', text: part });
-    else if (part?.type === 'text') blocks.push({ type: 'text', text: part.text || '' });
-    else if (part?.type === 'image_url') {
-      const url = typeof part.image_url === 'string' ? part.image_url : part.image_url?.url;
-      const data = parseDataUrl(url);
-      if (data) blocks.push({ type: 'image', source: { type: 'base64', media_type: data.mimeType, data: data.data } });
-      else if (url) blocks.push({ type: 'image', source: { type: 'url', url } });
-    }
-  }
-  return blocks;
-}
-
-function normalizeBlocksForMerge(content) {
-  if (Array.isArray(content)) return content;
-  if (content === undefined || content === null || content === '') return [];
-  return [{ type: 'text', text: String(content) }];
-}
-
 function resolveMaxTokens(body, fallback = undefined) {
   const raw = body?.max_tokens ?? body?.max_completion_tokens ?? body?.max_output_tokens;
   const n = Number(raw);
@@ -74,84 +50,59 @@ function hasToolChoiceNone(choice) {
 }
 
 export function openAIToAnthropicRequest(body, model) {
-  const systemParts = [];
-  const messages = [];
-  const toolNameById = new Map();
-  for (const msg of body.messages || []) {
-    if (!msg) continue;
-    if (msg.role === 'system' || msg.role === 'developer') {
-      systemParts.push(textOf(msg.content));
-      continue;
-    }
-    if (msg.role === 'tool') {
-      messages.push({
-        role: 'user',
-        content: [{
-          type: 'tool_result',
-          tool_use_id: msg.tool_call_id || 'tool_call',
-          content: textOf(msg.content)
-        }]
-      });
-      continue;
-    }
-    if (msg.role === 'assistant') {
-      const blocks = [];
-      const text = textOf(msg.content);
-      if (text) blocks.push({ type: 'text', text });
-      for (const call of msg.tool_calls || []) {
-        const name = call.function?.name || call.name || 'tool';
-        const id = call.id || `toolu_${Math.random().toString(36).slice(2)}`;
-        if (id) toolNameById.set(id, name);
-        let input = {};
-        try { input = JSON.parse(call.function?.arguments || '{}'); } catch { input = {}; }
-        blocks.push({ type: 'tool_use', id, name, input });
-      }
-      messages.push({ role: 'assistant', content: blocks.length ? blocks : '' });
-      continue;
-    }
-    messages.push({
-      role: 'user',
-      content: mapOpenAIMessageContentToAnthropic(msg.content)
-    });
-  }
-
-  // Anthropic requires alternating roles; merge adjacent same-role turns.
-  const merged = [];
-  for (const msg of messages) {
-    const last = merged[merged.length - 1];
-    if (last && last.role === msg.role) {
-      last.content = [...normalizeBlocksForMerge(last.content), ...normalizeBlocksForMerge(msg.content)];
-    } else {
-      merged.push({ role: msg.role, content: msg.content });
-    }
-  }
+  const idMap = createToolCallIdMap();
+  const sourceMessages = Array.isArray(body?._canonicalMessages)
+    ? body._canonicalMessages
+    : (body?.messages || []);
+  const canonical = openAIToCanonicalMessages(sourceMessages, { idMap });
+  const { system, messages } = canonicalToAnthropicMessages(canonical, { idMap });
 
   const out = {
     model,
     max_tokens: resolveMaxTokens(body, 1024),
-    messages: merged.map(m => ({
-      role: m.role,
-      content: Array.isArray(m.content) && m.content.length === 1 && m.content[0].type === 'text'
-        ? m.content[0].text
-        : m.content
-    }))
+    messages
   };
-  if (systemParts.filter(Boolean).length) out.system = systemParts.filter(Boolean).join('\n\n');
+  if (system) out.system = system;
   if (body.temperature !== undefined && body.temperature !== null) out.temperature = body.temperature;
   if (body.top_p !== undefined && body.top_p !== null) out.top_p = body.top_p;
   if (Array.isArray(body.stop) && body.stop.length) out.stop_sequences = body.stop;
   else if (typeof body.stop === 'string' && body.stop) out.stop_sequences = [body.stop];
   if (body.stream) out.stream = true;
+
+  if (body._canonicalOptions?.thinking) out.thinking = body._canonicalOptions.thinking;
+  else if (body.thinking) out.thinking = body.thinking;
+
+  if (body._canonicalOptions?.output_config) out.output_config = body._canonicalOptions.output_config;
+  else if (body.output_config) out.output_config = body.output_config;
+
+  if (body.response_format?.type === 'json_schema' && body.response_format.json_schema?.schema) {
+    const schemaRes = downgradeStrictSchema(body.response_format.json_schema.schema, 'anthropic', { strict: true });
+    out.output_config = {
+      ...(out.output_config || {}),
+      format: { type: 'json_schema', schema: schemaRes.schema }
+    };
+  }
+
   if (Array.isArray(body.tools) && body.tools.length) {
+    let strictCount = 0;
     out.tools = body.tools.map(tool => {
       const fn = tool.function || tool;
-      return {
+      const wantsStrict = Boolean(fn.strict || tool.strict) && strictCount < ANTHROPIC_MAX_STRICT_TOOLS;
+      const rawSchema = fn.parameters || fn.input_schema || { type: 'object', properties: {} };
+      const schemaRes = downgradeStrictSchema(rawSchema, 'anthropic', { strict: wantsStrict });
+      const mapped = {
         name: fn.name,
         description: fn.description || '',
-        input_schema: fn.parameters || fn.input_schema || { type: 'object', properties: {} }
+        input_schema: schemaRes.schema
       };
+      if (wantsStrict && schemaRes.strict) {
+        mapped.strict = true;
+        strictCount++;
+      }
+      return mapped;
     });
   }
+
   if (body.tool_choice !== undefined && body.tool_choice !== null) {
     if (hasToolChoiceNone(body.tool_choice)) out.tool_choice = { type: 'none' };
     else if (body.tool_choice === 'auto') out.tool_choice = { type: 'auto' };
@@ -164,82 +115,48 @@ export function openAIToAnthropicRequest(body, model) {
 }
 
 export function anthropicToOpenAIRequest(body) {
-  const messages = [];
-  const system = textOf(body.system);
-  if (system) messages.push({ role: 'system', content: system });
-  for (const msg of body.messages || []) {
-    if (!msg) continue;
-    const role = msg.role === 'assistant' ? 'assistant' : 'user';
-    if (typeof msg.content === 'string') {
-      messages.push({ role, content: msg.content });
-      continue;
-    }
-    const blocks = Array.isArray(msg.content) ? msg.content : [];
-    if (role === 'assistant') {
-      let text = '';
-      const toolCalls = [];
-      for (const block of blocks) {
-        if (!block) continue;
-        if (block.type === 'text') text += block.text || '';
-        else if (block.type === 'tool_use') {
-          toolCalls.push({
-            id: block.id || `call_${Math.random().toString(36).slice(2)}`,
-            type: 'function',
-            function: { name: block.name, arguments: JSON.stringify(block.input ?? {}) }
-          });
-        }
-      }
-      const out = { role: 'assistant', content: text || (toolCalls.length ? null : '') };
-      if (toolCalls.length) out.tool_calls = toolCalls;
-      messages.push(out);
-    } else {
-      const parts = [];
-      const toolResults = [];
-      for (const block of blocks) {
-        if (!block) continue;
-        if (block.type === 'text') {
-          parts.push({ type: 'text', text: block.text || '' });
-        } else if (block.type === 'image') {
-          const source = block.source || {};
-          if (source.type === 'base64') {
-            parts.push({ type: 'image_url', image_url: `data:${source.media_type || 'image/png'};base64,${source.data || ''}` });
-          } else if (source.type === 'url' && source.url) {
-            parts.push({ type: 'image_url', image_url: source.url });
-          }
-        } else if (block.type === 'tool_result') {
-          toolResults.push({
-            role: 'tool',
-            tool_call_id: block.tool_use_id || 'tool_call',
-            content: textOf(block.content)
-          });
-        }
-      }
-      for (const tr of toolResults) messages.push(tr);
-      if (parts.some(p => p.type !== 'text') || parts.length > 1) {
-        messages.push({ role: 'user', content: parts });
-      } else if (parts.length === 1) {
-        messages.push({ role: 'user', content: parts[0].text });
-      }
-    }
-  }
+  const idMap = createToolCallIdMap();
+  const canonical = anthropicToCanonicalMessages(body.messages || [], body.system, { idMap });
+  const messages = canonicalToOpenAIMessages(canonical, { idMap });
+
   const out = {
     model: body.model,
     messages,
     max_tokens: resolveMaxTokens(body, 1024)
   };
+
+  const hasAnthropicThinking = canonical.some(m =>
+    m.parts.some(p => p.type === 'reasoning' && p.originProvider === 'anthropic')
+  );
+  if (hasAnthropicThinking) {
+    out._canonicalMessages = canonical;
+  }
+  if (body.thinking || body.output_config) {
+    out._canonicalOptions = {
+      ...(body.thinking ? { thinking: body.thinking } : {}),
+      ...(body.output_config ? { output_config: body.output_config } : {})
+    };
+  }
+
   if (body.temperature !== undefined && body.temperature !== null) out.temperature = body.temperature;
   if (body.top_p !== undefined && body.top_p !== null) out.top_p = body.top_p;
   if (Array.isArray(body.stop_sequences) && body.stop_sequences.length) out.stop = body.stop_sequences;
   if (body.stream) out.stream = true;
   if (Array.isArray(body.tools) && body.tools.length) {
-    out.tools = body.tools.map(tool => ({
-      type: 'function',
-      function: {
+    out.tools = body.tools.map(tool => {
+      const wantsStrict = Boolean(tool.strict);
+      const rawSchema = tool.input_schema || { type: 'object', properties: {} };
+      const schemaRes = wantsStrict
+        ? downgradeStrictSchema(rawSchema, 'openai', { strict: true })
+        : { schema: rawSchema, strict: false };
+      const fn = {
         name: tool.name,
         description: tool.description || '',
-        parameters: tool.input_schema || { type: 'object', properties: {} }
-      }
-    }));
+        parameters: schemaRes.schema
+      };
+      if (wantsStrict && schemaRes.strict) fn.strict = true;
+      return { type: 'function', function: fn };
+    });
   }
   if (body.tool_choice) {
     if (hasToolChoiceNone(body.tool_choice)) out.tool_choice = 'none';
@@ -265,55 +182,51 @@ function mapFinishFromAnthropic(reason) {
 }
 
 export function openAIToAnthropicResponse(oai, model) {
-  const choice = oai.choices?.[0] || {};
-  const msg = choice.message || {};
+  const canon = canonicalResponseFromOpenAI(oai, model);
+  const parts = canon.message.parts || [];
   const content = [];
-  if (msg.content) content.push({ type: 'text', text: textOf(msg.content) });
-  for (const call of msg.tool_calls || []) {
-    let input = {};
-    try { input = JSON.parse(call.function?.arguments || '{}'); } catch { input = {}; }
-    content.push({
-      type: 'tool_use',
-      id: call.id || `toolu_${Math.random().toString(36).slice(2)}`,
-      name: call.function?.name || 'tool',
-      input
-    });
+  for (const part of parts) {
+    if (part.type === 'reasoning' && part.originProvider === 'anthropic') {
+      if (part.redacted && part.data) {
+        content.push({ type: 'redacted_thinking', data: part.data });
+      } else if (part.signature) {
+        content.push({ type: 'thinking', thinking: part.text || '', signature: part.signature });
+      }
+    } else if (part.type === 'text' && part.text) {
+      content.push({ type: 'text', text: part.text });
+    } else if (part.type === 'tool_call') {
+      let input = {};
+      try { input = JSON.parse(part.argsJson || '{}'); } catch { input = {}; }
+      content.push({
+        type: 'tool_use',
+        id: part.callId || normalizeToolCallId(part.originalId),
+        name: part.name || 'tool',
+        input
+      });
+    }
   }
   if (!content.length) content.push({ type: 'text', text: '' });
-  const usage = oai.usage || {};
   return {
     id: oai.id || `msg_${Math.random().toString(36).slice(2)}`,
     type: 'message',
     role: 'assistant',
     model: model || oai.model || '',
     content,
-    stop_reason: mapFinishToAnthropic(choice.finish_reason),
+    stop_reason: mapFinishToAnthropic(canon.finishReason),
     stop_sequence: null,
     usage: {
-      input_tokens: usage.prompt_tokens || 0,
-      output_tokens: usage.completion_tokens || 0
+      input_tokens: canon.usage.promptTokens || 0,
+      output_tokens: canon.usage.completionTokens || 0
     }
   };
 }
 
 export function anthropicToOpenAIResponse(anth, model) {
-  const blocks = Array.isArray(anth.content) ? anth.content : [];
-  let text = '';
-  const toolCalls = [];
-  for (const block of blocks) {
-    if (!block) continue;
-    if (block.type === 'text') text += block.text || '';
-    else if (block.type === 'tool_use') {
-      toolCalls.push({
-        id: block.id || `call_${Math.random().toString(36).slice(2)}`,
-        type: 'function',
-        function: { name: block.name || 'tool', arguments: JSON.stringify(block.input ?? {}) }
-      });
-    }
-  }
-  const message = { role: 'assistant', content: text || (toolCalls.length ? null : '') };
-  if (toolCalls.length) message.tool_calls = toolCalls;
-  const usage = anth.usage || {};
+  const canon = canonicalResponseFromAnthropic(anth, model);
+  const messages = canonicalToOpenAIMessages([canon.message], {
+    preserveAnthropicMetadata: true
+  });
+  const message = messages[0] || { role: 'assistant', content: '' };
   return {
     id: anth.id || `chatcmpl-${Math.random().toString(36).slice(2)}`,
     object: 'chat.completion',
@@ -325,72 +238,21 @@ export function anthropicToOpenAIResponse(anth, model) {
       finish_reason: mapFinishFromAnthropic(anth.stop_reason)
     }],
     usage: {
-      prompt_tokens: usage.input_tokens || 0,
-      completion_tokens: usage.output_tokens || 0,
-      total_tokens: (usage.input_tokens || 0) + (usage.output_tokens || 0)
+      prompt_tokens: canon.usage.promptTokens || 0,
+      completion_tokens: canon.usage.completionTokens || 0,
+      total_tokens: canon.usage.totalTokens || 0
     }
   };
 }
 
-function geminiContentParts(content) {
-  if (typeof content === 'string') return [{ text: content }];
-  if (!Array.isArray(content)) return [{ text: textOf(content) }];
-  const parts = [];
-  for (const part of content) {
-    if (typeof part === 'string') parts.push({ text: part });
-    else if (part?.type === 'text') parts.push({ text: part.text || '' });
-    else if (part?.type === 'image_url') {
-      const url = typeof part.image_url === 'string' ? part.image_url : part.image_url?.url;
-      const data = parseDataUrl(url);
-      if (data) parts.push({ inlineData: { mimeType: data.mimeType, data: data.data } });
-      else if (url) parts.push({ fileData: { fileUri: url } });
-    }
-  }
-  return parts.length ? parts : [{ text: '' }];
-}
-
 export function openAIToGeminiRequest(body, model) {
-  const systemParts = [];
-  const contents = [];
-  const toolNames = new Map();
-  for (const msg of body.messages || []) {
-    if (!msg) continue;
-    if (msg.role === 'system' || msg.role === 'developer') {
-      systemParts.push(textOf(msg.content));
-      continue;
-    }
-    if (msg.role === 'tool') {
-      const name = msg.name || toolNames.get(msg.tool_call_id) || 'tool';
-      contents.push({
-        role: 'user',
-        parts: [{
-          functionResponse: {
-            name,
-            response: { result: textOf(msg.content) }
-          }
-        }]
-      });
-      continue;
-    }
-    if (msg.role === 'assistant') {
-      const parts = [];
-      const text = textOf(msg.content);
-      if (text) parts.push({ text });
-      for (const call of msg.tool_calls || []) {
-        const name = call.function?.name || 'tool';
-        if (call.id) toolNames.set(call.id, name);
-        let args = {};
-        try {
-          const parsed = JSON.parse(call.function?.arguments || '{}');
-          args = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-        } catch { args = {}; }
-        parts.push({ functionCall: { name, args } });
-      }
-      contents.push({ role: 'model', parts: parts.length ? parts : [{ text: '' }] });
-      continue;
-    }
-    contents.push({ role: 'user', parts: geminiContentParts(msg.content) });
-  }
+  const idMap = createToolCallIdMap();
+  const sourceMessages = Array.isArray(body?._canonicalMessages)
+    ? body._canonicalMessages
+    : (body?.messages || []);
+  const canonical = openAIToCanonicalMessages(sourceMessages, { idMap });
+  const { systemInstruction, contents } = canonicalToGeminiContents(canonical, { idMap, model });
+
   const generationConfig = { maxOutputTokens: resolveMaxTokens(body, 1024) };
   if (body.temperature !== undefined && body.temperature !== null) generationConfig.temperature = body.temperature;
   if (body.top_p !== undefined && body.top_p !== null) generationConfig.topP = body.top_p;
@@ -404,23 +266,25 @@ export function openAIToGeminiRequest(body, model) {
     generationConfig.responseMimeType = 'application/json';
   } else if (body.response_format?.type === 'json_schema' && body.response_format.json_schema?.schema) {
     generationConfig.responseMimeType = 'application/json';
-    generationConfig.responseJsonSchema = body.response_format.json_schema.schema;
+    generationConfig.responseJsonSchema = downgradeStrictSchema(
+      body.response_format.json_schema.schema,
+      'gemini'
+    ).schema;
   }
+
   const out = { contents, generationConfig };
-  if (systemParts.filter(Boolean).length) {
-    out.systemInstruction = { parts: [{ text: systemParts.filter(Boolean).join('\n\n') }] };
-  }
+  if (systemInstruction) out.systemInstruction = systemInstruction;
   if (Array.isArray(body.tools) && body.tools.length) {
     out.tools = [{
       functionDeclarations: body.tools.map(tool => {
         const fn = tool.function || tool;
+        const rawSchema = fn.parameters || fn.input_schema || { type: 'object', properties: {} };
         return {
           name: fn.name,
           description: fn.description || '',
-          // FunctionDeclaration.parameters only accepts the OpenAPI 3.03 Schema subset
-          // (it rejects additionalProperties, exclusiveMinimum, $schema, etc.);
+          // FunctionDeclaration.parameters only accepts the OpenAPI 3.03 Schema subset;
           // parametersJsonSchema is the documented field for full JSON Schema.
-          parametersJsonSchema: fn.parameters || fn.input_schema || { type: 'object', properties: {} }
+          parametersJsonSchema: downgradeStrictSchema(rawSchema, 'gemini').schema
         };
       })
     }];
@@ -453,28 +317,21 @@ function geminiFinishToOpenAI(reason) {
 
 export function geminiToOpenAIResponse(gem, model) {
   const candidate = gem.candidates?.[0] || {};
-  const parts = candidate.content?.parts || [];
-  let text = '';
-  const toolCalls = [];
-  for (const part of parts) {
-    if (!part) continue;
-    if (part.text) text += part.text;
-    if (part.functionCall) {
-      toolCalls.push({
-        id: `call_${Math.random().toString(36).slice(2)}`,
-        type: 'function',
-        function: {
-          name: part.functionCall.name || 'tool',
-          arguments: JSON.stringify(part.functionCall.args || {})
-        }
-      });
-    }
+  const canon = canonicalResponseFromGemini(gem, model);
+  const messages = canonicalToOpenAIMessages([canon.message], {
+    preserveGeminiMetadata: true
+  });
+  const message = messages[0] || { role: 'assistant', content: '' };
+
+  // Preserve thought_signature on message-level reasoning if Gemini attached it to text/thought without tool calls
+  const reasoningSig = canon.message.parts.find(
+    p => p.type === 'reasoning' && p.originProvider === 'gemini' && p.signature
+  )?.signature;
+  if (reasoningSig && !(message.tool_calls || []).some(tc => tc.extra_content?.google?.thought_signature)) {
+    message.extra_content = { google: { thought_signature: reasoningSig } };
   }
-  const message = { role: 'assistant', content: text || (toolCalls.length ? null : '') };
-  if (toolCalls.length) message.tool_calls = toolCalls;
-  const usageMeta = gem.usageMetadata || {};
-  const promptTokens = usageMeta.promptTokenCount || 0;
-  const completionTokens = usageMeta.candidatesTokenCount || 0;
+
+  const hasToolCalls = Array.isArray(message.tool_calls) && message.tool_calls.length > 0;
   return {
     id: `chatcmpl-${Math.random().toString(36).slice(2)}`,
     object: 'chat.completion',
@@ -483,12 +340,12 @@ export function geminiToOpenAIResponse(gem, model) {
     choices: [{
       index: 0,
       message,
-      finish_reason: toolCalls.length ? 'tool_calls' : geminiFinishToOpenAI(candidate.finishReason)
+      finish_reason: hasToolCalls ? 'tool_calls' : geminiFinishToOpenAI(candidate.finishReason)
     }],
     usage: {
-      prompt_tokens: promptTokens,
-      completion_tokens: completionTokens,
-      total_tokens: usageMeta.totalTokenCount || promptTokens + completionTokens
+      prompt_tokens: canon.usage.promptTokens || 0,
+      completion_tokens: canon.usage.completionTokens || 0,
+      total_tokens: canon.usage.totalTokens || 0
     }
   };
 }
@@ -558,14 +415,12 @@ function transformSseResponse(response, createHandler) {
 export function openAIStreamToAnthropicStream(response, model) {
   return transformSseResponse(response, () => {
     const id = `msg_${Math.random().toString(36).slice(2)}`;
+    const deltaBuffer = new StreamingToolDeltaBuffer('openai');
     let started = false;
     let finished = false;
-    let outputTokens = 0;
     let nextBlockIndex = 0;
     let textBlockIndex = null;
-    // Buffer streamed tool-call argument fragments so each Anthropic content
-    // block is emitted start -> delta -> stop in documented sequence.
-    const toolCalls = new Map();
+
     const start = () => {
       if (started) return '';
       started = true;
@@ -589,29 +444,33 @@ export function openAIStreamToAnthropicStream(response, model) {
       textBlockIndex = null;
       return out;
     };
-    const finish = (out, stopReason) => {
+    const finish = (out, stopReason, { aborted = false } = {}) => {
       if (finished) return out;
       out = closeTextBlock(out);
-      for (const call of [...toolCalls.values()].sort((a, b) => a.index - b.index)) {
+      const finalized = deltaBuffer.finalize({ aborted });
+      for (const call of finalized.completeToolCalls) {
         const blockIndex = nextBlockIndex++;
         out += sseFrame('content_block_start', {
           type: 'content_block_start',
           index: blockIndex,
-          content_block: { type: 'tool_use', id: call.id, name: call.name || 'tool', input: {} }
+          content_block: { type: 'tool_use', id: call.callId, name: call.name || 'tool', input: {} }
         });
-        if (call.arguments) {
+        if (call.argsJson) {
           out += sseFrame('content_block_delta', {
             type: 'content_block_delta',
             index: blockIndex,
-            delta: { type: 'input_json_delta', partial_json: call.arguments }
+            delta: { type: 'input_json_delta', partial_json: call.argsJson }
           });
         }
         out += sseFrame('content_block_stop', { type: 'content_block_stop', index: blockIndex });
       }
+      const effectiveStopReason = finalized.completeToolCalls.length === 0 && stopReason === 'tool_use'
+        ? 'end_turn'
+        : stopReason;
       out += sseFrame('message_delta', {
         type: 'message_delta',
-        delta: { stop_reason: stopReason, stop_sequence: null },
-        usage: { output_tokens: outputTokens }
+        delta: { stop_reason: effectiveStopReason, stop_sequence: null },
+        usage: { output_tokens: finalized.usage.completionTokens || 0 }
       });
       out += sseFrame('message_stop', { type: 'message_stop' });
       finished = true;
@@ -620,13 +479,17 @@ export function openAIStreamToAnthropicStream(response, model) {
     return {
       handle(block) {
         const { data } = extractSseBlock(block);
-        if (!data || data === '[DONE]') return '';
+        if (!data) return '';
+        if (data === '[DONE]') {
+          deltaBuffer.markDone();
+          return '';
+        }
         let json;
         try { json = JSON.parse(data); } catch { return ''; }
         let out = start();
+        deltaBuffer.pushOpenAIChunk(json);
         const choice = json.choices?.[0];
         const delta = choice?.delta || {};
-        if (json.usage?.completion_tokens) outputTokens = json.usage.completion_tokens;
         if (delta.content !== undefined && delta.content !== null) {
           if (textBlockIndex === null) {
             textBlockIndex = nextBlockIndex++;
@@ -642,34 +505,20 @@ export function openAIStreamToAnthropicStream(response, model) {
             delta: { type: 'text_delta', text: String(delta.content) }
           });
         }
-        if (Array.isArray(delta.tool_calls)) {
-          for (const tc of delta.tool_calls) {
-            if (!tc || typeof tc !== 'object') continue;
-            const index = Number.isInteger(tc.index) ? tc.index : 0;
-            const call = toolCalls.get(index) || {
-              index,
-              id: tc.id || `toolu_${Math.random().toString(36).slice(2, 10)}`,
-              name: '',
-              arguments: ''
-            };
-            if (tc.id) call.id = tc.id;
-            if (tc.function?.name) call.name = tc.function.name;
-            if (typeof tc.function?.arguments === 'string') call.arguments += tc.function.arguments;
-            toolCalls.set(index, call);
-          }
-        }
         if (choice?.finish_reason) {
-          const stopReason = toolCalls.size > 0 && choice.finish_reason !== 'length'
+          const stopReason = deltaBuffer.toolCalls.size > 0 && choice.finish_reason !== 'length'
             ? 'tool_use'
             : mapFinishToAnthropic(choice.finish_reason);
-          out = finish(out, stopReason);
+          out = finish(out, stopReason, { aborted: false });
         }
         return out;
       },
       end() {
         if (finished) return '';
         let out = start();
-        return finish(out, toolCalls.size > 0 ? 'tool_use' : 'end_turn');
+        const aborted = !deltaBuffer.sawDone && !deltaBuffer.finishReason;
+        const stopReason = !aborted && deltaBuffer.toolCalls.size > 0 ? 'tool_use' : 'end_turn';
+        return finish(out, stopReason, { aborted });
       }
     };
   });
@@ -679,6 +528,7 @@ export function anthropicStreamToOpenAIStream(response, model) {
   return transformSseResponse(response, () => {
     const id = `chatcmpl-${Math.random().toString(36).slice(2)}`;
     const created = Math.floor(Date.now() / 1000);
+    const idMap = createToolCallIdMap();
     let sentRole = false;
     let finished = false;
     let finishReason = 'stop';
@@ -686,7 +536,7 @@ export function anthropicStreamToOpenAIStream(response, model) {
     let outputTokens = 0;
     let sawToolCalls = false;
     let nextToolIndex = 0;
-    const toolIndexByBlock = new Map();
+    const toolBlocks = new Map();
     const chunk = (delta, finish = null, usage = undefined) => sseFrame('', {
       id,
       object: 'chat.completion.chunk',
@@ -695,7 +545,14 @@ export function anthropicStreamToOpenAIStream(response, model) {
       choices: [{ index: 0, delta, finish_reason: finish }],
       ...(usage ? { usage } : {})
     });
-    const finalReason = () => (sawToolCalls && finishReason === 'stop' ? 'tool_calls' : finishReason);
+    const finalReason = () => {
+      if (!sawToolCalls) return finishReason;
+      const allValidAndClosed = [...toolBlocks.values()].every(
+        tb => tb.stopped && isCompleteToolArgsJson(tb.argsBuffer)
+      );
+      if (!allValidAndClosed) return 'stop';
+      return finishReason === 'stop' ? 'tool_calls' : finishReason;
+    };
     return {
       handle(block) {
         const { event, data } = extractSseBlock(block);
@@ -716,12 +573,18 @@ export function anthropicStreamToOpenAIStream(response, model) {
           const contentBlock = json.content_block || {};
           if (contentBlock.type === 'tool_use') {
             const index = nextToolIndex++;
-            toolIndexByBlock.set(json.index ?? 0, index);
+            const callId = idMap.toCanonical(contentBlock.id, `anth_sse:${index}`);
+            toolBlocks.set(json.index ?? 0, {
+              index,
+              callId,
+              argsBuffer: '',
+              stopped: false
+            });
             sawToolCalls = true;
             out += chunk({
               tool_calls: [{
                 index,
-                id: contentBlock.id || `call_${index}`,
+                id: callId,
                 type: 'function',
                 function: { name: contentBlock.name || 'tool', arguments: '' }
               }]
@@ -731,11 +594,15 @@ export function anthropicStreamToOpenAIStream(response, model) {
           const delta = json.delta || {};
           if (delta.type === 'text_delta' && delta.text) out += chunk({ content: delta.text });
           else if (delta.type === 'input_json_delta' && delta.partial_json) {
-            const index = toolIndexByBlock.get(json.index ?? 0);
-            if (index !== undefined) {
-              out += chunk({ tool_calls: [{ index, function: { arguments: delta.partial_json } }] });
+            const tb = toolBlocks.get(json.index ?? 0);
+            if (tb) {
+              tb.argsBuffer += delta.partial_json;
+              out += chunk({ tool_calls: [{ index: tb.index, function: { arguments: delta.partial_json } }] });
             }
           }
+        } else if (type === 'content_block_stop') {
+          const tb = toolBlocks.get(json.index ?? 0);
+          if (tb) tb.stopped = true;
         } else if (type === 'message_delta') {
           finishReason = mapFinishFromAnthropic(json.delta?.stop_reason);
           outputTokens = json.usage?.output_tokens ?? outputTokens;
@@ -773,6 +640,7 @@ export function geminiStreamToOpenAIStream(response, model) {
   return transformSseResponse(response, () => {
     const id = `chatcmpl-${Math.random().toString(36).slice(2)}`;
     const created = Math.floor(Date.now() / 1000);
+    const idMap = createToolCallIdMap();
     let sentRole = false;
     let finished = false;
     let finishReason = 'stop';
@@ -808,20 +676,27 @@ export function geminiStreamToOpenAIStream(response, model) {
           out += chunk({ role: 'assistant' });
         }
         const delta = {};
-        const text = parts.map(p => p?.text || '').join('');
+        const text = parts.filter(p => p && !p.thought && p.text).map(p => p.text).join('');
         if (text) delta.content = text;
         const toolCalls = [];
         for (const part of parts) {
           if (!part?.functionCall) continue;
           sawToolCalls = true;
+          const idx = nextToolIndex++;
+          const name = part.functionCall.name || 'tool';
+          const callId = idMap.toCanonical(part.functionCall.id, `gem_sse:${idx}:${name}`);
           let args = part.functionCall.args;
           if (!args || typeof args !== 'object' || Array.isArray(args)) args = {};
-          toolCalls.push({
-            index: nextToolIndex++,
-            id: `call_${Math.random().toString(36).slice(2, 10)}`,
+          const tc = {
+            index: idx,
+            id: callId,
             type: 'function',
-            function: { name: part.functionCall.name || 'tool', arguments: JSON.stringify(args) }
-          });
+            function: { name, arguments: JSON.stringify(args) }
+          };
+          if (part.thoughtSignature) {
+            tc.extra_content = { google: { thought_signature: part.thoughtSignature } };
+          }
+          toolCalls.push(tc);
         }
         if (toolCalls.length) delta.tool_calls = toolCalls;
         if (Object.keys(delta).length) out += chunk(delta);
@@ -853,6 +728,55 @@ export function geminiStreamToOpenAIStream(response, model) {
   });
 }
 
+function sanitizeOpenAIRequestPayload(body, modelId, stream) {
+  const idMap = createToolCallIdMap();
+  const sourceMessages = Array.isArray(body?._canonicalMessages)
+    ? body._canonicalMessages
+    : (body?.messages || []);
+  const canonical = openAIToCanonicalMessages(sourceMessages, { idMap });
+  const cleanMessages = canonicalToOpenAIMessages(canonical, { idMap, preserveSameFamily: true });
+
+  const payload = { ...body, model: modelId, stream: !!stream, messages: cleanMessages };
+  delete payload._canonicalMessages;
+  delete payload._canonicalOptions;
+
+  if (Array.isArray(body?.tools) && body.tools.length) {
+    payload.tools = body.tools.map(tool => {
+      const fn = tool?.function || tool;
+      if (!fn || typeof fn !== 'object') return tool;
+      const wantsStrict = Boolean(fn.strict);
+      const rawSchema = fn.parameters;
+      if (!rawSchema) return tool;
+      const schemaRes = wantsStrict
+        ? downgradeStrictSchema(rawSchema, 'openai', { strict: true })
+        : { schema: rawSchema, strict: false };
+      const nextFn = { ...fn, parameters: schemaRes.schema };
+      if (wantsStrict && !schemaRes.strict) {
+        delete nextFn.strict;
+      }
+      return tool.function ? { ...tool, function: nextFn } : nextFn;
+    });
+  }
+
+  if (body?.response_format?.type === 'json_schema' && body.response_format.json_schema?.schema) {
+    const js = body.response_format.json_schema;
+    const wantsStrict = Boolean(js.strict);
+    const schemaRes = wantsStrict
+      ? downgradeStrictSchema(js.schema, 'openai', { strict: true })
+      : { schema: js.schema, strict: false };
+    payload.response_format = {
+      ...body.response_format,
+      json_schema: {
+        ...js,
+        schema: schemaRes.schema,
+        ...(wantsStrict ? { strict: schemaRes.strict } : {})
+      }
+    };
+  }
+
+  return payload;
+}
+
 export function buildProviderRequest(provider, key, { body, modelId, stream }) {
   const base = trimSlash(provider.baseUrl);
   const headers = authHeadersForProvider(provider, key?.secret || null);
@@ -873,7 +797,7 @@ export function buildProviderRequest(provider, key, { body, modelId, stream }) {
       payload
     };
   }
-  const payload = { ...body, model: modelId, stream: !!stream };
+  const payload = sanitizeOpenAIRequestPayload(body, modelId, stream);
   return {
     url: `${base}/chat/completions`,
     headers,

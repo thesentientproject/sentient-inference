@@ -1,6 +1,9 @@
 /**
  * Tiny HTTP, CORS, JSON and admin-auth helpers for the clean routing core.
  */
+import { collectRuntimeSecrets, redactObject, redactSecrets } from './redact.js';
+
+export { collectRuntimeSecrets, redactObject, redactSecrets };
 
 export function constantTimeEqual(a, b) {
   const sa = String(a ?? '');

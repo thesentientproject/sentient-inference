@@ -23,7 +23,7 @@ import {
   parseProviderJsonResponse,
   transformProviderStream
 } from './adapters.js';
-import { errorResponse, jsonResponse, constantTimeEqual } from './http.js';
+import { collectRuntimeSecrets, errorResponse, jsonResponse, constantTimeEqual, redactSecrets } from './http.js';
 import { saveState } from './state.js';
 
 function hiddenReasonForModel(provider, model, config, store, now) {
@@ -243,6 +243,7 @@ async function attemptCandidate(candidate, { env, store, body, clientFormat, fet
   const stream = Boolean(body.stream);
   const sendBody = { ...body };
   delete sendBody.tier;
+  const runtimeSecrets = collectRuntimeSecrets(env, store);
 
   for (const group of groupList) {
     if (!isGroupUsable(group, candidate.model.tier, store, now)) continue;
@@ -267,7 +268,7 @@ async function attemptCandidate(candidate, { env, store, body, clientFormat, fet
           group: group.name,
           keyIndex: key.index,
           status: 0,
-          error: String(err?.name === 'AbortError' ? 'timeout' : (err?.message || err)).slice(0, 200)
+          error: redactSecrets(String(err?.name === 'AbortError' ? 'timeout' : (err?.message || err)), runtimeSecrets).slice(0, 200)
         });
         markKeyCooldown(store, key, 5000, 'network_error', now);
         continue;
@@ -339,7 +340,7 @@ async function attemptCandidate(candidate, { env, store, body, clientFormat, fet
         group: group.name,
         keyIndex: key.index,
         status: res.status,
-        error: errorText.slice(0, 240)
+        error: redactSecrets(errorText, runtimeSecrets).slice(0, 240)
       });
       if (res.status === 429) {
         markKeyCooldown(store, key, parseRetryAfter(res.headers, now), 'rate_limit', now);
