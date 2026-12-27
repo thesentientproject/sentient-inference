@@ -609,7 +609,7 @@ export function App() {
             <button
               type="button"
               onClick={() => setOpenMobileSb(true)}
-              className="lg:hidden p-2 rounded-xl hover:bg-white/5"
+              className="lg:hidden p-2 rounded-xl hover:bg-[var(--surface-hover)]"
               style={{ color: "var(--text)" }}
               title="Open menu"
             >
@@ -619,7 +619,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setOpenDesktopSb(true)}
-                className="hidden lg:inline-flex p-2 rounded-xl hover:bg-white/5"
+                className="hidden lg:inline-flex p-2 rounded-xl hover:bg-[var(--surface-hover)]"
                 style={{ color: "var(--muted)" }}
                 title="Expand sidebar"
               >
@@ -632,7 +632,7 @@ export function App() {
               className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-2xl border backdrop-blur-md"
               style={{ background: "var(--surface)", borderColor: "var(--border)" }}
             >
-              <Sparkles className="w-4 h-4 shrink-0 text-violet-400" />
+              <Sparkles className="w-4 h-4 shrink-0 text-[var(--accent)]" />
               <select
                 value={activeChat.model}
                 onChange={(e) =>
@@ -643,23 +643,23 @@ export function App() {
                 title="Select AI Model or Smart Group"
               >
                 {models.map((m) => (
-                  <option key={m} value={m} style={{ background: "#070B1A" }}>
+                  <option key={m} value={m} style={{ background: "var(--surface)" }}>
                     {m === "auto" ? "Sentient-1 Pro" : m}
                   </option>
                 ))}
               </select>
               <span
                 className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium"
-                style={{ background: "rgba(52, 211, 153, 0.14)", color: "#34d399" }}
+                style={{ background: "rgba(52, 211, 153, 0.14)", color: "var(--ok)" }}
               >
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--ok)]" />
                 {activeChat.model === "paid" ? "Paid" : "Free"}
               </span>
               <svg width="30" height="30" viewBox="0 0 36 36" className="shrink-0" aria-label="Quota usage">
                 <defs>
                   <linearGradient id="quotaGradient" x1="0" y1="0" x2="1" y2="1">
-                    <stop offset="0%" stopColor="#8b5cf6" />
-                    <stop offset="100%" stopColor="#22d3ee" />
+                    <stop offset="0%" stopColor="var(--accent, #8b5cf6)" />
+                    <stop offset="100%" stopColor="var(--accent-cyan, #22d3ee)" />
                   </linearGradient>
                 </defs>
                 <circle cx="18" cy="18" r="14" fill="none" stroke="var(--border-strong)" strokeWidth="3" />
@@ -720,7 +720,7 @@ export function App() {
               title="Agent runtime status"
             >
               <span
-                className={`w-2 h-2 rounded-full ${isStreaming ? "bg-cyan-400 pulse-glow" : "bg-emerald-400"}`}
+                className={`w-2 h-2 rounded-full ${isStreaming ? "bg-[var(--accent-cyan,#22d3ee)] pulse-glow" : "bg-[var(--ok)]"}`}
               />
               <span style={{ color: "var(--text-soft)" }}>{isStreaming ? "Live" : "Idle"}</span>
             </span>
@@ -800,7 +800,7 @@ export function App() {
                 className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-xs font-medium mb-5 backdrop-blur-md"
                 style={{ background: "var(--surface)", borderColor: "var(--border)", color: "var(--text-soft)" }}
               >
-                <Sparkles className="w-3.5 h-3.5 text-violet-400" />
+                <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />
                 {getGreeting()}
               </div>
               <h1 className="font-semibold text-[2.4rem] sm:text-[3.5rem] tracking-tight mb-3 leading-tight fade-in">
@@ -848,7 +848,7 @@ export function App() {
                       key={card.title}
                       type="button"
                       onClick={() => submitPrompt(card.prompt, true)}
-                      className="glass-panel p-4 text-left transition hover:border-violet-400/40"
+                      className="glass-panel p-4 text-left transition hover:border-[color-mix(in_srgb,var(--accent)_40%,transparent)]"
                     >
                       <div
                         className="w-8 h-8 rounded-lg flex items-center justify-center mb-3"
@@ -925,11 +925,11 @@ export function App() {
                             style={{ borderColor: "var(--border)" }}
                           >
                             <div className="flex items-center gap-2 text-[13px] font-semibold" style={{ color: "var(--text)" }}>
-                              <Sparkles className="w-4 h-4 text-violet-400" />
+                              <Sparkles className="w-4 h-4 text-[var(--accent)]" />
                               Agent process
                             </div>
                             <span className="inline-flex items-center gap-1.5 text-[11px]" style={{ color: "var(--muted)" }}>
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                              <span className="w-1.5 h-1.5 rounded-full bg-[var(--ok)]" />
                               {isStreaming && idx === activeChat.messages.length - 1 ? "Live" : "Complete"}
                             </span>
                           </div>
@@ -992,10 +992,10 @@ export function App() {
                             setCopiedMsgId(msg.id);
                             setTimeout(() => setCopiedMsgId(null), 1300);
                           }}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-white/5 transition"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--surface-hover)] transition"
                         >
                           {copiedMsgId === msg.id ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                            <Check className="w-3.5 h-3.5 text-[var(--ok)]" />
                           ) : (
                             <Copy className="w-3.5 h-3.5" />
                           )}
@@ -1004,7 +1004,7 @@ export function App() {
                         <button
                           type="button"
                           onClick={() => speak(msg.content)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-white/5 transition"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--surface-hover)] transition"
                         >
                           <Volume2 className="w-3.5 h-3.5" />
                           <span>Read</span>
@@ -1022,7 +1022,7 @@ export function App() {
                                 submitPrompt(prevUser.content);
                               }
                             }}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-white/5 transition"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--surface-hover)] transition"
                           >
                             <RotateCcw className="w-3.5 h-3.5" />
                             <span>Retry</span>
@@ -1040,10 +1040,10 @@ export function App() {
           {pendingApproval && pendingApproval.chatId === activeChat.id && (
             <div
               className="glass-panel mx-auto mt-4 max-w-3xl p-4 space-y-3"
-              style={{ borderColor: "rgba(251, 191, 36, 0.55)", borderRadius: "var(--card-radius)" }}
+              style={{ borderColor: "color-mix(in srgb, var(--warn) 55%, transparent)", borderRadius: "var(--card-radius)" }}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold text-amber-500">Approval required</span>
+                <span className="text-sm font-semibold text-[var(--warn)]">Approval required</span>
                 <span className="text-xs rounded-md px-2 py-0.5 border" style={{ borderColor: "var(--border)" }}>
                   {pendingApproval.tool} · {pendingApproval.risk}
                 </span>
@@ -1103,7 +1103,7 @@ export function App() {
                   type="button"
                   disabled={pendingApproval.approving}
                   onClick={() => setPendingApproval((p) => (p ? { ...p, editing: !p.editing, editText: p.editText || p.argsPreview || "{}" } : p))}
-                  className="px-3 py-1.5 rounded-lg border hover:bg-white/5 disabled:opacity-50"
+                  className="px-3 py-1.5 rounded-lg border hover:bg-[var(--surface-hover)] disabled:opacity-50"
                   style={{ borderColor: "var(--border)" }}
                 >
                   {pendingApproval.editing ? "Cancel edit" : "Edit args"}

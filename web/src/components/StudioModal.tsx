@@ -284,7 +284,7 @@ export function StudioModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg hover:bg-white/10"
+            className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)]"
             style={{ color: "var(--muted)" }}
           >
             <X className="w-4 h-4" />
@@ -1052,9 +1052,9 @@ export function StudioModal({
                                         : "var(--surface)",
                                   color:
                                     state === "connected"
-                                      ? "#4ade80"
+                                      ? "var(--ok)"
                                       : state === "degraded"
-                                        ? "#f87171"
+                                        ? "var(--bad)"
                                         : "var(--muted)",
                                 }}
                               >
@@ -1152,7 +1152,7 @@ export function StudioModal({
                               style={{ borderColor: "var(--border)" }}
                               title="Delete MCP Connector"
                             >
-                              <Trash2 className="w-3.5 h-3.5 text-red-400" />
+                              <Trash2 className="w-3.5 h-3.5 text-[var(--bad)]" />
                             </button>
                           </div>
                         </div>
@@ -1193,10 +1193,10 @@ export function StudioModal({
                                             : "rgba(34,197,94,.16)",
                                       color:
                                         t.riskLevel === "consequential"
-                                          ? "#f87171"
+                                          ? "var(--bad)"
                                           : t.riskLevel === "reversible"
-                                            ? "#fbbf24"
-                                            : "#4ade80",
+                                            ? "var(--warn)"
+                                            : "var(--ok)",
                                     }}
                                   >
                                     {t.riskLevel || "read"}
@@ -1459,7 +1459,7 @@ export function StudioModal({
                               {maxPerm}
                             </span>
                             {sk.enabled === false && (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] bg-red-500/15 text-red-400">
+                              <span className="px-1.5 py-0.5 rounded text-[10px] bg-red-500/15 text-[var(--bad)]">
                                 disabled
                               </span>
                             )}
@@ -1539,7 +1539,7 @@ export function StudioModal({
                               style={{ borderColor: "var(--border)" }}
                               title="Delete custom skill"
                             >
-                              <Trash2 className="w-3.5 h-3.5 text-red-400" />
+                              <Trash2 className="w-3.5 h-3.5 text-[var(--bad)]" />
                             </button>
                           )}
                         </div>
@@ -1772,10 +1772,10 @@ export function StudioModal({
                                 : "rgba(34,197,94,.16)",
                           color:
                             hb.status === "isolated"
-                              ? "#f87171"
+                              ? "var(--bad)"
                               : hb.status === "degraded"
-                                ? "#fbbf24"
-                                : "#4ade80",
+                                ? "var(--warn)"
+                                : "var(--ok)",
                         }}
                       >
                         {hb.status}
@@ -1898,10 +1898,10 @@ export function StudioModal({
                                 : "rgba(34,197,94,.16)",
                           color:
                             log.level === "error"
-                              ? "#fca5a5"
+                              ? "var(--bad)"
                               : log.level === "warn"
-                                ? "#fcd34d"
-                                : "#86efac",
+                                ? "var(--warn)"
+                                : "var(--ok)",
                         }}
                       >
                         {log.level}

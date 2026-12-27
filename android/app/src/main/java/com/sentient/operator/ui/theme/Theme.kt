@@ -4,6 +4,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import com.sentient.operator.data.AppThemeId
 
@@ -12,6 +14,9 @@ import com.sentient.operator.data.AppThemeId
  * with dynamic runtime theme switching persisted per device.
  * See docs/superpowers/specs/2026-12-26-sentient-companion-ui-design-lock.md
  */
+
+// Semantic warn tint: MaterialColorScheme has no amber slot, so it rides a local.
+val LocalWarnColor = staticCompositionLocalOf { Color(0xFFE0A800) }
 private val AuroraColors = darkColorScheme(
     primary = Color(0xFFA78BFA),
     onPrimary = Color(0xFF070B1A),
@@ -80,12 +85,16 @@ fun SentientTheme(
     themeId: AppThemeId = AppThemeId.AURORA,
     content: @Composable () -> Unit
 ) {
-    MaterialTheme(
-        colorScheme = when (themeId) {
-            AppThemeId.AURORA -> AuroraColors
-            AppThemeId.MIDNIGHT -> MidnightColors
-            AppThemeId.DAYLIGHT -> DaylightColors
-        },
-        content = content
-    )
+    val colors = when (themeId) {
+        AppThemeId.AURORA -> AuroraColors
+        AppThemeId.MIDNIGHT -> MidnightColors
+        AppThemeId.DAYLIGHT -> DaylightColors
+    }
+    val warn = when (themeId) {
+        AppThemeId.DAYLIGHT -> Color(0xFFB45309) // amber-700, AA on white
+        else -> Color(0xFFE0A800)
+    }
+    CompositionLocalProvider(LocalWarnColor provides warn) {
+        MaterialTheme(colorScheme = colors, content = content)
+    }
 }

@@ -21,12 +21,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.sentient.operator.ui.AppViewModel
 import com.sentient.operator.ui.components.SectionCard
 import com.sentient.operator.ui.components.formatLogTime
+import com.sentient.operator.ui.theme.LocalWarnColor
 
 @Composable
 fun ActivityScreen(vm: AppViewModel) {
@@ -69,7 +69,7 @@ fun ActivityScreen(vm: AppViewModel) {
             items(vm.logs.reversed()) { entry ->
                 val tone = when (entry.kind) {
                     "ok" -> MaterialTheme.colorScheme.secondary
-                    "warn" -> Color(0xFFE0A800)
+                    "warn" -> LocalWarnColor.current
                     "bad" -> MaterialTheme.colorScheme.error
                     else -> MaterialTheme.colorScheme.primary
                 }

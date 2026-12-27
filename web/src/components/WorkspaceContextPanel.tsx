@@ -407,7 +407,7 @@ export function WorkspaceContextPanel({
                       style={{ borderColor: "var(--border)" }}
                       title="Delete project"
                     >
-                      <Trash2 className="w-3.5 h-3.5 text-red-400" />
+                      <Trash2 className="w-3.5 h-3.5 text-[var(--bad)]" />
                     </button>
                   </div>
                 </div>
@@ -558,7 +558,7 @@ export function WorkspaceContextPanel({
                           style={{ borderColor: "var(--border)" }}
                           title="Delete custom personality"
                         >
-                          <Trash2 className="w-3.5 h-3.5 text-red-400" />
+                          <Trash2 className="w-3.5 h-3.5 text-[var(--bad)]" />
                         </button>
                       </>
                     )}

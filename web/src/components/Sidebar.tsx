@@ -108,7 +108,7 @@ export function Sidebar({
             onCloseMobile();
             onToggleDesktop();
           }}
-          className="p-1.5 rounded-lg hover:bg-white/5 transition"
+          className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)] transition"
           style={{ color: "var(--muted)" }}
           title="Toggle sidebar"
         >

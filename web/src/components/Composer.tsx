@@ -210,7 +210,7 @@ export function Composer({
                     onClick={() =>
                       setAttachments((prev) => prev.filter((x) => x.id !== att.id))
                     }
-                    className="p-0.5 rounded-full hover:bg-white/10"
+                    className="p-0.5 rounded-full hover:bg-[var(--surface-hover)]"
                     style={{ color: "var(--muted)" }}
                   >
                     <X className="w-3.5 h-3.5" />

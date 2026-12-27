@@ -158,7 +158,7 @@ export function SoulPlannerPanel({ baseUrl, token, skills, onNotify }: SoulPlann
               />
               L2 Reversible Auto
             </label>
-            <label className="inline-flex items-center gap-1 text-amber-400">
+            <label className="inline-flex items-center gap-1 text-[var(--warn)]">
               <input
                 type="checkbox"
                 checked={policies.autoApproveLevel3}
@@ -203,9 +203,9 @@ export function SoulPlannerPanel({ baseUrl, token, skills, onNotify }: SoulPlann
                           : "var(--bg)",
                     color:
                       plan.status === "completed"
-                        ? "#4ade80"
+                        ? "var(--ok)"
                         : plan.status === "awaiting_approval"
-                          ? "#fbbf24"
+                          ? "var(--warn)"
                           : "var(--text-soft)",
                   }}
                 >
@@ -251,10 +251,10 @@ export function SoulPlannerPanel({ baseUrl, token, skills, onNotify }: SoulPlann
                                 : "rgba(34,197,94,.16)",
                           color:
                             st.riskLevel >= 3
-                              ? "#f87171"
+                              ? "var(--bad)"
                               : st.riskLevel === 2
-                                ? "#fbbf24"
-                                : "#4ade80",
+                                ? "var(--warn)"
+                                : "var(--ok)",
                         }}
                       >
                         L{st.riskLevel}
@@ -264,7 +264,7 @@ export function SoulPlannerPanel({ baseUrl, token, skills, onNotify }: SoulPlann
                   </div>
                   {st.status === "awaiting_approval" && (
                     <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <span className="inline-flex items-center gap-1 text-amber-400">
+                      <span className="inline-flex items-center gap-1 text-[var(--warn)]">
                         <ShieldAlert className="w-3.5 h-3.5" /> Consequential step requires owner approval:
                       </span>
                       <button
@@ -296,7 +296,7 @@ export function SoulPlannerPanel({ baseUrl, token, skills, onNotify }: SoulPlann
                             setBusy(false);
                           }
                         }}
-                        className="px-2.5 py-1 rounded-lg border text-[11px] text-red-400"
+                        className="px-2.5 py-1 rounded-lg border text-[11px] text-[var(--bad)]"
                         style={{ borderColor: "var(--border)" }}
                       >
                         Deny
@@ -308,7 +308,7 @@ export function SoulPlannerPanel({ baseUrl, token, skills, onNotify }: SoulPlann
                       ✓ Evidence: {st.evidence}
                     </div>
                   )}
-                  {st.error && <div className="text-red-400">✗ {st.error}</div>}
+                  {st.error && <div className="text-[var(--bad)]">✗ {st.error}</div>}
                 </div>
               ))}
             </div>
@@ -354,7 +354,7 @@ export function SoulPlannerPanel({ baseUrl, token, skills, onNotify }: SoulPlann
                       className="px-1.5 py-0.5 rounded uppercase font-semibold text-[10px]"
                       style={{
                         background: d.connected ? "rgba(34,197,94,.16)" : "var(--surface)",
-                        color: d.connected ? "#4ade80" : "var(--muted)",
+                        color: d.connected ? "var(--ok)" : "var(--muted)",
                       }}
                     >
                       {d.connected ? "connected" : d.status}
@@ -382,7 +382,7 @@ export function SoulPlannerPanel({ baseUrl, token, skills, onNotify }: SoulPlann
                   Commands: {(d.supportedCommands || []).join(", ") || "none"}
                 </div>
                 {d.limitations && d.limitations.length > 0 && (
-                  <div className="text-amber-400/90 truncate" title={d.limitations.join("; ")}>
+                  <div className="text-[var(--warn)] truncate" title={d.limitations.join("; ")}>
                     Limit: {d.limitations.join("; ")}
                   </div>
                 )}
