@@ -1202,6 +1202,23 @@ async function handleRequest(request, env, url, path, method) {
   }
 
   if (path === '/app' && method === 'GET') return htmlResponse(request, env);
+  if (path === '/manifest.webmanifest' && method === 'GET') {
+    return new Response(JSON.stringify({
+      name: 'Sentient Command Center',
+      short_name: 'Sentient',
+      description: 'Edge-native multi-provider AI inference gateway & control hub.',
+      start_url: '/app',
+      scope: '/',
+      display: 'standalone',
+      orientation: 'any',
+      background_color: '#050811',
+      theme_color: '#070b16',
+      categories: ['developer', 'productivity', 'utilities']
+    }, null, 2), {
+      status: 200,
+      headers: baseHeaders({ 'Content-Type': 'application/manifest+json; charset=utf-8', 'Cache-Control': 'public, max-age=3600' })
+    });
+  }
   if (path === '/openapi.json' && method === 'GET') return jsonResponse(OPENAPI_SPEC);
   if (path === '/health' && method === 'GET') return jsonResponse(publicHealth(env));
 
