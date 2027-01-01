@@ -65,7 +65,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var agentic by mutableStateOf(settings.agentic)
         private set
-        private set
     var agentSkills by mutableStateOf<List<AgentOption>>(emptyList())
         private set
     var agentMcps by mutableStateOf<List<AgentOption>>(emptyList())
@@ -571,6 +570,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setSpeakReplies(enabled: Boolean) = update { it.copy(speakReplies = enabled) }
 
+    @JvmName("toggleAgenticMode")
     fun setAgentic(enabled: Boolean) {
         agentic = enabled
         update { it.copy(agentic = enabled) }
