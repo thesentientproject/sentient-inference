@@ -121,6 +121,22 @@ export function listVisibleModels(env, store, { tier = null } = {}) {
     }
   }
   const data = [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
+  if (data.length > 0 && (!tier || tier === 'free')) {
+    const hasFree = data.some(m => m.tier === 'free');
+    const maxContext = data.reduce((mx, m) => Math.max(mx, Number(m.context_length || 0)), 0) || 128000;
+    const providerIds = [...new Set(data.map(m => m.owned_by))];
+    data.unshift({
+      id: 'auto',
+      object: 'model',
+      created: 0,
+      owned_by: 'sentient-gateway',
+      tier: hasFree ? 'free' : 'paid',
+      context_length: maxContext,
+      max_output_tokens: 8192,
+      description: 'Auto-selects the best available non-reasoning chat model with failover.',
+      providers: providerIds.map(p => ({ provider: p, id: 'auto', tier: hasFree ? 'free' : 'paid' }))
+    });
+  }
   return { object: 'list', data };
 }
 

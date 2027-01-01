@@ -1579,6 +1579,21 @@ async function handleRequest(request, env, url, path, method) {
     }
     let modelId;
     try { modelId = decodeURIComponent(path.slice('/v1/models/'.length)); } catch { return errorResponse(400, 'Invalid model id', 'invalid_model_id'); }
+    if (modelId === 'auto' || modelId === 'free' || modelId === 'paid') {
+      const visibleList = listVisibleModels(env, store, { tier: modelId === 'auto' ? null : modelId }).data;
+      if (!visibleList.length) return errorResponse(503, `No servable models available for ${modelId}`, 'model_unavailable');
+      const autoEntry = visibleList.find(m => m.id === 'auto');
+      if (modelId === 'auto' && autoEntry) return jsonResponse(autoEntry);
+      return jsonResponse({
+        id: modelId,
+        object: 'model',
+        created: 0,
+        owned_by: 'sentient-gateway',
+        tier: modelId,
+        context_length: visibleList.reduce((mx, m) => Math.max(mx, Number(m.context_length || 0)), 0) || 128000,
+        max_output_tokens: 8192
+      });
+    }
     const { entries } = buildCatalogEntries(env, store);
     const matches = entries.filter(e => e.model.id === modelId || `${e.providerId}/${e.model.id}` === modelId);
     if (!matches.length) return errorResponse(404, `Model not found: ${modelId}`, 'model_not_found');

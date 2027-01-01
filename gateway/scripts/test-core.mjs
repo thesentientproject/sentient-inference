@@ -338,6 +338,8 @@ async function testPublicAndAuth() {
   eq(res.json.error.code, 'model_unavailable', 'hidden model detail code');
   res = await call(env, '/v1/models/does-not-exist');
   eq(res.status, 404, 'unknown model detail 404');
+  res = await call(env, '/v1/models');
+  ok(res.json.data.length === 0 || res.json.data[0].id === 'auto', 'auto is listed first when models exist');
 
   res = await call(env, '/auth/token', { method: 'POST', token: null, body: { token: 'wrong' } });
   eq(res.status, 401, 'wrong token rejected');
