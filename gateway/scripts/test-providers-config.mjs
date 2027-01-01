@@ -10,6 +10,8 @@ import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
 import { PROVIDERS_SEED } from '../src/core/providers-seed.js';
 import { buildProviderRequest } from '../src/core/adapters.js';
+import { routeChat } from '../src/core/router.js';
+import { emptyState } from '../src/core/state.js';
 import { handleChannelMessage } from '../src/core/channels.js';
 import { runSearchWithFailover } from '../src/core/websearch.js';
 
@@ -185,6 +187,58 @@ await test('Reasoning-heavy models auto-floor max_tokens < 512 to 512 without af
     { body: { messages: [{ role: 'user', content: 'hi' }], max_tokens: 2048 }, modelId: 'nvidia/nemotron-3.5-lightning-30b-a3b', stream: false }
   );
   assert.equal(big.payload.max_tokens, 2048);
+});
+
+await test('auto mode deprioritizes 4K allam-2-7b for tools and fails over on empty 200 & empty SSE', async () => {
+  const mkStore = () => ({ state: emptyState(), keyOverrides: {} });
+  const env = { GROQ_KEYS: 'gsk_1', MISTRAL_KEYS: 'mis_1', ENABLE_PAID: '0' };
+  const called = [];
+  const toolBody = {
+    model: 'auto',
+    messages: [{ role: 'user', content: 'hi' }],
+    tools: [{ type: 'function', function: { name: 'read_file', parameters: { type: 'object', properties: { path: { type: 'string' } } } } }]
+  };
+
+  // Non-stream: first candidate (qwen3.8, ranked ahead of allam-2-7b) returns empty content -> fails over!
+  const r1 = await routeChat({
+    env,
+    store: mkStore(),
+    body: toolBody,
+    fetchImpl: async (url, init) => {
+      const p = JSON.parse(init.body);
+      called.push(p.model);
+      if (called.length === 1) {
+        return new Response(JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: null, reasoning_content: 'thinking...' }, finish_reason: 'length' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: 'FAILOVER_OK' }, finish_reason: 'stop' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+  });
+  assert.equal(r1.status, 200);
+  assert.notEqual(called[0], 'allam-2-7b', `Expected tool-capable model before allam-2-7b, got ${called[0]}`);
+  const j1 = await r1.json();
+  assert.equal(j1.choices[0].message.content, 'FAILOVER_OK');
+
+  // Stream: first candidate emits reasoning-only SSE then [DONE] -> fails over to second candidate with real content!
+  const sCalled = [];
+  const r2 = await routeChat({
+    env,
+    store: mkStore(),
+    body: { ...toolBody, stream: true },
+    fetchImpl: async (url, init) => {
+      const p = JSON.parse(init.body);
+      sCalled.push(p.model);
+      if (sCalled.length === 1) {
+        const sse = 'data: {"choices":[{"index":0,"delta":{"reasoning":"just thinking"}}]}\n\ndata: [DONE]\n\n';
+        return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      const sse = 'data: {"choices":[{"index":0,"delta":{"content":"STREAM_OK"}}]}\n\ndata: [DONE]\n\n';
+      return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    }
+  });
+  assert.equal(r2.status, 200);
+  const txt2 = await r2.text();
+  assert.ok(txt2.includes('STREAM_OK'), `Expected STREAM_OK failover, got: ${txt2}`);
+  assert.equal(sCalled.length, 2);
 });
 
 console.log(`\n${passed}/${passed} provider config tests passed`);

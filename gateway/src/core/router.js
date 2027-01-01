@@ -78,10 +78,32 @@ export function buildCatalogEntries(env, store, { now = Date.now(), config = nul
 // Deprioritize reasoning-only models, unpredictable free meta-routers, and non-chat endpoints
 // when selecting the default `auto` model so low max_tokens calls return real text instead of empty reasoning.
 const SPECIALIZED_OR_REASONING_RE = /nemotron|deepseek-r1|\br1\b|thinking|reasoning|gpt-oss|openrouter\/free|kilo-auto\/free|embed|tts|whisper|guard|moderation|audio|image|flux|sdxl|transcribe|rerank/i;
+// Small-context / non-tool models (e.g. 4K allam-2-7b) break coding agents like OpenCode when tools or long prompts are sent.
+const LIMITED_FOR_TOOLS_RE = /\ballam-2-7b\b/i;
 
-function rankModelEntries(entries, tier) {
+function estimateRequestTokens(body = {}) {
+  let chars = 0;
+  if (typeof body.system === 'string') chars += body.system.length;
+  else if (Array.isArray(body.system)) chars += JSON.stringify(body.system).length;
+  if (Array.isArray(body.messages)) {
+    for (const m of body.messages) {
+      chars += 12 + (typeof m?.content === 'string' ? m.content.length : JSON.stringify(m?.content || '').length);
+      if (m?.tool_calls) chars += JSON.stringify(m.tool_calls).length;
+    }
+  }
+  if (Array.isArray(body.tools) && body.tools.length) chars += JSON.stringify(body.tools).length;
+  return Math.ceil(chars / 4);
+}
+
+function rankModelEntries(entries, tier, { hasTools = false, estimatedTokens = 0 } = {}) {
   const visible = entries.filter(e => e.visible && (!tier || e.tier === tier));
   return [...visible].sort((a, b) => {
+    const aTooSmall = Number(a.model.context || 0) > 0 && estimatedTokens > Number(a.model.context) * 0.9 ? 1 : 0;
+    const bTooSmall = Number(b.model.context || 0) > 0 && estimatedTokens > Number(b.model.context) * 0.9 ? 1 : 0;
+    if (aTooSmall !== bTooSmall) return aTooSmall - bTooSmall;
+    const aLimited = (hasTools || estimatedTokens > 3000) && LIMITED_FOR_TOOLS_RE.test(a.model.id) ? 1 : 0;
+    const bLimited = (hasTools || estimatedTokens > 3000) && LIMITED_FOR_TOOLS_RE.test(b.model.id) ? 1 : 0;
+    if (aLimited !== bLimited) return aLimited - bLimited;
     const aSpec = SPECIALIZED_OR_REASONING_RE.test(a.model.id) ? 1 : 0;
     const bSpec = SPECIALIZED_OR_REASONING_RE.test(b.model.id) ? 1 : 0;
     if (aSpec !== bSpec) return aSpec - bSpec;
@@ -89,6 +111,91 @@ function rankModelEntries(entries, tier) {
     const bc = b.groups.reduce((sum, g) => sum + (g.availableKeys || 0), 0);
     return bc - ac || a.providerOrder - b.providerOrder || String(a.model.id).localeCompare(String(b.model.id));
   });
+}
+
+function hasNonEmptyOpenAIOutput(json) {
+  const choice = json?.choices?.[0];
+  if (!choice) return false;
+  const msg = choice.message || {};
+  if (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) return true;
+  if (typeof msg.content === 'string' && msg.content.trim().length > 0) return true;
+  if (Array.isArray(msg.content) && msg.content.some(p => typeof p?.text === 'string' && p.text.trim().length > 0)) return true;
+  return false;
+}
+
+function sseChunkHasVisibleOutput(text) {
+  const lines = String(text || '').split(/\r?\n/);
+  for (const line of lines) {
+    const t = line.trim();
+    if (!t.startsWith('data:')) continue;
+    const payload = t.slice(5).trim();
+    if (!payload || payload === '[DONE]') continue;
+    try {
+      const j = JSON.parse(payload);
+      const delta = j?.choices?.[0]?.delta;
+      if (!delta) continue;
+      if (typeof delta.content === 'string' && delta.content.length > 0) return true;
+      if (Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0) return true;
+    } catch {}
+  }
+  return false;
+}
+
+async function peekOpenAIStreamForOutput(response, maxBufferBytes = 65536) {
+  if (!response?.body?.getReader) return { ok: true, response };
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const chunks = [];
+  let bytes = 0;
+  let textBuf = '';
+  let foundOutput = false;
+  let hitDone = false;
+
+  while (bytes < maxBufferBytes) {
+    const { done, value } = await reader.read();
+    if (done) { hitDone = true; break; }
+    if (value && value.byteLength) {
+      chunks.push(value);
+      bytes += value.byteLength;
+      textBuf += decoder.decode(value, { stream: true });
+      const nl = textBuf.lastIndexOf('\n');
+      if (nl !== -1) {
+        const complete = textBuf.slice(0, nl + 1);
+        textBuf = textBuf.slice(nl + 1);
+        if (sseChunkHasVisibleOutput(complete)) { foundOutput = true; break; }
+      }
+    }
+  }
+  if (!foundOutput && textBuf && sseChunkHasVisibleOutput(textBuf)) {
+    foundOutput = true;
+  }
+  if (!foundOutput && hitDone) {
+    try { await reader.cancel(); } catch {}
+    return { ok: false, reason: 'empty_stream_response' };
+  }
+  const replay = new ReadableStream({
+    start(controller) {
+      for (const c of chunks) controller.enqueue(c);
+      if (hitDone) controller.close();
+    },
+    async pull(controller) {
+      if (hitDone) return;
+      try {
+        const { done, value } = await reader.read();
+        if (done) { controller.close(); return; }
+        if (value) controller.enqueue(value);
+      } catch (err) {
+        controller.error(err);
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    }
+  });
+  return {
+    ok: true,
+    response: new Response(replay, { status: response.status, statusText: response.statusText, headers: response.headers })
+  };
 }
 
 function pickBestModel(entries, tier) {
@@ -160,7 +267,7 @@ export function getCatalogView(env, store, { tier = null } = {}) {
     }));
 }
 
-function resolveRequestedModel(requested, config, entries, tierPin) {
+function resolveRequestedModel(requested, config, entries, tierPin, reqHints = {}) {
   const routing = config.routing;
   let modelId = requested;
   let aliasTier = null;
@@ -181,15 +288,15 @@ function resolveRequestedModel(requested, config, entries, tierPin) {
 
   if (modelId === 'auto' || modelId === 'free' || modelId === 'paid') {
     const wantedTier = effectiveTier || (modelId === 'auto' ? null : modelId);
-    const rankedAll = rankModelEntries(entries, null);
+    const rankedAll = rankModelEntries(entries, null, reqHints);
     const best = rankedAll[0];
     if (!best) return { error: errorResponse(503, 'No visible model available', 'no_models_available') };
     // Auto/free/paid must return every visible candidate in preference order,
     // not just the best one. Otherwise an exhausted/skipped first model ends
     // the loop instead of trying the next healthy model.
     const tier = wantedTier || best.tier;
-    const candidateEntries = rankModelEntries(entries, tier);
-    return { candidateEntries, qualified: false, requestedModel: requested, resolvedModel: best.model.id, tier };
+    const candidateEntries = rankModelEntries(entries, tier, reqHints);
+    return { candidateEntries, qualified: false, isAuto: true, requestedModel: requested, resolvedModel: best.model.id, tier };
   }
 
   // Qualified provider/model targeting.
@@ -255,7 +362,7 @@ async function fetchWithTimeout(fetchImpl, url, init, timeoutMs) {
   }
 }
 
-async function attemptCandidate(candidate, { env, store, body, clientFormat, fetchImpl, now, attempts, maxAttempts, allowedGroups = null }) {
+async function attemptCandidate(candidate, { env, store, body, clientFormat, fetchImpl, now, attempts, maxAttempts, allowedGroups = null, isAuto = false }) {
   const provider = candidate.provider;
   const allowSet = Array.isArray(allowedGroups) && allowedGroups.length > 0
     ? new Set(allowedGroups.map(g => String(g).trim().toLowerCase()).filter(Boolean))
@@ -320,10 +427,25 @@ async function attemptCandidate(candidate, { env, store, body, clientFormat, fet
         let canonicalUsage = { prompt_tokens: 0, completion_tokens: 0 };
         if (stream) {
           let outStream;
-          if (clientFormat === 'anthropic' && provider.protocol === 'anthropic') {
+          if (clientFormat === 'anthropic' && provider.protocol === 'anthropic' && !isAuto) {
             outStream = res;
           } else {
-            const canonical = transformProviderStream(provider, res, candidate.model.id);
+            let canonical = transformProviderStream(provider, res, candidate.model.id);
+            if (isAuto) {
+              const peeked = await peekOpenAIStreamForOutput(canonical);
+              if (!peeked.ok) {
+                attempts.push({
+                  provider: provider.id,
+                  model: candidate.model.id,
+                  group: group.name,
+                  keyIndex: key.index,
+                  status: 200,
+                  error: peeked.reason || 'empty_stream_response'
+                });
+                break;
+              }
+              canonical = peeked.response;
+            }
             outStream = clientFormat === 'anthropic'
               ? openAIStreamToAnthropicStream(canonical, candidate.model.id)
               : canonical;
@@ -339,6 +461,17 @@ async function attemptCandidate(candidate, { env, store, body, clientFormat, fet
           try { rawForAnthropicPass = await res.clone().json(); } catch { rawForAnthropicPass = null; }
         }
         const canonical = await parseProviderJsonResponse(provider, res, candidate.model.id);
+        if (isAuto && !hasNonEmptyOpenAIOutput(canonical)) {
+          attempts.push({
+            provider: provider.id,
+            model: candidate.model.id,
+            group: group.name,
+            keyIndex: key.index,
+            status: 200,
+            error: 'empty_response'
+          });
+          break;
+        }
         if (canonical?.usage) {
           canonicalUsage = {
             prompt_tokens: canonical.usage.prompt_tokens || 0,
@@ -408,7 +541,11 @@ export async function routeChat({
   const requestedModel = String(body?.model || '').trim();
   if (!requestedModel) return errorResponse(400, 'Missing model', 'missing_model');
   const tierPin = body?.tier === 'free' || body?.tier === 'paid' ? body.tier : null;
-  const resolved = resolveRequestedModel(requestedModel, config, entries, tierPin);
+  const reqHints = {
+    hasTools: Array.isArray(body?.tools) && body.tools.length > 0,
+    estimatedTokens: estimateRequestTokens(body)
+  };
+  const resolved = resolveRequestedModel(requestedModel, config, entries, tierPin, reqHints);
   if (resolved.error) return resolved.error;
 
   const tier = resolved.tier;
@@ -434,7 +571,7 @@ export async function routeChat({
     if (!provider) continue;
     const result = await attemptCandidate(
       { provider, model: entry.model },
-      { env, store, body, clientFormat, fetchImpl, now, attempts, maxAttempts, allowedGroups }
+      { env, store, body, clientFormat, fetchImpl, now, attempts, maxAttempts, allowedGroups, isAuto: Boolean(resolved.isAuto) }
     );
     if (result?.response) {
       if (!agentTrace) return result.response;
