@@ -1068,20 +1068,41 @@ async function handleAdmin(request, env, store, url, path, method) {
       .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
       .slice(-16)
       .map(m => ({ role: m.role, content: m.content.slice(0, 6000) }));
-    const model = String(body.model || 'auto').trim() || 'auto';
-    return routeChat({
+    const requestedModel = String(body.model || 'auto').trim() || 'auto';
+    const maxTokens = Math.min(4096, Math.max(256, Number(body.max_tokens) || 2048));
+    const assistantMessages = [{ role: 'system', content: sysPrompt }, ...cleanMsgs];
+    const callRoute = (model) => routeChat({
       env,
       store,
-      body: {
-        model,
-        messages: [{ role: 'system', content: sysPrompt }, ...cleanMsgs],
-        max_tokens: Math.min(2048, Number(body.max_tokens) || 900)
-      },
+      body: { model, messages: assistantMessages, max_tokens: maxTokens },
       clientFormat: 'openai',
       presentedToken: extractBearerToken(request),
       fetchImpl: fetch,
       now: Date.now()
     });
+
+    const firstRes = await callRoute(requestedModel);
+    if (!firstRes.ok || requestedModel !== 'auto') return firstRes;
+    // Guard against reasoning-only responses (content="" because thinking exhausted max_tokens).
+    const firstJson = await firstRes.clone().json().catch(() => null);
+    const firstContent = String(firstJson?.choices?.[0]?.message?.content || '').trim();
+    if (firstContent) return firstRes;
+
+    const triedProvider = (firstRes.headers.get('x-sentient-provider') || '').toLowerCase();
+    const { entries } = buildCatalogEntries(env, store, { now: Date.now() });
+    const alt = entries.find(e =>
+      e.visible &&
+      e.tier === 'free' &&
+      e.providerId.toLowerCase() !== triedProvider &&
+      !/nemotron|r1|thinking|reasoning/i.test(e.model.id)
+    ) || entries.find(e => e.visible && e.tier === 'free' && e.providerId.toLowerCase() !== triedProvider);
+    if (!alt) return firstRes;
+
+    const retryRes = await callRoute(`${alt.providerId}/${alt.model.id}`);
+    if (!retryRes.ok) return firstRes;
+    const retryJson = await retryRes.clone().json().catch(() => null);
+    const retryContent = String(retryJson?.choices?.[0]?.message?.content || '').trim();
+    return retryContent ? retryRes : firstRes;
   }
 
   return errorResponse(404, 'Unknown admin endpoint', 'not_found');
