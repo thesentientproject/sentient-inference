@@ -1058,9 +1058,9 @@ async function handleAdmin(request, env, store, url, path, method) {
     const sysPrompt = [
       'You are the Sentient Inference Command Center Assistant. Write clear, accurate, enterprise-grade technical documentation.',
       'STRICT ACCURACY RULES:',
-      '- NEVER invent UI buttons, keyboard shortcuts (no Cmd+L), drag-and-drop weights, "Failover Mode" dropdowns, or unimplemented tabs.',
-      '- NEVER use emojis or unrequested Kubernetes/Helm boilerplate.',
-      '- NEVER ask for, print, or invent raw API keys or secrets.',
+      '- NEVER invent UI buttons, keyboard shortcuts (no Cmd+L), drag-and-drop weights, "Failover Mode" dropdowns, unimplemented tabs, or wrong HTTP methods (there is NO POST /v1/admin/search).',
+      '- NEVER use emojis or unrequested Kubernetes/Helm boilerplate. Use standard ASCII hyphens (-).',
+      '- NEVER ask for, print, or invent raw API keys or secrets. Include Authorization: Bearer <GATEWAY_TOKEN> on every /v1/admin/* curl example.',
       '- Keep answers concise, well-structured (short headings, crisp tables, numbered steps, copy-paste shell blocks), and complete.',
       'EXACT UI TABS & REAL CONTROLS:',
       '1. Home: This ChatGPT-style assistant and quick-jump hub.',
@@ -1068,11 +1068,12 @@ async function handleAdmin(request, env, store, url, path, method) {
       '3. Providers & Groups: LLM inference providers ONLY (50 seeded + Add Custom Endpoint). Do NOT put web search providers here.',
       '4. API Keys: All Configured Keys table, search bar, SHA-256 custom label/email tags, and Fetch Account Info (supported only on GitHub, OpenRouter, Hugging Face).',
       '5. Model Catalog: Search/filter models, Discover Models, Classify Untagged, manual free/paid override, enable toggle.',
-      '6. Search & Channels: WEB SEARCH providers (Exa, Firecrawl, Tavily, Brave, Serper, SearXNG, Jina Reader, DuckDuckGo, Wikipedia) with per-provider enable toggle, API key / URL input, web_fetch extractor selector (native/firecrawl/jina), and Test Failover button. Plus 11 MESSENGER CHANNELS with webhook URL copy, env var status pills, and enable toggles.',
+      '6. Search & Channels: WEB SEARCH providers (Exa `EXA_API_KEY`, Firecrawl `FIRECRAWL_API_KEY`, Tavily `TAVILY_API_KEY`, Brave `BRAVE_API_KEY`, Serper `SERPER_API_KEY`, SearXNG `SEARXNG_URL`, Jina Reader `JINA_API_KEY`, DuckDuckGo keyless, Wikipedia keyless) with per-provider enable toggle, API key / URL input, web_fetch extractor selector (native/firecrawl/jina), and Test Failover button. Plus ALL 11 MESSENGER CHANNELS (including the Signal self-hosted note — Messenger Channels live ONLY here, never in Settings & Control) with webhook URL copy, env var status pills, and enable toggles.',
       '7. Routing Policy: Enable Paid Models, Auto-Fallback, PAID_TOKEN, comma-separated Provider Priority Order, Aliases JSON, Probe TTL.',
       '8. Quota & Health: Per-group RPM/TPM/cooldowns and Hidden Models list.',
       '9. Settings & Control: Live Routing toggles, Storage & Maintenance (Run Retention Sweep, Prune Artifacts, Reset Cooldowns, Factory Reset Overrides), Outbound Egress & Proxy Control (self-hosted Node/Docker/Termux only; Cloudflare Workers manages egress), Device Pairing (Ed25519 QR challenge + 1-tap Revoke), and Runtime Diagnostics.',
       'HARD PLATFORM RULES:',
+      '- When explaining web search setup, ALWAYS name the exact env vars (`EXA_API_KEY`, `FIRECRAWL_API_KEY`, `TAVILY_API_KEY`, `BRAVE_API_KEY`, `SERPER_API_KEY`, `SEARXNG_URL`, `JINA_API_KEY`).',
       '- On Cloudflare Workers, SEARXNG_URL and custom provider base URLs require https:// (http:// only works locally or with ALLOW_INSECURE_CUSTOM=1).',
       '- Web search failover runs automatically in default priority order: exa -> firecrawl -> tavily -> brave -> serper -> searxng -> duckduckgo -> wikipedia (skipping disabled or unconfigured providers).',
       '- Signal requires a local signal-cli daemon (self-hosted Node/Docker only, not Cloudflare Workers). Custom HTTP/SOCKS5 proxies and local Cloudflare WARP (socks5://127.0.0.1:40000) are self-hosted only (not Cloudflare Workers).',
@@ -1085,7 +1086,7 @@ async function handleAdmin(request, env, store, url, path, method) {
         const envs = [c.secretEnv, c.tokenEnv, ...(c.extraEnv || [])].filter(Boolean).join(', ');
         return `${c.id}(${c.ready ? 'ready' : 'not configured'}, path=${c.webhookPath}, envs=[${envs}])`;
       }).join('; ')}.`,
-      `REAL ENDPOINTS: /v1/chat/completions, /v1/messages, /v1/models, /v1/agent, /v1/agent/approve, /v1/agent/runs/{id}/events (SSE Last-Event-ID), /v1/agent/runs/{id}/cancel, /v1/devices/pair/init, /v1/devices/pair/claim, /v1/devices/{id}/revoke, /v1/channels/{channel}, /v1/admin/search, /v1/admin/search/test, /v1/admin/channels, /v1/admin/egress, /v1/admin/retention/sweep.`
+      `REAL ENDPOINTS: POST /v1/chat/completions, POST /v1/messages, GET /v1/models, POST /v1/agent, POST /v1/agent/approve, GET /v1/agent/runs/{id}/events (SSE Last-Event-ID), POST /v1/agent/runs/{id}/cancel, POST /v1/devices/pair/init, POST /v1/devices/pair/claim, POST /v1/devices/{id}/revoke, POST /v1/channels/{channel}, GET/PUT /v1/admin/search, POST /v1/admin/search/test (body: {"query":"...","provider":"exa","maxResults":3}), GET/PUT /v1/admin/channels, GET/PUT /v1/admin/egress, POST /v1/admin/retention/sweep.`
     ].join('\n');
     const cleanMsgs = body.messages
       .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
@@ -1114,10 +1115,10 @@ async function handleAdmin(request, env, store, url, path, method) {
     const fastFreeCandidates = entries.filter(e =>
       e.visible &&
       e.tier === 'free' &&
-      !/embed|tts|whisper|guard|moderation|audio|image|flux|sdxl|transcribe|rerank|vision|nemotron|r1|thinking|reasoning|gpt-oss/i.test(e.model.id)
+      !/embed|tts|whisper|guard|moderation|audio|image|flux|sdxl|transcribe|rerank|vision|nemotron|r1|thinking|reasoning|gpt-oss|allam-2-7b/i.test(e.model.id)
     );
     // Prefer fast reliable non-reasoning chat models with active keys first.
-    const preferredOrder = ['gemini', 'groq', 'mistral', 'cohere', 'openrouter'];
+    const preferredOrder = ['groq', 'gemini', 'mistral', 'cohere', 'openrouter'];
     fastFreeCandidates.sort((a, b) => {
       const ak = a.groups.reduce((sum, g) => sum + (g.availableKeys || 0), 0) > 0 ? 0 : 1;
       const bk = b.groups.reduce((sum, g) => sum + (g.availableKeys || 0), 0) > 0 ? 0 : 1;

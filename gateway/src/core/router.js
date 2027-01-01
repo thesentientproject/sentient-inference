@@ -72,9 +72,14 @@ export function buildCatalogEntries(env, store, { now = Date.now(), config = nul
   return { entries, config: runtimeConfig };
 }
 
+const SPECIALIZED_OR_REASONING_RE = /nemotron|deepseek-r1|\br1\b|thinking|reasoning|embed|tts|whisper|guard|moderation|audio|image|flux|sdxl|transcribe|rerank/i;
+
 function rankModelEntries(entries, tier) {
   const visible = entries.filter(e => e.visible && (!tier || e.tier === tier));
   return [...visible].sort((a, b) => {
+    const aSpec = SPECIALIZED_OR_REASONING_RE.test(a.model.id) ? 1 : 0;
+    const bSpec = SPECIALIZED_OR_REASONING_RE.test(b.model.id) ? 1 : 0;
+    if (aSpec !== bSpec) return aSpec - bSpec;
     const ac = a.groups.reduce((sum, g) => sum + (g.availableKeys || 0), 0);
     const bc = b.groups.reduce((sum, g) => sum + (g.availableKeys || 0), 0);
     return bc - ac || a.providerOrder - b.providerOrder || String(a.model.id).localeCompare(String(b.model.id));
