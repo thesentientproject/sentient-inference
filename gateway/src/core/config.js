@@ -111,6 +111,7 @@ function normalizeProvider(seedProvider, env, store, { custom = false } = {}) {
     timeoutMs: Number(override.timeoutMs || seedProvider.timeoutMs || 60000),
     enabled: override.enabled === undefined ? seedProvider.enabled !== false : Boolean(override.enabled),
     custom,
+    local: Boolean(override.local ?? seedProvider.local),
     headers: { ...(seedProvider.headers || {}), ...(override.headers || {}) },
     groups: [],
     models: []

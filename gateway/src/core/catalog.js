@@ -140,6 +140,14 @@ export async function discoverProvider(provider, env, store, { fetchImpl = fetch
     if (!id) continue;
     if (provider.protocol === 'gemini' && /(embed|tts|image|audio|whisper|moderation|rerank)/i.test(id)) continue;
     const model = classifyModelMetadata(raw, id);
+    if (provider.local && model.tier === 'unknown') {
+      model.tier = 'free';
+      model.classification = {
+        source: 'tag',
+        checkedAt: new Date().toISOString(),
+        evidence: 'local self-hosted model'
+      };
+    }
     mergeDiscoveredModel(store, provider.id, model);
     ids.push(id);
   }

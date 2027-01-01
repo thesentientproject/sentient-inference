@@ -408,6 +408,32 @@ function statusView(env, store) {
   };
 }
 
+const LOCAL_MODEL_PRESETS = [
+  { id: 'ollama_local', label: 'Ollama (Local)', protocol: 'openai', baseUrl: 'http://127.0.0.1:11434/v1', keyless: true, docsUrl: 'https://github.com/ollama/ollama/blob/main/docs/openai.md', notes: 'Local Ollama daemon (default port 11434).' },
+  { id: 'lmstudio', label: 'LM Studio', protocol: 'openai', baseUrl: 'http://127.0.0.1:1234/v1', keyless: true, docsUrl: 'https://lmstudio.ai/docs/app/api/endpoints/openai', notes: 'LM Studio Local Server (default port 1234).' },
+  { id: 'llamacpp', label: 'llama.cpp Server', protocol: 'openai', baseUrl: 'http://127.0.0.1:8080/v1', keyless: true, docsUrl: 'https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md', notes: 'llama-server OpenAI-compatible HTTP endpoint.' },
+  { id: 'vllm', label: 'vLLM', protocol: 'openai', baseUrl: 'http://127.0.0.1:8000/v1', keyless: true, docsUrl: 'https://docs.vllm.ai/en/latest/serving/openai_compatible_server.html', notes: 'Self-hosted vLLM server (optional API key via --api-key).' },
+  { id: 'localai', label: 'LocalAI', protocol: 'openai', baseUrl: 'http://127.0.0.1:8080/v1', keyless: true, docsUrl: 'https://localai.io/docs/getting-started/quickstart/', notes: 'Drop-in self-hosted OpenAI replacement.' },
+  { id: 'jan', label: 'Jan', protocol: 'openai', baseUrl: 'http://127.0.0.1:1337/v1', keyless: true, docsUrl: 'https://jan.ai/docs/api-server', notes: 'Jan desktop local API server (default port 1337).' },
+  { id: 'koboldcpp', label: 'KoboldCpp', protocol: 'openai', baseUrl: 'http://127.0.0.1:5001/v1', keyless: true, docsUrl: 'https://github.com/LostRuins/koboldcpp/wiki', notes: 'KoboldCpp OpenAI-compatible endpoint (default port 5001).' },
+  { id: 'sglang', label: 'SGLang', protocol: 'openai', baseUrl: 'http://127.0.0.1:30000/v1', keyless: true, docsUrl: 'https://docs.sglang.ai/', notes: 'Self-hosted SGLang runtime (default port 30000).' },
+  { id: 'remote_tunnel', label: 'Remote / Tunnel GPU (HTTPS)', protocol: 'openai', baseUrl: 'https://', keyless: false, docsUrl: 'https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/', notes: 'Expose a local runner via HTTPS Cloudflare Tunnel or Tailscale Funnel for Cloudflare Workers access.' }
+];
+
+function buildLocalModelsView(env, store, config, now) {
+  const localProviders = config.providers
+    .filter(p => p.local)
+    .map(p => providerView(p, env, store, now));
+  return {
+    ok: true,
+    mode: isLocalMode(env) ? 'local' : 'cloudflare',
+    allowInsecureCustom: String(env.ALLOW_INSECURE_CUSTOM || '').trim() === '1',
+    localhostAllowed: isLocalMode(env) || String(env.ALLOW_INSECURE_CUSTOM || '').trim() === '1',
+    presets: LOCAL_MODEL_PRESETS,
+    configured: localProviders
+  };
+}
+
 function validateBaseUrl(raw, env) {
   let parsed;
   try {
@@ -441,6 +467,35 @@ async function handleAdmin(request, env, store, url, path, method) {
     });
   }
 
+  if (method === 'DELETE' && segs[1] === 'v1' && segs[2] === 'admin' && segs[3] === 'providers' && segs[4]) {
+    const id = segs[4];
+    if (!store.state.customProviders?.[id]) {
+      return errorResponse(404, `Custom/local provider not found: ${id}`, 'provider_not_found');
+    }
+    delete store.state.customProviders[id];
+    if (store.state.catalog?.[id]) delete store.state.catalog[id];
+    if (store.state.overrides?.providers?.[id]) delete store.state.overrides.providers[id];
+    await saveState(env, { immediate: true });
+    return jsonResponse({ ok: true, deleted: id });
+  }
+
+  if (method === 'GET' && path === '/v1/admin/local-models') {
+    return jsonResponse(buildLocalModelsView(env, store, config, now));
+  }
+
+  if (method === 'POST' && path === '/v1/admin/local-models/discover') {
+    const body = await readJson(request) || {};
+    const pid = String(body.provider || body.id || '').trim();
+    if (!pid) return errorResponse(400, 'provider id is required', 'missing_provider');
+    const provider = config.providerById.get(pid);
+    if (!provider) return errorResponse(404, `Provider not found: ${pid}`, 'provider_not_found');
+    const checked = validateBaseUrl(provider.baseUrl, env);
+    if (checked.error) return errorResponse(400, checked.error, checked.code || 'invalid_base_url');
+    const res = await discoverProvider(provider, env, store, { fetchImpl: fetch });
+    if (res.ok) await saveState(env, { immediate: true });
+    return jsonResponse(res, res.ok ? 200 : 502);
+  }
+
   if (method === 'PUT' && path === '/v1/admin/providers') {
     const body = await readJson(request);
     if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
@@ -470,34 +525,44 @@ async function handleAdmin(request, env, store, url, path, method) {
         const existingCustom = store.state.customProviders[id] || {};
         const baseUrl = item.baseUrl !== undefined ? String(item.baseUrl).trim() : existingCustom.baseUrl;
         if (!baseUrl) return errorResponse(400, 'baseUrl is required for a custom provider', 'missing_base_url');
+        const isLocal = item.local !== undefined ? Boolean(item.local) : Boolean(existingCustom.local);
+        const wantsKeyless = item.keyless !== undefined ? Boolean(item.keyless) : false;
         const groups = Array.isArray(item.groups) && item.groups.length
           ? item.groups.map(group => {
               if (!group || typeof group !== 'object') return null;
-              const name = String(group.name || 'free').trim();
-              const envName = group.env ? String(group.env).trim() : null;
+              const name = String(group.name || (isLocal ? 'local' : 'free')).trim();
+              const isGrpKeyless = Boolean(group.keyless) || group.env === null;
+              const envName = isGrpKeyless ? null : (group.env ? String(group.env).trim() : null);
               if (envName !== null && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(envName)) return null;
               const allowedTiers = ['free', 'paid', 'both'].includes(group.allowedTiers) ? group.allowedTiers : 'free';
-              return { name, env: envName, allowedTiers };
+              return { name, env: envName, allowedTiers, ...(isGrpKeyless ? { keyless: true } : {}) };
             }).filter(Boolean)
-          : (Array.isArray(existingCustom.groups) && existingCustom.groups.length
-            ? existingCustom.groups
-            : [{ name: 'free', env: `${id.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_KEYS`, allowedTiers: 'free' }]);
+          : (wantsKeyless
+            ? [{ name: isLocal ? 'local' : 'free', env: null, allowedTiers: 'free', keyless: true }]
+            : (Array.isArray(existingCustom.groups) && existingCustom.groups.length
+              ? existingCustom.groups
+              : [{
+                  name: isLocal ? 'local' : 'free',
+                  env: isLocal ? null : `${id.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_KEYS`,
+                  allowedTiers: 'free',
+                  ...(isLocal ? { keyless: true } : {})
+                }]));
         const mergedHeaders = headers ? { ...(existingCustom.headers || {}), ...headers } : (existingCustom.headers || {});
         const rawModels = item.models !== undefined
           ? item.models
           : (item.catalog?.models !== undefined ? item.catalog.models : existingCustom.catalog?.models);
         const catalogModels = Array.isArray(rawModels)
           ? rawModels.map(model => {
-              if (typeof model === 'string') return { id: model, tier: 'unknown', classification: { source: 'tag', checkedAt: null, evidence: 'custom config' }, enabled: true };
+              if (typeof model === 'string') return { id: model, tier: isLocal ? 'free' : 'unknown', classification: { source: 'tag', checkedAt: isLocal ? new Date().toISOString() : null, evidence: isLocal ? 'local self-hosted model' : 'custom config' }, enabled: true };
               if (!model || typeof model !== 'object' || !model.id) return null;
-              const tier = ['free', 'paid'].includes(model.tier) ? model.tier : 'unknown';
+              const tier = ['free', 'paid'].includes(model.tier) ? model.tier : (isLocal ? 'free' : 'unknown');
               return {
                 id: String(model.id),
                 tier,
                 classification: {
                   source: model.classification?.source || 'tag',
-                  checkedAt: model.classification?.checkedAt || null,
-                  evidence: model.classification?.evidence || 'custom config'
+                  checkedAt: model.classification?.checkedAt || (isLocal ? new Date().toISOString() : null),
+                  evidence: model.classification?.evidence || (isLocal ? 'local self-hosted model' : 'custom config')
                 },
                 context: model.context ?? null,
                 capabilities: { ...(model.capabilities || {}) },
@@ -519,7 +584,8 @@ async function handleAdmin(request, env, store, url, path, method) {
           headers: mergedHeaders,
           groups,
           catalog: { models: catalogModels },
-          custom: true
+          custom: true,
+          local: isLocal
         };
       } else {
         const override = { ...(store.state.overrides.providers[id] || {}) };
@@ -1097,7 +1163,7 @@ async function handleAdmin(request, env, store, url, path, method) {
       'EXACT UI TABS & REAL CONTROLS:',
       '1. Home: This ChatGPT-style assistant and quick-jump hub.',
       '2. Overview: Live provider, group, model, and key health metrics.',
-      '3. Providers & Groups: LLM inference providers ONLY (50 seeded + Add Custom Endpoint). Do NOT put web search providers here.',
+      '3. Providers & Groups: LLM inference providers (50 seeded + Add Custom Endpoint) AND Local Models & Self-Hosted Runners (one-click presets for Ollama, LM Studio, llama.cpp, vLLM, LocalAI, Jan, KoboldCpp, SGLang, or HTTPS Tunnel GPU with auto-discovery).',
       '4. API Keys: All Configured Keys table, search bar, SHA-256 custom label/email tags, and Fetch Account Info (supported only on GitHub, OpenRouter, Hugging Face).',
       '5. Model Catalog: Search/filter models, Discover Models, Classify Untagged, manual free/paid override, enable toggle.',
       '6. Search & Channels: WEB SEARCH providers (Exa `EXA_API_KEY`, Firecrawl `FIRECRAWL_API_KEY`, Tavily `TAVILY_API_KEY`, Brave `BRAVE_API_KEY`, Serper `SERPER_API_KEY`, SearXNG `SEARXNG_URL`, Jina Reader `JINA_API_KEY`, DuckDuckGo keyless, Wikipedia keyless) with per-provider enable toggle, API key / URL input, web_fetch extractor selector (native/firecrawl/jina), and Test Failover button. Plus ALL 11 MESSENGER CHANNELS (including the Signal self-hosted note — Messenger Channels live ONLY here, never in Settings & Control) with webhook URL copy, env var status pills, and enable toggles.',
@@ -1118,7 +1184,7 @@ async function handleAdmin(request, env, store, url, path, method) {
         const envs = [c.secretEnv, c.tokenEnv, ...(c.extraEnv || [])].filter(Boolean).join(', ');
         return `${c.id}(${c.ready ? 'ready' : 'not configured'}, path=${c.webhookPath}, envs=[${envs}])`;
       }).join('; ')}.`,
-      `REAL ENDPOINTS: POST /v1/chat/completions, POST /v1/completions, POST /v1/responses, POST /v1/messages, POST /v1/messages/count_tokens, GET /v1/models, GET /v1beta/models, POST /v1beta/models/{model}:generateContent, POST /v1beta/models/{model}:streamGenerateContent?alt=sse, POST /v1beta/models/{model}:countTokens, GET /api/version, GET /api/tags, POST /api/chat, POST /api/generate, POST /v1/agent, POST /v1/agent/approve, GET /v1/agent/runs/{id}/events (SSE Last-Event-ID), POST /v1/agent/runs/{id}/cancel, POST /v1/devices/pair/init, POST /v1/devices/pair/claim, POST /v1/devices/{id}/revoke, POST /v1/channels/{channel}, GET/PUT /v1/admin/search, POST /v1/admin/search/test (body: {"query":"...","provider":"exa","maxResults":3}), GET/PUT /v1/admin/channels, GET/PUT /v1/admin/egress, POST /v1/admin/retention/sweep.`
+      `REAL ENDPOINTS: POST /v1/chat/completions, POST /v1/completions, POST /v1/responses, POST /v1/messages, POST /v1/messages/count_tokens, GET /v1/models, GET /v1beta/models, POST /v1beta/models/{model}:generateContent, POST /v1beta/models/{model}:streamGenerateContent?alt=sse, POST /v1beta/models/{model}:countTokens, GET /api/version, GET /api/tags, POST /api/chat, POST /api/generate, POST /v1/agent, POST /v1/agent/approve, GET /v1/agent/runs/{id}/events (SSE Last-Event-ID), POST /v1/agent/runs/{id}/cancel, POST /v1/devices/pair/init, POST /v1/devices/pair/claim, POST /v1/devices/{id}/revoke, POST /v1/channels/{channel}, GET/PUT /v1/admin/providers, DELETE /v1/admin/providers/{id}, GET /v1/admin/local-models, POST /v1/admin/local-models/discover, GET/PUT /v1/admin/search, POST /v1/admin/search/test (body: {"query":"...","provider":"exa","maxResults":3}), GET/PUT /v1/admin/channels, GET/PUT /v1/admin/egress, POST /v1/admin/retention/sweep.`
     ].join('\n');
     const cleanMsgs = body.messages
       .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')

@@ -2097,8 +2097,13 @@
     },
 
     async providers() {
-      const data = await api('/v1/admin/providers');
+      const [data, localData] = await Promise.all([
+        api('/v1/admin/providers'),
+        api('/v1/admin/local-models').catch(() => ({ mode: store.mode, localhostAllowed: false, presets: [], configured: [] }))
+      ]);
       store.providers = data.providers || [];
+      const localPresets = localData.presets || [];
+      const localConfigured = localData.configured || [];
       const cards = store.providers.map(p => {
         const hasKeys = providerHasKeys(p);
         const totalKeys = (p.groups || []).reduce((sum, g) => sum + Number(g.keyCount || 0), 0);
@@ -2191,6 +2196,54 @@
             <span id="provider-match-count" class="match-count"></span>
           </div>
         </div>
+        <details class="card" open>
+          <summary>
+            <div class="summary-left">${icon('plus')}<strong>Local Models &amp; Self-Hosted Runners</strong><span class="sub">Ollama, LM Studio, llama.cpp, vLLM, LocalAI, Jan, KoboldCpp, SGLang, HTTPS Tunnel</span></div>
+            ${localData.localhostAllowed ? badge('Localhost Ready', 'ok', true) : badge('HTTPS Tunnel Required', 'warn')}
+          </summary>
+          <div class="card-body">
+            ${localData.localhostAllowed
+              ? '<p class="sub" style="margin:0">Local loopback runners (<code>http://127.0.0.1:*</code>) are enabled in this runtime. Pick a preset below, click <strong>Save &amp; Discover</strong>, and your models will appear instantly in <code>/v1/models</code> and routing.</p>'
+              : '<p class="sub" style="margin:0">Cloudflare Workers cannot reach <code>http://127.0.0.1:*</code> directly. Run <code>node scripts/local-server.mjs</code> for local models, OR expose your runner via an <code>https://</code> Cloudflare Tunnel / Tailscale Funnel and use the <strong>Remote / Tunnel GPU</strong> preset below.</p>'}
+            <div class="chip-row" style="flex-wrap:wrap">
+              ${localPresets.map(pr => `<button type="button" class="chip" data-local-preset="${esc(pr.id)}" title="${esc(pr.notes || '')}">${esc(pr.label)}</button>`).join('')}
+            </div>
+            <div class="fields-grid">
+              <div><label>Local Provider ID</label><input type="text" id="local-id" placeholder="ollama_local" pattern="[A-Za-z0-9][A-Za-z0-9_-]*" /></div>
+              <div><label>Display Label</label><input type="text" id="local-label" placeholder="Ollama (Local)" /></div>
+              <div class="span-2"><label>OpenAI-Compatible Base URL</label><input type="text" id="local-url" placeholder="http://127.0.0.1:11434/v1" /></div>
+              <div><label>Optional API Key</label><input type="password" id="local-api-key" placeholder="Leave blank for keyless" autocomplete="off" /></div>
+              <div><label>Manual Model IDs (optional)</label><input type="text" id="local-models" placeholder="llama3.2:latest, qwen2.5-coder:7b" /></div>
+            </div>
+            <label class="switch-row" style="margin:0;cursor:pointer">
+              <div class="switch-meta">
+                <div class="switch-title">Keyless (No API Key Required)</div>
+                <div class="switch-desc">Use for local runners without bearer auth (Ollama, LM Studio, llama.cpp, Jan, KoboldCpp).</div>
+              </div>
+              <input type="checkbox" role="switch" id="local-keyless" checked />
+            </label>
+            <div class="row between">
+              <span class="sub" id="local-preset-note">Select a preset chip to auto-fill defaults, or enter any OpenAI-compatible <code>/v1</code> URL.</span>
+              <div class="row" style="gap:8px">
+                <button class="btn secondary small" type="button" id="local-save-btn">Save Local Provider</button>
+                <button class="btn small" type="button" id="local-save-discover-btn">Save &amp; Discover Models</button>
+              </div>
+            </div>
+            ${localConfigured.length ? `<div class="table-wrap"><table>
+              <thead><tr><th>Runner</th><th>Base URL</th><th>Auth</th><th>Models</th><th></th></tr></thead>
+              <tbody>${localConfigured.map(lp => `<tr>
+                <td><strong>${esc(lp.label || lp.id)}</strong><div class="sub mono">${esc(lp.id)}</div></td>
+                <td class="mono">${esc(lp.baseUrl)}</td>
+                <td>${(lp.groups || []).some(g => g.keyless) ? badge('Keyless', 'ok') : badge('API Key', 'info')}</td>
+                <td class="num">${esc((lp.models || []).length || lp.modelCount || 0)}</td>
+                <td style="white-space:nowrap">
+                  <button class="btn secondary small" type="button" data-action="local-discover" data-provider-id="${esc(lp.id)}">Discover</button>
+                  <button class="btn danger small" type="button" data-action="local-delete" data-provider-id="${esc(lp.id)}">Remove</button>
+                </td>
+              </tr>`).join('')}</tbody>
+            </table></div>` : '<p class="sub" style="margin:0">No local model runners configured yet.</p>'}
+          </div>
+        </details>
         <details class="card">
           <summary>
             <div class="summary-left">${icon('plus')}<strong>Add Custom Endpoint</strong><span class="sub">OpenAI, Anthropic or Gemini-compatible URL</span></div>
@@ -2216,6 +2269,60 @@
 
       const searchEl = $('#provider-search');
       if (searchEl) searchEl.addEventListener('input', () => { store.providerQuery = searchEl.value; applyProviderFilter(); });
+      content().querySelectorAll('[data-local-preset]').forEach(chip => {
+        chip.addEventListener('click', () => {
+          const pr = localPresets.find(x => x.id === chip.dataset.localPreset);
+          if (!pr) return;
+          if ($('#local-id')) $('#local-id').value = pr.id;
+          if ($('#local-label')) $('#local-label').value = pr.label;
+          if ($('#local-url')) $('#local-url').value = pr.baseUrl;
+          if ($('#local-keyless')) $('#local-keyless').checked = Boolean(pr.keyless);
+          if ($('#local-preset-note')) $('#local-preset-note').textContent = pr.notes || '';
+        });
+      });
+      const saveLocal = async (andDiscover) => {
+        const id = String($('#local-id')?.value || '').trim();
+        const label = String($('#local-label')?.value || '').trim() || id;
+        const baseUrl = String($('#local-url')?.value || '').trim();
+        const apiKey = String($('#local-api-key')?.value || '').trim();
+        const keyless = Boolean($('#local-keyless')?.checked) && !apiKey;
+        const manualModels = String($('#local-models')?.value || '').split(/[,\n]/).map(s => s.trim()).filter(Boolean).map(mid => ({ id: mid, tier: 'free' }));
+        if (!id || !baseUrl) { notice('Provider ID and Base URL are required', true); return; }
+        const envName = `${id.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_KEYS`;
+        try {
+          await api('/v1/admin/providers', {
+            method: 'PUT',
+            body: {
+              id,
+              label,
+              protocol: 'openai',
+              baseUrl,
+              enabled: true,
+              local: true,
+              keyless,
+              groups: keyless
+                ? [{ name: 'local', env: null, allowedTiers: 'free', keyless: true }]
+                : [{ name: 'local', env: envName, allowedTiers: 'free' }],
+              ...(manualModels.length ? { models: manualModels } : {})
+            }
+          });
+          if (!keyless && apiKey) {
+            await api('/v1/admin/keys', { method: 'PUT', body: { provider: id, group: 'local', keys: [apiKey] } });
+          }
+          if (andDiscover) {
+            const disc = await api('/v1/admin/local-models/discover', { method: 'POST', body: { provider: id } });
+            notice(`Saved ${label} · discovered ${disc.discovered || 0} model(s)`);
+          } else {
+            notice(`Saved local runner ${label}`);
+          }
+          store.expandProviderId = id;
+          await loaders.providers();
+        } catch (err) {
+          notice(err.message, true);
+        }
+      };
+      if ($('#local-save-btn')) $('#local-save-btn').addEventListener('click', () => saveLocal(false));
+      if ($('#local-save-discover-btn')) $('#local-save-discover-btn').addEventListener('click', () => saveLocal(true));
       const clearEl = $('#provider-search-clear');
       if (clearEl) clearEl.addEventListener('click', () => { store.providerQuery = ''; if (searchEl) searchEl.value = ''; applyProviderFilter(); searchEl?.focus(); });
       content().querySelectorAll('[data-pfilter]').forEach(chip => {
@@ -3049,6 +3156,22 @@
       await api(`/v1/admin/keys/${encodeURIComponent(box.dataset.provider)}/${encodeURIComponent(box.dataset.group)}`, { method: 'DELETE' });
       notice('Override keys cleared');
       await loaders.keys();
+      return;
+    }
+    if (action === 'local-discover') {
+      const pid = el.dataset.providerId;
+      notice(`Discovering models from ${pid}…`);
+      const disc = await api('/v1/admin/local-models/discover', { method: 'POST', body: { provider: pid } });
+      notice(`Discovered ${disc.discovered || 0} model(s) from ${pid}`);
+      await loaders.providers();
+      return;
+    }
+    if (action === 'local-delete') {
+      const pid = el.dataset.providerId;
+      if (!(await uiConfirm(`Remove local provider "${pid}" and its cached models?`, { title: 'Remove local provider', confirmText: 'Remove' }))) return;
+      await api(`/v1/admin/providers/${encodeURIComponent(pid)}`, { method: 'DELETE' });
+      notice(`Removed ${pid}`);
+      await loaders.providers();
       return;
     }
     if (action === 'discover') {
