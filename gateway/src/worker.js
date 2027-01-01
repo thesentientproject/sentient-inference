@@ -40,7 +40,8 @@ import {
   runRetentionSweep
 } from './store/d1.js';
 import { buildEgressView, parseProxyUrl, resolveEgressSettings } from './core/egress-policy.js';
-import { handleChannelMessage } from './core/channels.js';
+import { buildChannelsView, handleChannelMessage } from './core/channels.js';
+import { buildSearchConfigView, runSearchWithFailover, resolveSearchConfig } from './core/websearch.js';
 import { checkForUpdate } from './core/update-check.js';
 import { availableKeys, getGroupRuntime, groupQuotaRemaining, keySummary, resetRuntimeState } from './core/keys.js';
 import { clearGroupKeys, isLocalMode, saveEnvSecret, saveGroupKeys, clearEnvSecret } from './core/keystore.js';
@@ -965,6 +966,124 @@ async function handleAdmin(request, env, store, url, path, method) {
     return jsonResponse(result, result.ok ? 200 : 502);
   }
 
+  // Web Search & Extraction configuration + live failover test
+  if (method === 'GET' && path === '/v1/admin/search') {
+    return jsonResponse({ ok: true, search: buildSearchConfigView(env, store) });
+  }
+
+  if (method === 'PUT' && path === '/v1/admin/search') {
+    const body = await readJson(request);
+    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    const prev = store.state.overrides.search || {};
+    const next = { ...prev };
+    if (body.enabled !== undefined) next.enabled = Boolean(body.enabled);
+    if (Array.isArray(body.priority)) {
+      next.priority = [...new Set(body.priority.map(s => String(s || '').trim().toLowerCase()).filter(Boolean))];
+    }
+    if (Array.isArray(body.disabledProviders)) {
+      next.disabledProviders = [...new Set(body.disabledProviders.map(s => String(s || '').trim().toLowerCase()).filter(Boolean))];
+    }
+    if (body.fetchExtractor !== undefined) {
+      if (!['native', 'firecrawl', 'jina'].includes(body.fetchExtractor)) {
+        return errorResponse(400, 'fetchExtractor must be native, firecrawl, or jina', 'invalid_extractor');
+      }
+      next.fetchExtractor = body.fetchExtractor;
+    }
+    if (body.searxngUrl !== undefined) {
+      const u = String(body.searxngUrl || '').trim();
+      if (u && !/^https?:\/\//i.test(u)) return errorResponse(400, 'searxngUrl must start with http:// or https://', 'invalid_url');
+      if (u && !isLocalMode(env) && /^http:\/\//i.test(u)) return errorResponse(400, 'Cloud mode requires https:// for SearXNG', 'https_required');
+      next.searxngUrl = u;
+    }
+    if (body.keys && typeof body.keys === 'object') {
+      const nextKeys = { ...(prev.keys || {}) };
+      for (const [pid, val] of Object.entries(body.keys)) {
+        if (val === undefined || val === '__KEEP__') continue;
+        const clean = String(val || '').trim();
+        if (!clean) delete nextKeys[pid];
+        else nextKeys[pid] = clean;
+      }
+      next.keys = nextKeys;
+    }
+    store.state.overrides.search = next;
+    await saveState(env, { immediate: true });
+    return jsonResponse({ ok: true, search: buildSearchConfigView(env, store) });
+  }
+
+  if (method === 'POST' && path === '/v1/admin/search/test') {
+    const body = await readJson(request) || {};
+    const query = String(body.query || 'Sentient Inference').trim();
+    const provider = body.provider ? String(body.provider).trim().toLowerCase() : null;
+    const res = await runSearchWithFailover(query, {
+      env,
+      store,
+      provider,
+      maxResults: Math.min(10, Math.max(1, Number(body.maxResults) || 3)),
+      fetchImpl: fetch
+    });
+    return jsonResponse(res, res.ok ? 200 : 502);
+  }
+
+  // Messenger / Social Channels configuration
+  if (method === 'GET' && path === '/v1/admin/channels') {
+    return jsonResponse({ ok: true, channels: buildChannelsView(env, store, url.origin) });
+  }
+
+  if (method === 'PUT' && path === '/v1/admin/channels') {
+    const body = await readJson(request);
+    if (!body || typeof body !== 'object' || !body.id) {
+      return errorResponse(400, 'Channel id is required', 'invalid_channel');
+    }
+    const id = String(body.id).trim().toLowerCase();
+    if (!store.state.overrides.channels) store.state.overrides.channels = {};
+    const prev = store.state.overrides.channels[id] || {};
+    store.state.overrides.channels[id] = {
+      ...prev,
+      ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
+      ...(body.defaultModel !== undefined ? { defaultModel: String(body.defaultModel || '').trim().slice(0, 120) } : {})
+    };
+    await saveState(env, { immediate: true });
+    return jsonResponse({ ok: true, channels: buildChannelsView(env, store, url.origin) });
+  }
+
+  // Grounded Command Center Configuration Assistant (no secrets injected!)
+  if (method === 'POST' && path === '/v1/admin/assistant') {
+    const body = await readJson(request);
+    if (!body || !Array.isArray(body.messages) || !body.messages.length) {
+      return errorResponse(400, 'messages array is required', 'missing_messages');
+    }
+    const ov = overviewView(env, url, store);
+    const searchView = buildSearchConfigView(env, store);
+    const chView = buildChannelsView(env, store, url.origin);
+    const sysPrompt = [
+      'You are the Sentient Inference Command Center Assistant — a sharp, concise full-stack engineer and setup guide for this exact gateway.',
+      'Never ask for or repeat raw API keys/secrets. Never claim to have mutated settings yourself; give exact tab names, endpoints, env vars, and copy-paste commands.',
+      `LIVE GATEWAY STATE: mode=${ov.mode}, version=${ov.version}, baseUrl=${ov.baseUrl}, providers=${ov.providers.enabled}/${ov.providers.total}, visibleModels=${ov.models.visible} (${ov.models.visibleFree} free, ${ov.models.visiblePaid} paid), activeKeys=${ov.keyStates.active}/${ov.keyStates.total}, paidEnabled=${ov.routing.enablePaid}, autoFallback=${ov.routing.autoFallback}.`,
+      `WEB SEARCH PROVIDERS: ${searchView.providers.map(p => `${p.id}(${p.enabled ? 'on' : 'off'},${p.configured ? 'ready' : 'needs ' + (p.keyEnv || 'none')})`).join(', ')}; extractor=${searchView.fetchExtractor}.`,
+      `MESSENGER CHANNELS: ${chView.map(c => `${c.id}(${c.supportedOnWorkers ? (c.ready ? 'ready' : 'needs ' + (c.secretEnv || 'none')) : 'self-hosted only'})`).join(', ')}.`,
+      'KEY ENDPOINTS: /v1/chat/completions, /v1/messages, /v1/models, /v1/agent, /v1/agent/approve (409 pause -> CAS resume, 410 expired), /v1/agent/runs/{id}/events (SSE Last-Event-ID), /v1/agent/runs/{id}/cancel, /v1/devices/pair/init & /claim & /{id}/revoke (Ed25519 QR), /v1/channels/{channel}, /v1/admin/search, /v1/admin/channels, /v1/admin/egress (local Node/Docker/Termux only; Cloudflare Workers manages egress), /v1/admin/retention/sweep.',
+      'UI TABS: Home (Chat), Overview, Providers & Groups, API Keys (with SHA-256 label tags & GitHub/OpenRouter/HF metadata fetch), Model Catalog, Search & Channels, Routing Policy, Quota & Health, Settings & Control.'
+    ].join('\n');
+    const cleanMsgs = body.messages
+      .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+      .slice(-16)
+      .map(m => ({ role: m.role, content: m.content.slice(0, 6000) }));
+    const model = String(body.model || 'auto').trim() || 'auto';
+    return routeChat({
+      env,
+      store,
+      body: {
+        model,
+        messages: [{ role: 'system', content: sysPrompt }, ...cleanMsgs],
+        max_tokens: Math.min(2048, Number(body.max_tokens) || 900)
+      },
+      clientFormat: 'openai',
+      presentedToken: extractBearerToken(request),
+      fetchImpl: fetch,
+      now: Date.now()
+    });
+  }
+
   return errorResponse(404, 'Unknown admin endpoint', 'not_found');
 }
 
@@ -1271,6 +1390,17 @@ async function handleRequest(request, env, url, path, method) {
       return result;
     }
     return routeChat({ env, store, body, clientFormat: 'openai', presentedToken, allowedGroups: auth.allowedGroups });
+  }
+
+  if (method === 'GET' && path === '/v1/channels/whatsapp') {
+    const mode = url.searchParams.get('hub.mode');
+    const token = url.searchParams.get('hub.verify_token') || '';
+    const challenge = url.searchParams.get('hub.challenge') || '';
+    const expected = String(env.WHATSAPP_VERIFY_TOKEN || '');
+    if (mode === 'subscribe' && expected && constantTimeEqual(token, expected)) {
+      return new Response(challenge, { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    }
+    return unauthorized();
   }
 
   if (method === 'POST' && path.startsWith('/v1/channels/')) {

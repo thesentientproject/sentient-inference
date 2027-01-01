@@ -33,6 +33,7 @@ const MODULES = [
   'core/router.js',
   'core/keystore.js',
   'core/agent-tools.js',
+  'core/websearch.js',
   'skills.js',
   'core/agent.js',
   'core/agent-runtime.js',

@@ -901,7 +901,10 @@ export async function runToolCall(runtime, name, args, options = {}) {
   try {
     switch (name) {
       case 'web_search': {
-        const result = await runtime.webSearch(String(args.query || ''), {
+        const searchFn = typeof options.searchRunner === 'function'
+          ? options.searchRunner
+          : (q, opts) => runtime.webSearch(q, opts);
+        const result = await searchFn(String(args.query || ''), {
           maxResults: limit(args.max_results, 5),
           timeoutMs: options.fetchTimeoutMs || 15000,
           signal: options.signal

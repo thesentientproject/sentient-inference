@@ -121,6 +121,7 @@ async function main() {
     'core/router.js',
     'core/keystore.js',
     'core/agent-tools.js',
+    'core/websearch.js',
     'core/agent.js',
     'core/agent-runtime.js',
     'skills.js',

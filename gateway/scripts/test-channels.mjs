@@ -145,7 +145,7 @@ const empty = await channel('telegram', { ...tgPayload, message: { ...tgPayload.
 check('telegram ignores empty text', empty.status === 200 && empty.body.ignored === true, JSON.stringify(empty.body));
 
 const unsupported = await handleChannelMessage({
-  channel: 'whatsapp',
+  channel: 'signal',
   payload: { text: 'hi' },
   headers: new Headers(),
   rawBody: '{}',

@@ -676,6 +676,190 @@
   .notice.error { border-color: var(--bad-border); color: #fecdd3; }
   .empty { color: var(--muted); padding: 18px 8px; text-align: center; }
 
+  /* ChatGPT-style Home Assistant */
+  .chat-shell {
+    display: flex;
+    flex-direction: column;
+    min-height: calc(100dvh - 168px);
+    max-width: 900px;
+    width: 100%;
+    margin: 0 auto;
+    gap: 14px;
+  }
+  .chat-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .chat-thread {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 4px 0 8px;
+    min-width: 0;
+  }
+  .chat-hero {
+    flex: 1;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    text-align: center;
+    gap: 14px;
+    padding: 36px 12px 16px;
+  }
+  .chat-hero .hero-logo {
+    width: 62px;
+    height: 62px;
+    border-radius: 18px;
+    overflow: hidden;
+    border: 1px solid rgba(125, 211, 252, 0.35);
+    box-shadow: 0 12px 38px rgba(56, 189, 248, 0.25), inset 0 1px 0 rgba(255,255,255,0.22);
+    background: #070b1a;
+  }
+  .chat-hero .hero-logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .chat-hero h2 { margin: 0; font-size: clamp(22px, 4vw, 30px); font-weight: 700; letter-spacing: -0.03em; }
+  .chat-hero p { margin: 0; color: var(--muted); max-width: 520px; font-size: 13.5px; }
+  .starter-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+    gap: 10px;
+    width: 100%;
+    max-width: 720px;
+    margin-top: 6px;
+    text-align: left;
+  }
+  .starter-card {
+    padding: 13px 14px;
+    border-radius: 14px;
+    background: var(--glass);
+    border: 1px solid var(--border);
+    box-shadow: var(--specular), var(--shadow-sm);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    display: grid;
+    gap: 4px;
+    transition: border-color 150ms ease, transform 150ms ease, background 150ms ease;
+    text-align: left;
+  }
+  .starter-card:hover { border-color: rgba(56, 189, 248, 0.42); background: var(--glass-hover); transform: translateY(-1px); }
+  .starter-card strong { font-size: 13px; color: var(--text); }
+  .starter-card span { font-size: 12px; color: var(--muted); line-height: 1.35; }
+  .msg-row { display: flex; gap: 10px; align-items: flex-start; min-width: 0; }
+  .msg-row.user { justify-content: flex-end; }
+  .msg-bubble {
+    max-width: min(88%, 740px);
+    min-width: 0;
+    padding: 12px 15px;
+    border-radius: 16px;
+    font-size: 13.8px;
+    line-height: 1.55;
+    word-break: break-word;
+  }
+  .msg-row.user .msg-bubble {
+    background: linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(129, 140, 248, 0.24));
+    border: 1px solid rgba(125, 211, 252, 0.32);
+    color: var(--text);
+    border-bottom-right-radius: 6px;
+  }
+  .msg-row.assistant .msg-bubble {
+    background: var(--glass);
+    border: 1px solid var(--border);
+    box-shadow: var(--specular), var(--shadow-sm);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-bottom-left-radius: 6px;
+    flex: 1;
+    max-width: 100%;
+  }
+  .msg-meta {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-top: 8px;
+    padding-top: 7px;
+    border-top: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--muted);
+    flex-wrap: wrap;
+  }
+  .msg-bubble pre {
+    margin: 8px 0;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: rgba(4, 7, 14, 0.85);
+    border: 1px solid var(--border);
+    overflow-x: auto;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .msg-bubble code {
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.08);
+    font-size: 12px;
+  }
+  .msg-bubble pre code { padding: 0; background: none; }
+  .msg-bubble ul { margin: 6px 0; padding-left: 18px; }
+  .composer-dock {
+    position: sticky;
+    bottom: 12px;
+    padding: 10px 12px;
+    border-radius: 22px;
+    background: rgba(11, 17, 29, 0.88);
+    border: 1px solid rgba(125, 211, 252, 0.22);
+    box-shadow: var(--specular), 0 14px 40px rgba(0, 0, 0, 0.5), 0 0 28px rgba(56, 189, 248, 0.08);
+    backdrop-filter: blur(22px) saturate(150%);
+    -webkit-backdrop-filter: blur(22px) saturate(150%);
+    display: grid;
+    gap: 8px;
+  }
+  .composer-dock textarea {
+    min-height: 44px;
+    max-height: 160px;
+    border: 0;
+    background: transparent;
+    padding: 4px 6px;
+    font-family: var(--sans);
+    font-size: 14px;
+    resize: none;
+    box-shadow: none !important;
+  }
+  .composer-dock textarea:focus { border: 0; background: transparent; box-shadow: none !important; }
+  .composer-bar { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .composer-bar select { width: auto; max-width: 210px; padding: 6px 9px; font-size: 12px; border-radius: 999px; }
+  .search-provider-card {
+    display: grid;
+    gap: 10px;
+    padding: 14px;
+    border-radius: 13px;
+    background: rgba(7, 11, 20, 0.52);
+    border: 1px solid var(--border);
+    min-width: 0;
+  }
+  .ch-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+    gap: 12px;
+    min-width: 0;
+  }
+  .env-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 6px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.03);
+    color: var(--muted);
+  }
+  .env-pill.ok { border-color: var(--good-border); color: var(--good); background: var(--good-bg); }
+  .env-pill.miss { border-color: var(--warn-border); color: var(--warn); background: var(--warn-bg); }
+
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
   }
@@ -752,6 +936,9 @@
   const TOKEN_KEY = 'sentient_cc_token';
   const ICONS = {
     overview: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+    home: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+    integrations: '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+    send: '<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>',
     providers: '<path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/><circle cx="8" cy="7" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="17" r="2"/>',
     keys: '<circle cx="8" cy="15" r="4"/><path d="M10.85 12.15L19 4"/><path d="M18 5l2 2"/><path d="M15 8l2 2"/>',
     catalog: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>',
@@ -767,10 +954,12 @@
   const icon = (name, cls = 'ico') => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
   const TABS = [
+    ['home', 'Home'],
     ['overview', 'Overview'],
     ['providers', 'Providers & Groups'],
     ['keys', 'API Keys'],
     ['catalog', 'Model Catalog'],
+    ['integrations', 'Search & Channels'],
     ['routing', 'Routing Policy'],
     ['quota', 'Quota & Health'],
     ['settings', 'Settings & Control']
@@ -778,9 +967,16 @@
 
   const store = {
     token: sessionStorage.getItem(TOKEN_KEY) || '',
-    tab: 'overview',
+    tab: 'home',
     mode: 'cloudflare',
     baseUrl: location.origin,
+    chatMessages: [],
+    chatModel: 'auto',
+    chatSending: false,
+    visibleModels: [],
+    channelQuery: '',
+    channelFilter: 'all',
+    searchTestResult: null,
     providers: [],
     keyGroups: [],
     catalogModels: [],
@@ -992,7 +1188,373 @@
     if (bu) bu.textContent = store.baseUrl;
   }
 
+  function renderMdSafe(text) {
+    const raw = String(text ?? '');
+    const blocks = [];
+    const tokenized = raw.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+      const idx = blocks.length;
+      blocks.push(`<pre><code>${esc(code.trimEnd())}</code></pre>`);
+      return `\x00BLK${idx}\x00`;
+    });
+    let safe = esc(tokenized);
+    safe = safe.replace(/`([^`\n]+)`/g, (_, c) => `<code>${c}</code>`);
+    safe = safe.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    const lines = safe.split('\n');
+    const out = [];
+    let inList = false;
+    for (const line of lines) {
+      if (/^\s*[-*•]\s+/.test(line)) {
+        if (!inList) { out.push('<ul>'); inList = true; }
+        out.push(`<li>${line.replace(/^\s*[-*•]\s+/, '')}</li>`);
+      } else {
+        if (inList) { out.push('</ul>'); inList = false; }
+        out.push(line ? `<p style="margin:4px 0">${line}</p>` : '<div style="height:6px"></div>');
+      }
+    }
+    if (inList) out.push('</ul>');
+    return out.join('').replace(/\x00BLK(\d+)\x00/g, (_, i) => blocks[Number(i)] || '');
+  }
+
+  function applyChannelFilter() {
+    const q = store.channelQuery.trim().toLowerCase();
+    const f = store.channelFilter;
+    let shown = 0;
+    const cards = content().querySelectorAll('[data-channel-card]');
+    cards.forEach(card => {
+      const hay = card.dataset.search || '';
+      const ready = card.dataset.ready === '1';
+      const selfHosted = card.dataset.selfhosted === '1';
+      const matchQ = !q || hay.includes(q);
+      const matchF = f === 'all'
+        || (f === 'ready' && ready)
+        || (f === 'missing' && !ready && !selfHosted)
+        || (f === 'selfhosted' && selfHosted);
+      const vis = matchQ && matchF;
+      card.classList.toggle('hidden', !vis);
+      if (vis) shown += 1;
+    });
+    const counter = $('#ch-match-count');
+    if (counter) counter.textContent = `Showing ${shown} of ${cards.length} channels`;
+  }
+
   const loaders = {
+    async home() {
+      const logoSrc = document.querySelector('.brand-mark img')?.getAttribute('src') || '';
+      const [ovRes, modRes] = await Promise.all([
+        api('/v1/admin/overview').catch(() => null),
+        api('/v1/models').catch(() => ({ data: [] }))
+      ]);
+      if (ovRes) setModeUi(ovRes.mode, ovRes.baseUrl);
+      store.visibleModels = (modRes?.data || []).map(m => m.id).slice(0, 40);
+      const starters = [
+        ['Configure Exa & Firecrawl search', 'How do I configure Exa, Firecrawl, Tavily, Brave, and SearXNG web search with failover?'],
+        ['Connect WhatsApp, LINE & Telegram', 'Give me step-by-step setup instructions for connecting Telegram, WhatsApp Cloud API, LINE, and KakaoTalk webhooks.'],
+        ['Audit my live gateway status', 'Summarize my current live gateway status, provider health, free models, and recommended next actions.'],
+        ['Pair Android & test Phase 2 approvals', 'How do I pair my Android phone using Ed25519 QR pairing and use /v1/agent/approve with event replay?']
+      ];
+
+      const renderThread = () => {
+        if (!store.chatMessages.length) {
+          return `
+            <div class="chat-hero">
+              ${logoSrc ? `<div class="hero-logo"><img src="${logoSrc}" alt="Sentient" /></div>` : ''}
+              <div class="eyebrow">Sentient Inference · AI Control Hub</div>
+              <h2>How can I help configure your gateway?</h2>
+              <p>I know your live gateway status, 50 providers, web search integrations, messenger webhooks, pairing security, and self-hosted egress settings.</p>
+              <div class="starter-grid">
+                ${starters.map(([title, prompt]) => `
+                  <button type="button" class="starter-card" data-starter="${esc(prompt)}">
+                    <strong>${esc(title)}</strong>
+                    <span>${esc(prompt)}</span>
+                  </button>`).join('')}
+              </div>
+              <div class="chip-row" style="justify-content:center;margin-top:8px">
+                <button class="chip" type="button" data-jump="integrations">${icon('integrations')} Search & Channels</button>
+                <button class="chip" type="button" data-jump="keys">${icon('keys')} API Keys</button>
+                <button class="chip" type="button" data-jump="providers">${icon('providers')} Providers</button>
+                <button class="chip" type="button" data-jump="settings">${icon('settings')} Control Board</button>
+              </div>
+            </div>`;
+        }
+        return store.chatMessages.map((m, idx) => `
+          <div class="msg-row ${m.role === 'user' ? 'user' : 'assistant'}">
+            <div class="msg-bubble">
+              ${m.role === 'user' ? esc(m.content).replace(/\n/g, '<br>') : renderMdSafe(m.content)}
+              ${m.role === 'assistant' ? `
+                <div class="msg-meta">
+                  ${m.meta ? `<span>${esc(m.meta)}</span>` : ''}
+                  <button type="button" class="btn ghost small" style="padding:2px 6px;margin-left:auto" data-action="copy-msg" data-idx="${idx}">Copy</button>
+                </div>` : ''}
+            </div>
+          </div>`).join('');
+      };
+
+      const statusText = ovRes
+        ? `${ovRes.mode === 'local' ? 'Local Node' : 'Cloudflare Edge'} · ${ovRes.providers.enabled}/${ovRes.providers.total} providers · ${ovRes.models.visibleFree} free models · ${ovRes.keyStates.active} active keys`
+        : 'Connected';
+
+      content().innerHTML = `
+        <div class="chat-shell">
+          <div class="chat-topbar">
+            <span class="badge info"><span class="dot"></span>${esc(statusText)}</span>
+            <div class="row" style="gap:6px">
+              ${store.chatMessages.length ? '<button type="button" class="btn secondary small" data-action="chat-clear">New chat</button>' : ''}
+            </div>
+          </div>
+          <div class="chat-thread" id="chat-thread">${renderThread()}</div>
+          <form class="composer-dock" id="chat-form">
+            <textarea id="chat-input" rows="1" placeholder="Ask about Sentient setup, Exa/Firecrawl search, WhatsApp/LINE/Telegram, API keys, or errors…"></textarea>
+            <div class="composer-bar">
+              <div class="row" style="gap:6px">
+                <select id="chat-model" aria-label="Assistant model">
+                  <option value="auto" ${store.chatModel === 'auto' ? 'selected' : ''}>auto (free best)</option>
+                  ${store.visibleModels.map(id => `<option value="${esc(id)}" ${store.chatModel === id ? 'selected' : ''}>${esc(id)}</option>`).join('')}
+                </select>
+                <span class="sub">No secrets sent</span>
+              </div>
+              <button class="btn small" type="submit" id="chat-send" ${store.chatSending ? 'disabled' : ''}>${icon('send')} ${store.chatSending ? 'Thinking…' : 'Send'}</button>
+            </div>
+          </form>
+        </div>`;
+
+      const input = $('#chat-input');
+      const modelSel = $('#chat-model');
+      if (modelSel) modelSel.addEventListener('change', () => { store.chatModel = modelSel.value; });
+      const sendChat = async (textOverride) => {
+        const msg = String(textOverride ?? input?.value ?? '').trim();
+        if (!msg || store.chatSending) return;
+        store.chatMessages.push({ role: 'user', content: msg });
+        if (input) input.value = '';
+        store.chatSending = true;
+        const thread = $('#chat-thread');
+        if (thread) thread.innerHTML = renderThread() + '<div class="msg-row assistant"><div class="msg-bubble muted">Thinking…</div></div>';
+        const sendBtn = $('#chat-send');
+        if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = 'Thinking…'; }
+        const t0 = Date.now();
+        try {
+          const res = await fetch('/v1/admin/assistant', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${store.token}` },
+            body: JSON.stringify({
+              model: store.chatModel || 'auto',
+              messages: store.chatMessages.map(m => ({ role: m.role, content: m.content }))
+            })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+          const reply = data?.choices?.[0]?.message?.content || 'No response returned.';
+          const prov = res.headers.get('x-sentient-provider') || '';
+          const mod = res.headers.get('x-sentient-model') || data?.model || store.chatModel;
+          store.chatMessages.push({
+            role: 'assistant',
+            content: reply,
+            meta: `${prov ? prov + '/' : ''}${mod} · ${Date.now() - t0}ms`
+          });
+        } catch (err) {
+          store.chatMessages.push({
+            role: 'assistant',
+            content: `Error: ${err.message || err}`,
+            meta: 'error'
+          });
+        } finally {
+          store.chatSending = false;
+          if (store.tab === 'home') await loaders.home();
+        }
+      };
+      const form = $('#chat-form');
+      if (form) form.addEventListener('submit', ev => { ev.preventDefault(); sendChat(); });
+      if (input) {
+        input.addEventListener('keydown', ev => {
+          if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); sendChat(); }
+        });
+      }
+      content().querySelectorAll('[data-starter]').forEach(btn => {
+        btn.addEventListener('click', () => sendChat(btn.dataset.starter));
+      });
+    },
+
+    async integrations() {
+      const [searchRes, chRes] = await Promise.all([
+        api('/v1/admin/search'),
+        api('/v1/admin/channels')
+      ]);
+      const sc = searchRes.search || { providers: [] };
+      const channels = chRes.channels || [];
+
+      const searchCards = (sc.providers || []).map((p, idx) => `
+        <div class="search-provider-card" data-search-card="${esc(p.id)}">
+          <div class="row between">
+            <div class="row" style="gap:7px">
+              <span class="badge info num">#${idx + 1}</span>
+              <strong>${esc(p.label)}</strong>
+              ${p.configured
+                ? badge(p.keyless && !p.isUrl ? 'Keyless ready' : 'Configured', 'ok', true)
+                : badge(p.keyEnv ? `Needs ${p.keyEnv}` : 'Not set', 'warn')}
+              ${p.supportsFetch ? badge('web_fetch', 'info') : ''}
+            </div>
+            <input type="checkbox" role="switch" data-search-toggle="${esc(p.id)}" aria-label="Enable ${esc(p.label)}" ${p.enabled ? 'checked' : ''} />
+          </div>
+          <p class="sub" style="margin:0">${esc(p.description)}</p>
+          ${p.keyEnv ? `
+            <div class="fields-grid">
+              <div style="grid-column:span 2">
+                <label>${esc(p.keyEnv)} ${p.hasSecret ? `(saved: <span class="mono">${esc(p.masked)}</span> — leave blank to keep)` : ''}</label>
+                <input type="${p.isUrl ? 'text' : 'password'}" data-search-key="${esc(p.id)}" value="${p.isUrl ? esc(p.masked || '') : ''}" placeholder="${p.isUrl ? 'https://searx.example.com' : (p.hasSecret ? '•••••••• (saved)' : 'Paste API key…')}" autocomplete="off" />
+              </div>
+            </div>` : ''}
+          <div class="row between">
+            <a class="sub" href="${esc(p.docsUrl)}" target="_blank" rel="noopener noreferrer">Official Docs ↗</a>
+            <div class="row" style="gap:6px">
+              ${p.supportsSearch ? `<button class="btn secondary small" type="button" data-action="test-search" data-spid="${esc(p.id)}">Test</button>` : ''}
+              <button class="btn small" type="button" data-action="save-search-provider" data-spid="${esc(p.id)}">Save</button>
+            </div>
+          </div>
+        </div>`).join('');
+
+      const chCards = channels.map(ch => {
+        const hay = [ch.id, ch.label, ch.category, ch.secretEnv, ch.tokenEnv, ch.steps].join(' ').toLowerCase();
+        return `
+        <div class="search-provider-card" data-channel-card data-ready="${ch.ready ? '1' : '0'}" data-selfhosted="${ch.supportedOnWorkers ? '0' : '1'}" data-search="${esc(hay)}">
+          <div class="row between">
+            <div class="row" style="gap:7px">
+              <strong>${esc(ch.label)}</strong>
+              ${!ch.supportedOnWorkers
+                ? badge('Self-Hosted Only', 'warn')
+                : (ch.ready ? badge('Ready', 'ok', true) : badge('Needs Secret', 'warn', true))}
+            </div>
+            ${ch.supportedOnWorkers
+              ? `<input type="checkbox" role="switch" data-ch-toggle="${esc(ch.id)}" aria-label="Enable ${esc(ch.label)}" ${ch.enabled ? 'checked' : ''} />`
+              : `<input type="checkbox" role="switch" disabled aria-label="${esc(ch.label)} unavailable on Workers" />`}
+          </div>
+          ${ch.webhookUrl ? `
+            <div class="kv-item" style="padding:8px 10px">
+              <dt>Webhook URL</dt>
+              <dd class="row between" style="gap:6px"><span class="mono" style="font-size:11px">${esc(ch.webhookUrl)}</span><button class="btn secondary small" type="button" style="padding:3px 8px;font-size:11px" data-action="copy-text" data-copy="${esc(ch.webhookUrl)}">Copy</button></dd>
+            </div>` : ''}
+          <div class="chip-row" style="gap:5px">
+            ${ch.secretEnv ? `<span class="env-pill ${ch.secretConfigured ? 'ok' : 'miss'}">${ch.secretConfigured ? '✓' : '○'} ${esc(ch.secretEnv)}</span>` : ''}
+            ${ch.tokenEnv ? `<span class="env-pill ${ch.tokenConfigured ? 'ok' : 'miss'}">${ch.tokenConfigured ? '✓' : '○'} ${esc(ch.tokenEnv)}</span>` : ''}
+            ${Object.entries(ch.extraConfigured || {}).map(([name, ok]) => `<span class="env-pill ${ok ? 'ok' : 'miss'}">${ok ? '✓' : '○'} ${esc(name)}</span>`).join('')}
+          </div>
+          <p class="sub" style="margin:0">${esc(ch.steps)}</p>
+          <div class="row between">
+            <a class="sub" href="${esc(ch.docsUrl)}" target="_blank" rel="noopener noreferrer">Setup Docs ↗</a>
+            ${ch.supportedOnWorkers ? `<button class="btn ghost small" type="button" data-action="ask-channel" data-ch-label="${esc(ch.label)}">Ask Assistant →</button>` : ''}
+          </div>
+        </div>`;
+      }).join('');
+
+      const testOut = store.searchTestResult ? `
+        <div class="qr-box">
+          <div class="row between">
+            <strong>${store.searchTestResult.ok ? `Search OK via ${esc(store.searchTestResult.source)} (${store.searchTestResult.latencyMs}ms)` : `Search failed: ${esc(store.searchTestResult.error)}`}</strong>
+          </div>
+          ${(store.searchTestResult.results || []).map(r => `
+            <div class="sub"><strong style="color:var(--text)">${esc(r.title)}</strong> — <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.url)}</a><div>${esc(r.snippet)}</div></div>
+          `).join('')}
+        </div>` : '';
+
+      content().innerHTML = `
+        <div class="section-head">
+          <div>
+            <h2>Search & Messenger Channels</h2>
+            <p>Configure web search failover (Exa, Firecrawl, Tavily, Brave, Serper, SearXNG, DuckDuckGo) and all 11 messenger webhook platforms.</p>
+          </div>
+        </div>
+
+        <div class="card" style="display:grid;gap:12px">
+          <div class="card-head" style="margin:0">
+            <div>
+              <h2>Web Search & Extraction Providers</h2>
+              <p class="sub" style="margin:2px 0 0">Agent <code>web_search</code> automatically fails over in priority order across enabled configured providers.</p>
+            </div>
+            <label class="row" style="margin:0;cursor:pointer;gap:8px">
+              <span class="sub">Search Enabled</span>
+              <input type="checkbox" role="switch" id="search-master-enabled" ${sc.enabled ? 'checked' : ''} />
+            </label>
+          </div>
+          <div class="fields-grid">
+            <div style="grid-column:span 2">
+              <label>Test Search Query (runs live failover chain)</label>
+              <input type="text" id="search-test-query" placeholder="Latest AI gateway benchmarks…" value="Sentient Inference" />
+            </div>
+            <div>
+              <label>web_fetch Extractor</label>
+              <select id="search-extractor">
+                <option value="native" ${sc.fetchExtractor === 'native' ? 'selected' : ''}>native (built-in HTML)</option>
+                <option value="firecrawl" ${sc.fetchExtractor === 'firecrawl' ? 'selected' : ''}>firecrawl (markdown)</option>
+                <option value="jina" ${sc.fetchExtractor === 'jina' ? 'selected' : ''}>jina reader</option>
+              </select>
+            </div>
+            <div style="align-self:end;display:flex;gap:8px">
+              <button class="btn secondary small" type="button" data-action="save-search-global">Save Policy</button>
+              <button class="btn small" type="button" data-action="test-search">Test Failover</button>
+            </div>
+          </div>
+          ${testOut}
+          <div class="ch-grid">${searchCards}</div>
+        </div>
+
+        <div class="card" style="display:grid;gap:12px">
+          <div class="card-head" style="margin:0">
+            <div>
+              <h2>Social & Messenger Channels (${channels.length})</h2>
+              <p class="sub" style="margin:2px 0 0">Unattended channels run read-only for safety. Set secrets as Worker secrets or <code>gateway/.env</code>.</p>
+            </div>
+          </div>
+          <div class="search-box">
+            <span class="search-ico">${icon('search')}</span>
+            <input type="search" id="ch-search" value="${esc(store.channelQuery)}" placeholder="Search Telegram, WhatsApp, LINE, KakaoTalk, Slack, Discord, WeChat, Twilio…" autocomplete="off" />
+          </div>
+          <div class="chip-row">
+            ${[['all', 'All Platforms'], ['ready', 'Ready'], ['missing', 'Needs Secret'], ['selfhosted', 'Self-Hosted']].map(([id, label]) =>
+              `<button type="button" class="chip ${store.channelFilter === id ? 'active' : ''}" data-chfilter="${id}">${esc(label)}</button>`
+            ).join('')}
+            <span id="ch-match-count" class="match-count"></span>
+          </div>
+          <div class="ch-grid">${chCards}</div>
+        </div>`;
+
+      const chSearch = $('#ch-search');
+      if (chSearch) chSearch.addEventListener('input', () => { store.channelQuery = chSearch.value; applyChannelFilter(); });
+      content().querySelectorAll('[data-chfilter]').forEach(chip => {
+        chip.addEventListener('click', () => {
+          store.channelFilter = chip.dataset.chfilter;
+          content().querySelectorAll('[data-chfilter]').forEach(c => c.classList.toggle('active', c === chip));
+          applyChannelFilter();
+        });
+      });
+      content().querySelectorAll('[data-search-toggle]').forEach(sw => {
+        sw.addEventListener('change', async () => {
+          const allDisabled = [...content().querySelectorAll('[data-search-toggle]')]
+            .filter(el => !el.checked)
+            .map(el => el.dataset.searchToggle);
+          try {
+            await api('/v1/admin/search', { method: 'PUT', body: { disabledProviders: allDisabled } });
+            notice(`${sw.dataset.searchToggle} ${sw.checked ? 'enabled' : 'disabled'}`);
+          } catch (err) { sw.checked = !sw.checked; notice(err.message, true); }
+        });
+      });
+      const masterSw = $('#search-master-enabled');
+      if (masterSw) {
+        masterSw.addEventListener('change', async () => {
+          try {
+            await api('/v1/admin/search', { method: 'PUT', body: { enabled: masterSw.checked } });
+            notice(`Web search ${masterSw.checked ? 'enabled' : 'disabled'}`);
+          } catch (err) { masterSw.checked = !masterSw.checked; notice(err.message, true); }
+        });
+      }
+      content().querySelectorAll('[data-ch-toggle]').forEach(sw => {
+        sw.addEventListener('change', async () => {
+          try {
+            await api('/v1/admin/channels', { method: 'PUT', body: { id: sw.dataset.chToggle, enabled: sw.checked } });
+            notice(`${sw.dataset.chToggle} ${sw.checked ? 'enabled' : 'disabled'}`);
+          } catch (err) { sw.checked = !sw.checked; notice(err.message, true); }
+        });
+      });
+      applyChannelFilter();
+    },
+
     async overview() {
       const data = await api('/v1/admin/overview');
       setModeUi(data.mode, data.baseUrl);
@@ -1794,6 +2356,74 @@
   async function handleAction(action, el) {
     if (action === 'logout') { logout(); return; }
     if (action === 'copy-base') { copyText(store.baseUrl, 'Base URL copied'); return; }
+    if (action === 'copy-text') { copyText(el.dataset.copy || '', 'Copied to clipboard'); return; }
+    if (action === 'copy-msg') {
+      const m = store.chatMessages[Number(el.dataset.idx)];
+      if (m) copyText(m.content, 'Message copied');
+      return;
+    }
+    if (action === 'chat-clear') {
+      store.chatMessages = [];
+      await loaders.home();
+      return;
+    }
+    if (action === 'ask-channel') {
+      const label = el.dataset.chLabel || 'this channel';
+      store.chatMessages.push({ role: 'user', content: `How do I set up the ${label} webhook channel on Sentient Inference step by step?` });
+      await selectTab('home');
+      // Auto-trigger send using existing assistant endpoint
+      try {
+        const res = await fetch('/v1/admin/assistant', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${store.token}` },
+          body: JSON.stringify({ model: store.chatModel || 'auto', messages: store.chatMessages.map(m => ({ role: m.role, content: m.content })) })
+        });
+        const data = await res.json().catch(() => ({}));
+        store.chatMessages.push({ role: 'assistant', content: data?.choices?.[0]?.message?.content || data?.error?.message || 'Unable to generate guide.' });
+      } catch (err) {
+        store.chatMessages.push({ role: 'assistant', content: `Error: ${err.message}` });
+      }
+      if (store.tab === 'home') await loaders.home();
+      return;
+    }
+    if (action === 'save-search-global') {
+      await api('/v1/admin/search', {
+        method: 'PUT',
+        body: {
+          enabled: Boolean($('#search-master-enabled')?.checked),
+          fetchExtractor: $('#search-extractor')?.value || 'native'
+        }
+      });
+      notice('Search policy saved');
+      return;
+    }
+    if (action === 'save-search-provider') {
+      const pid = el.dataset.spid;
+      const inp = content().querySelector(`[data-search-key="${pid}"]`);
+      const body = {};
+      if (pid === 'searxng') {
+        body.searxngUrl = inp ? inp.value.trim() : '';
+      } else if (inp && inp.value.trim()) {
+        body.keys = { [pid]: inp.value.trim() };
+      }
+      await api('/v1/admin/search', { method: 'PUT', body });
+      notice(`Saved ${pid} settings`);
+      await loaders.integrations();
+      return;
+    }
+    if (action === 'test-search') {
+      const query = $('#search-test-query')?.value.trim() || 'Sentient Inference';
+      const provider = el.dataset.spid || null;
+      notice(provider ? `Testing ${provider}…` : 'Testing search failover chain…');
+      const res = await fetch('/v1/admin/search/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${store.token}` },
+        body: JSON.stringify({ query, provider, maxResults: 3 })
+      });
+      store.searchTestResult = await res.json().catch(() => ({ ok: false, error: 'Invalid response' }));
+      await loaders.integrations();
+      return;
+    }
     if (action === 'copy-v1') { copyText(`${store.baseUrl}/v1`, 'OpenAI-compatible /v1 URL copied'); return; }
     if (action === 'copy-settings') {
       const data = await api('/v1/admin/settings');

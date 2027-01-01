@@ -24,7 +24,9 @@ export function emptyState() {
       groups: {},
       routing: {},
       catalog: {},
-      egress: {}
+      egress: {},
+      search: {},
+      channels: {}
     },
     customProviders: {},
     catalog: {},
@@ -50,7 +52,9 @@ export function normalizeState(raw) {
       groups: { ...(raw.overrides?.groups || {}) },
       routing: { ...(raw.overrides?.routing || {}) },
       catalog: { ...(raw.overrides?.catalog || {}) },
-      egress: { ...(raw.overrides?.egress || {}) }
+      egress: { ...(raw.overrides?.egress || {}) },
+      search: { ...(raw.overrides?.search || {}) },
+      channels: { ...(raw.overrides?.channels || {}) }
     },
     customProviders: { ...(raw.customProviders || {}) },
     catalog: { ...(raw.catalog || {}) },

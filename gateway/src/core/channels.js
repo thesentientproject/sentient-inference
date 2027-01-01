@@ -36,14 +36,158 @@ function timingEqual(a, b) {
   return constantTimeEqual(String(a || ''), String(b || ''));
 }
 
-async function verifySlackSignature({ headers, rawBody, secret }) {
-  if (!secret) return false;
-  const timestamp = headers.get('x-slack-request-timestamp') || '';
-  const signature = headers.get('x-slack-signature') || '';
-  if (!timestamp || !signature) return false;
-  const age = Math.abs(Date.now() / 1000 - Number(timestamp));
-  if (!Number.isFinite(age) || age > 300) return false;
-  const base = `${timestamp}:${rawBody}`;
+export const CHANNEL_CATALOG = [
+  {
+    id: 'telegram',
+    label: 'Telegram',
+    category: 'messenger',
+    supportedOnWorkers: true,
+    webhookPath: '/v1/channels/telegram',
+    secretEnv: 'TELEGRAM_WEBHOOK_SECRET',
+    tokenEnv: 'TELEGRAM_BOT_TOKEN',
+    docsUrl: 'https://core.telegram.org/bots/api#setwebhook',
+    steps: 'Create a bot via @BotFather, set TELEGRAM_BOT_TOKEN & TELEGRAM_WEBHOOK_SECRET, then call setWebhook pointing to your webhook URL with secret_token.'
+  },
+  {
+    id: 'discord',
+    label: 'Discord',
+    category: 'community',
+    supportedOnWorkers: true,
+    webhookPath: '/v1/channels/discord',
+    secretEnv: 'DISCORD_CHANNEL_SECRET',
+    tokenEnv: 'DISCORD_WEBHOOK_URL',
+    extraEnv: ['DISCORD_APPLICATION_ID'],
+    docsUrl: 'https://discord.com/developers/docs/interactions/receiving-and-responding',
+    steps: 'Set DISCORD_CHANNEL_SECRET and either DISCORD_APPLICATION_ID (interaction followups) or DISCORD_WEBHOOK_URL (channel webhook replies).'
+  },
+  {
+    id: 'slack',
+    label: 'Slack',
+    category: 'workspace',
+    supportedOnWorkers: true,
+    webhookPath: '/v1/channels/slack',
+    secretEnv: 'SLACK_SIGNING_SECRET',
+    tokenEnv: 'SLACK_BOT_TOKEN',
+    docsUrl: 'https://api.slack.com/apis/connections/events-api',
+    steps: 'Enable Event Subscriptions pointing to /v1/channels/slack, subscribe to message events, and set SLACK_SIGNING_SECRET + SLACK_BOT_TOKEN.'
+  },
+  {
+    id: 'whatsapp',
+    label: 'WhatsApp Cloud API',
+    category: 'messenger',
+    supportedOnWorkers: true,
+    webhookPath: '/v1/channels/whatsapp',
+    secretEnv: 'WHATSAPP_APP_SECRET',
+    tokenEnv: 'WHATSAPP_ACCESS_TOKEN',
+    extraEnv: ['WHATSAPP_VERIFY_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID'],
+    docsUrl: 'https://developers.facebook.com/docs/whatsapp/cloud-api/webhooks',
+    steps: 'Configure Meta App Webhook to /v1/channels/whatsapp using WHATSAPP_VERIFY_TOKEN, set WHATSAPP_APP_SECRET for HMAC-SHA256 verification, and set WHATSAPP_ACCESS_TOKEN + WHATSAPP_PHONE_NUMBER_ID for replies.'
+  },
+  {
+    id: 'line',
+    label: 'LINE Messaging API',
+    category: 'messenger',
+    supportedOnWorkers: true,
+    webhookPath: '/v1/channels/line',
+    secretEnv: 'LINE_CHANNEL_SECRET',
+    tokenEnv: 'LINE_CHANNEL_ACCESS_TOKEN',
+    docsUrl: 'https://developers.line.biz/en/docs/messaging-api/receiving-messages/',
+    steps: 'In LINE Developers Console set Webhook URL to /v1/channels/line, copy Channel Secret to LINE_CHANNEL_SECRET, and Channel Access Token to LINE_CHANNEL_ACCESS_TOKEN.'
+  },
+  {
+    id: 'kakaotalk',
+    label: 'KakaoTalk (OpenBuilder)',
+    category: 'messenger',
+    supportedOnWorkers: true,
+    webhookPath: '/v1/channels/kakaotalk',
+    secretEnv: 'KAKAO_CHANNEL_SECRET',
+    tokenEnv: null,
+    docsUrl: 'https://kakaobusiness.gitbook.io/main/tool/chatbot/skill_guide',
+    steps: 'Point your Kakao i OpenBuilder Skill URL to /v1/channels/kakaotalk with header x-channel-secret matching KAKAO_CHANNEL_SECRET. Replies return native Skill v2 JSON.'
+  },
+  {
+    id: 'wechat',
+    label: 'WeChat Work / Bot',
+    category: 'messenger',
+    supportedOnWorkers: true,
+    webhookPath: '/v1/channels/wechat',
+    secretEnv: 'WECHAT_CHANNEL_SECRET',
+    tokenEnv: 'WECHAT_WEBHOOK_URL',
+    docsUrl: 'https://developer.work.weixin.qq.com/document/',
+    steps: 'Relay WeChat messages with header x-channel-secret matching WECHAT_CHANNEL_SECRET. Optionally set WECHAT_WEBHOOK_URL for outbound push delivery.'
+  },
+  {
+    id: 'twilio',
+    label: 'Twilio SMS / WhatsApp',
+    category: 'sms',
+    supportedOnWorkers: true,
+    webhookPath: '/v1/channels/twilio',
+    secretEnv: 'TWILIO_CHANNEL_SECRET',
+    tokenEnv: 'TWILIO_AUTH_TOKEN',
+    extraEnv: ['TWILIO_ACCOUNT_SID', 'TWILIO_FROM_NUMBER'],
+    docsUrl: 'https://www.twilio.com/docs/messaging/api',
+    steps: 'Forward Twilio incoming JSON webhooks with x-channel-secret matching TWILIO_CHANNEL_SECRET; set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN & TWILIO_FROM_NUMBER for SMS replies.'
+  },
+  {
+    id: 'teams',
+    label: 'Microsoft Teams',
+    category: 'workspace',
+    supportedOnWorkers: true,
+    webhookPath: '/v1/channels/teams',
+    secretEnv: 'TEAMS_WEBHOOK_SECRET',
+    tokenEnv: 'TEAMS_INCOMING_WEBHOOK_URL',
+    docsUrl: 'https://learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/',
+    steps: 'Point your Teams/Mattermost outgoing webhook to /v1/channels/teams with x-channel-secret matching TEAMS_WEBHOOK_SECRET; replies return JSON text and optionally post to TEAMS_INCOMING_WEBHOOK_URL.'
+  },
+  {
+    id: 'webhook',
+    label: 'Generic Webhook',
+    category: 'automation',
+    supportedOnWorkers: true,
+    webhookPath: '/v1/channels/webhook',
+    secretEnv: 'WEBHOOK_CHANNEL_SECRET',
+    tokenEnv: null,
+    docsUrl: 'https://thesentientproject.github.io/',
+    steps: 'POST JSON { "text": "...", "user": "..." } with header x-channel-secret matching WEBHOOK_CHANNEL_SECRET. Reply is returned synchronously in JSON.'
+  },
+  {
+    id: 'signal',
+    label: 'Signal (Self-Hosted Only)',
+    category: 'messenger',
+    supportedOnWorkers: false,
+    webhookPath: null,
+    secretEnv: null,
+    tokenEnv: null,
+    docsUrl: 'https://github.com/AsamK/signal-cli',
+    steps: 'Signal requires a local signal-cli daemon and cannot run inside Cloudflare Workers. Run it alongside the self-hosted Node/Docker companion runtime and bridge via /v1/channels/webhook.'
+  }
+];
+
+export function buildChannelsView(env = {}, store = null, baseUrl = '') {
+  const ov = store?.state?.overrides?.channels || {};
+  const cleanBase = String(baseUrl || '').replace(/\/+$/, '');
+  return CHANNEL_CATALOG.map(ch => {
+    const chOv = ov[ch.id] || {};
+    const secretConfigured = ch.secretEnv ? Boolean(String(env?.[ch.secretEnv] || '').trim()) : false;
+    const tokenConfigured = ch.tokenEnv ? Boolean(String(env?.[ch.tokenEnv] || '').trim()) : false;
+    const extraConfigured = (ch.extraEnv || []).reduce((acc, name) => {
+      acc[name] = Boolean(String(env?.[name] || '').trim());
+      return acc;
+    }, {});
+    return {
+      ...ch,
+      webhookUrl: ch.webhookPath && cleanBase ? `${cleanBase}${ch.webhookPath}` : ch.webhookPath,
+      enabled: chOv.enabled !== undefined ? Boolean(chOv.enabled) : true,
+      defaultModel: chOv.defaultModel || '',
+      secretConfigured,
+      tokenConfigured,
+      extraConfigured,
+      ready: ch.supportedOnWorkers && secretConfigured
+    };
+  });
+}
+
+async function hmacSha256Bytes(secret, message) {
   const key = await crypto.subtle.importKey(
     'raw',
     new TextEncoder().encode(secret),
@@ -51,9 +195,38 @@ async function verifySlackSignature({ headers, rawBody, secret }) {
     false,
     ['sign']
   );
-  const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(base));
-  const expected = 'v0=' + [...new Uint8Array(mac)].map(b => b.toString(16).padStart(2, '0')).join('');
+  return new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message)));
+}
+
+async function verifySlackSignature({ headers, rawBody, secret }) {
+  if (!secret) return false;
+  const timestamp = headers.get('x-slack-request-timestamp') || '';
+  const signature = headers.get('x-slack-signature') || '';
+  if (!timestamp || !signature) return false;
+  const age = Math.abs(Date.now() / 1000 - Number(timestamp));
+  if (!Number.isFinite(age) || age > 300) return false;
+  const mac = await hmacSha256Bytes(secret, `${timestamp}:${rawBody}`);
+  const expected = 'v0=' + [...mac].map(b => b.toString(16).padStart(2, '0')).join('');
   return timingEqual(expected, signature);
+}
+
+async function verifyMetaSignature({ headers, rawBody, secret }) {
+  if (!secret) return false;
+  const sig = headers.get('x-hub-signature-256') || '';
+  if (!sig.startsWith('sha256=')) return false;
+  const mac = await hmacSha256Bytes(secret, rawBody);
+  const expected = 'sha256=' + [...mac].map(b => b.toString(16).padStart(2, '0')).join('');
+  return timingEqual(expected, sig);
+}
+
+async function verifyLineSignature({ headers, rawBody, secret }) {
+  if (!secret) return false;
+  const sig = headers.get('x-line-signature') || '';
+  if (!sig) return false;
+  const mac = await hmacSha256Bytes(secret, rawBody);
+  let bin = '';
+  for (let i = 0; i < mac.length; i++) bin += String.fromCharCode(mac[i]);
+  return timingEqual(btoa(bin), sig);
 }
 
 function telegramText(payload) {
@@ -155,6 +328,110 @@ function normalizeIngest(channel, payload, headers) {
         }
       };
     }
+    case 'whatsapp': {
+      const msg = payload?.entry?.[0]?.changes?.[0]?.value?.messages?.[0];
+      const text = msg?.text?.body ?? payload?.text;
+      if (!text) return { ok: false, error: 'WhatsApp payload requires a text message' };
+      const from = String(msg?.from || payload?.from || 'unknown');
+      return {
+        ok: true,
+        canonical: {
+          channel,
+          accountId: 'whatsapp',
+          peer: { kind: 'dm', id: from },
+          sender: { id: from, displayName: String(payload?.entry?.[0]?.changes?.[0]?.value?.contacts?.[0]?.profile?.name || ''), isBot: false },
+          message: { id: String(msg?.id || ''), timestamp: String(msg?.timestamp || ''), text: String(text), attachments: [], replyTo: null, rawFormat: 'whatsapp-cloud' },
+          chat: { type: 'dm', title: '', isGroup: false },
+          meta: { platform: 'whatsapp', rawFormat: 'whatsapp-cloud' }
+        }
+      };
+    }
+    case 'line': {
+      const ev = payload?.events?.[0];
+      const text = ev?.message?.text ?? payload?.text;
+      if (!text) return { ok: false, error: 'LINE webhook requires a text message event' };
+      const peerId = String(ev?.source?.groupId || ev?.source?.roomId || ev?.source?.userId || payload?.userId || 'unknown');
+      return {
+        ok: true,
+        canonical: {
+          channel,
+          accountId: 'line',
+          peer: { kind: ev?.source?.groupId ? 'group' : 'dm', id: peerId },
+          sender: { id: String(ev?.source?.userId || peerId), displayName: '', isBot: false },
+          message: { id: String(ev?.message?.id || ''), timestamp: String(ev?.timestamp || ''), text: String(text), attachments: [], replyTo: null, rawFormat: 'line-webhook' },
+          chat: { type: ev?.source?.groupId ? 'group' : 'dm', title: '', isGroup: Boolean(ev?.source?.groupId) },
+          meta: { platform: 'line', replyToken: ev?.replyToken ? String(ev.replyToken) : null, rawFormat: 'line-webhook' }
+        }
+      };
+    }
+    case 'kakaotalk': {
+      const text = payload?.userRequest?.utterance ?? payload?.text;
+      if (!text) return { ok: false, error: 'KakaoTalk skill payload requires userRequest.utterance' };
+      const userId = String(payload?.userRequest?.user?.id || payload?.user || 'anonymous');
+      return {
+        ok: true,
+        canonical: {
+          channel,
+          accountId: 'kakaotalk',
+          peer: { kind: 'dm', id: userId },
+          sender: { id: userId, displayName: '', isBot: false },
+          message: { id: String(payload?.userRequest?.callbackUrl || ''), timestamp: '', text: String(text), attachments: [], replyTo: null, rawFormat: 'kakao-openbuilder-v2' },
+          chat: { type: 'dm', title: '', isGroup: false },
+          meta: { platform: 'kakaotalk', rawFormat: 'kakao-openbuilder-v2' }
+        }
+      };
+    }
+    case 'wechat': {
+      const text = payload?.text?.content ?? payload?.Content ?? payload?.text ?? payload?.message;
+      if (!text || typeof text !== 'string') return { ok: false, error: 'WeChat payload requires a text field' };
+      const from = String(payload?.FromUserName || payload?.from || payload?.user || 'anonymous');
+      return {
+        ok: true,
+        canonical: {
+          channel,
+          accountId: 'wechat',
+          peer: { kind: 'dm', id: from },
+          sender: { id: from, displayName: '', isBot: false },
+          message: { id: String(payload?.MsgId || ''), timestamp: String(payload?.CreateTime || ''), text: String(text), attachments: [], replyTo: null, rawFormat: 'wechat' },
+          chat: { type: 'dm', title: '', isGroup: false },
+          meta: { platform: 'wechat', rawFormat: 'wechat' }
+        }
+      };
+    }
+    case 'twilio': {
+      const text = payload?.Body ?? payload?.text;
+      if (!text || typeof text !== 'string') return { ok: false, error: 'Twilio payload requires Body or text' };
+      const from = String(payload?.From || payload?.from || 'unknown');
+      return {
+        ok: true,
+        canonical: {
+          channel,
+          accountId: 'twilio',
+          peer: { kind: 'dm', id: from },
+          sender: { id: from, displayName: String(payload?.ProfileName || ''), isBot: false },
+          message: { id: String(payload?.MessageSid || ''), timestamp: '', text: String(text), attachments: [], replyTo: null, rawFormat: 'twilio' },
+          chat: { type: 'dm', title: '', isGroup: false },
+          meta: { platform: 'twilio', rawFormat: 'twilio' }
+        }
+      };
+    }
+    case 'teams': {
+      const text = payload?.text ?? payload?.message;
+      if (!text || typeof text !== 'string') return { ok: false, error: 'Teams/Mattermost webhook requires text' };
+      const from = String(payload?.from?.id || payload?.user_id || payload?.user || 'unknown');
+      return {
+        ok: true,
+        canonical: {
+          channel,
+          accountId: 'teams',
+          peer: { kind: 'group', id: String(payload?.conversation?.id || payload?.channel_id || from) },
+          sender: { id: from, displayName: String(payload?.from?.name || payload?.user_name || ''), isBot: false },
+          message: { id: String(payload?.id || ''), timestamp: '', text: String(text), attachments: [], replyTo: null, rawFormat: 'teams' },
+          chat: { type: 'group', title: '', isGroup: true },
+          meta: { platform: 'teams', rawFormat: 'teams' }
+        }
+      };
+    }
     default:
       return { ok: false, error: `Unsupported channel: ${channel}` };
   }
@@ -209,6 +486,53 @@ async function deliver(env, canonical, reply, fetchImpl) {
     }
     return { delivered: false, mode: 'echo' };
   }
+  if (canonical.channel === 'whatsapp') {
+    const token = String(env.WHATSAPP_ACCESS_TOKEN || '');
+    const phoneId = String(env.WHATSAPP_PHONE_NUMBER_ID || '');
+    if (!token || !phoneId) return { delivered: false, mode: 'echo' };
+    const res = await fetchImpl(`https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}/messages`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ messaging_product: 'whatsapp', to: canonical.peer.id, text: { body: text } })
+    });
+    return res.ok ? { delivered: true, mode: 'whatsapp' } : { delivered: false, mode: 'whatsapp', error: `whatsapp HTTP ${res.status}` };
+  }
+  if (canonical.channel === 'line') {
+    const token = String(env.LINE_CHANNEL_ACCESS_TOKEN || '');
+    const replyToken = canonical.meta?.replyToken;
+    if (!token || !replyToken) return { delivered: false, mode: 'echo' };
+    const res = await fetchImpl('https://api.line.me/v2/bot/message/reply', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ replyToken, messages: [{ type: 'text', text: text.slice(0, 5000) }] })
+    });
+    return res.ok ? { delivered: true, mode: 'line' } : { delivered: false, mode: 'line', error: `line HTTP ${res.status}` };
+  }
+  if (canonical.channel === 'twilio') {
+    const sid = String(env.TWILIO_ACCOUNT_SID || '');
+    const tok = String(env.TWILIO_AUTH_TOKEN || '');
+    const from = String(env.TWILIO_FROM_NUMBER || '');
+    if (!sid || !tok || !from) return { delivered: false, mode: 'echo' };
+    const form = new URLSearchParams({ From: from, To: canonical.peer.id, Body: text.slice(0, 1600) });
+    const res = await fetchImpl(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`, {
+      method: 'POST',
+      headers: { Authorization: `Basic ${btoa(`${sid}:${tok}`)}`, 'content-type': 'application/x-www-form-urlencoded' },
+      body: form.toString()
+    });
+    return res.ok ? { delivered: true, mode: 'twilio' } : { delivered: false, mode: 'twilio', error: `twilio HTTP ${res.status}` };
+  }
+  if (canonical.channel === 'teams' && env.TEAMS_INCOMING_WEBHOOK_URL) {
+    const wh = String(env.TEAMS_INCOMING_WEBHOOK_URL);
+    if (!/^https:\/\//i.test(wh)) return { delivered: false, mode: 'teams', error: 'invalid_teams_webhook_url' };
+    const res = await fetchImpl(wh, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) });
+    return res.ok ? { delivered: true, mode: 'teams' } : { delivered: false, mode: 'teams', error: `teams HTTP ${res.status}` };
+  }
+  if (canonical.channel === 'wechat' && env.WECHAT_WEBHOOK_URL) {
+    const wh = String(env.WECHAT_WEBHOOK_URL);
+    if (!/^https:\/\//i.test(wh)) return { delivered: false, mode: 'wechat', error: 'invalid_wechat_webhook_url' };
+    const res = await fetchImpl(wh, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ msgtype: 'text', text: { content: text } }) });
+    return res.ok ? { delivered: true, mode: 'wechat' } : { delivered: false, mode: 'wechat', error: `wechat HTTP ${res.status}` };
+  }
   return { delivered: false, mode: 'echo' };
 }
 
@@ -242,7 +566,13 @@ export async function handleChannelMessage({
   fetchImpl = globalThis.fetch,
   now = Date.now()
 }) {
-  if (!['telegram', 'discord', 'slack', 'webhook'].includes(channel)) return badRequest('Unsupported channel', 'unsupported_channel');
+  const SUPPORTED_POST_CHANNELS = ['telegram', 'discord', 'slack', 'webhook', 'whatsapp', 'line', 'kakaotalk', 'wechat', 'twilio', 'teams'];
+  if (!SUPPORTED_POST_CHANNELS.includes(channel)) return badRequest('Unsupported channel', 'unsupported_channel');
+
+  const chOverride = store?.state?.overrides?.channels?.[channel];
+  if (chOverride && chOverride.enabled === false) {
+    return { status: 403, body: { ok: false, error: { message: `Channel "${channel}" is disabled in settings`, type: 'channel_disabled', code: 'channel_disabled' } } };
+  }
 
   if (channel === 'telegram') {
     const expected = String(env.TELEGRAM_WEBHOOK_SECRET || '');
@@ -250,8 +580,28 @@ export async function handleChannelMessage({
     if (!expected || !timingEqual(actual, expected)) return secretError();
   } else if (channel === 'slack') {
     if (!(await verifySlackSignature({ headers, rawBody, secret: String(env.SLACK_SIGNING_SECRET || '') }))) return secretError();
+  } else if (channel === 'whatsapp') {
+    if (!(await verifyMetaSignature({ headers, rawBody, secret: String(env.WHATSAPP_APP_SECRET || '') }))) return secretError();
+  } else if (channel === 'line') {
+    if (!(await verifyLineSignature({ headers, rawBody, secret: String(env.LINE_CHANNEL_SECRET || '') }))) return secretError();
   } else if (channel === 'discord') {
     const expected = String(env.DISCORD_CHANNEL_SECRET || '');
+    const actual = headers.get('x-channel-secret') || '';
+    if (!expected || !timingEqual(actual, expected)) return secretError();
+  } else if (channel === 'kakaotalk') {
+    const expected = String(env.KAKAO_CHANNEL_SECRET || '');
+    const actual = headers.get('x-channel-secret') || '';
+    if (!expected || !timingEqual(actual, expected)) return secretError();
+  } else if (channel === 'wechat') {
+    const expected = String(env.WECHAT_CHANNEL_SECRET || '');
+    const actual = headers.get('x-channel-secret') || '';
+    if (!expected || !timingEqual(actual, expected)) return secretError();
+  } else if (channel === 'twilio') {
+    const expected = String(env.TWILIO_CHANNEL_SECRET || '');
+    const actual = headers.get('x-channel-secret') || '';
+    if (!expected || !timingEqual(actual, expected)) return secretError();
+  } else if (channel === 'teams') {
+    const expected = String(env.TEAMS_WEBHOOK_SECRET || '');
     const actual = headers.get('x-channel-secret') || '';
     if (!expected || !timingEqual(actual, expected)) return secretError();
   } else if (channel === 'webhook') {
@@ -285,7 +635,7 @@ export async function handleChannelMessage({
     ...prior,
     { role: 'user', content: canonical.message.text }
   ];
-  const model = String(env.AGENT_DEFAULT_MODEL || 'auto');
+  const model = String(chOverride?.defaultModel || env.AGENT_DEFAULT_MODEL || 'auto');
   // Unattended channels strictly default to read-only safe execution (never exposing unattended mutations).
   const result = await runAgentRuntime({
     env,
@@ -306,6 +656,14 @@ export async function handleChannelMessage({
   const updated = [...messages, { role: 'assistant', content: reply }].slice(-30);
   await saveSession(store, canonical, updated);
   const delivery = await deliver(env, canonical, reply, fetchImpl);
+  if (channel === 'kakaotalk') {
+    return ok({
+      version: '2.0',
+      template: { outputs: [{ simpleText: { text: truncate(reply, 1000) } }] },
+      channel,
+      reply
+    });
+  }
   return ok({
     channel,
     peer: canonical.peer.id,

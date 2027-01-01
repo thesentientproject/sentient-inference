@@ -27,6 +27,7 @@ import {
 } from './http.js';
 import { routeChat } from './router.js';
 import { AGENT_SYSTEM_PROMPT, READ_ONLY_AGENT_SYSTEM_PROMPT } from './agent.js';
+import { runSearchWithFailover } from './websearch.js';
 import {
   callRemoteMcpTool,
   compileSkillSystemPrompt,
@@ -909,6 +910,8 @@ async function executeResolvedTool({
   runtime,
   policy,
   env,
+  store = null,
+  fetchImpl = null,
   signal
 }) {
   if (!toolNames.has(name)) {
@@ -923,10 +926,21 @@ async function executeResolvedTool({
       return { ok: false, error: err?.message || String(err) };
     }
   }
+  const hasKeyedSearch = Boolean(
+    store?.state?.overrides?.search?.keys && Object.values(store.state.overrides.search.keys).some(Boolean)
+  ) || Boolean(
+    env?.EXA_API_KEY || env?.FIRECRAWL_API_KEY || env?.TAVILY_API_KEY || env?.BRAVE_API_KEY || env?.SERPER_API_KEY || env?.SEARXNG_URL || store?.state?.overrides?.search?.searxngUrl
+  );
   const result = await runToolCall(runtime, name, args || {}, {
     maxOutput: policy.maxToolOutputChars,
     fetchTimeoutMs: policy.fetchTimeoutMs,
-    signal
+    signal,
+    ...(hasKeyedSearch ? {
+      searchRunner: (q, opts) => runSearchWithFailover(q, {
+        env, store, maxResults: opts?.maxResults || 5,
+        fetchImpl: fetchImpl || globalThis.fetch, signal: opts?.signal || signal
+      })
+    } : {})
   });
   return result.ok
     ? { ok: true, output: truncateText(result.output, policy.maxToolOutputChars) }
@@ -1183,6 +1197,8 @@ async function continueAgentLoop({
           runtime,
           policy,
           env,
+          store,
+          fetchImpl: boundedFetch,
           signal
         });
       }
@@ -1748,6 +1764,8 @@ export async function approveAgentRun({
           runtime: resolved.runtime,
           policy: resolved.policy,
           env,
+          store,
+          fetchImpl: boundedFetch,
           signal
         });
       } catch (err) {
