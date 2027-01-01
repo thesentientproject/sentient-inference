@@ -1653,7 +1653,7 @@ async function handleRequest(request, env, url, path, method) {
     const body = await readJson(request);
     if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
     const oaiBody = compatResponsesToOpenAIRequest(body);
-    const respKv = store?.memoryKv || env?.GATEWAY_KV || null;
+    const respKv = env?.GATEWAY_KV || store?.memoryKv || null;
     if (body.previous_response_id && respKv?.get) {
       try {
         const priorRaw = await respKv.get(`compat:resp:${String(body.previous_response_id).slice(0, 80)}`);
