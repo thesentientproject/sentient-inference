@@ -38,7 +38,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Verified
-import androidx.compose.material.icons.filled.Wrench
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -254,7 +254,7 @@ fun ChatScreen(
                             label = { Text(if (vm.agentic) "Agent on" else "Agent off", maxLines = 1) },
                             leadingIcon = {
                                 Icon(
-                                    Icons.Filled.Wrench,
+                                    Icons.Filled.Build,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -585,7 +585,7 @@ private fun MessageBubble(
                     Spacer(Modifier.height(6.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Filled.Wrench,
+                            imageVector = Icons.Filled.Build,
                             contentDescription = null,
                             modifier = Modifier.size(12.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
