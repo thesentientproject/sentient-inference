@@ -54,11 +54,11 @@ export const CHANNEL_CATALOG = [
     category: 'community',
     supportedOnWorkers: true,
     webhookPath: '/v1/channels/discord',
-    secretEnv: 'DISCORD_CHANNEL_SECRET',
+    secretEnv: 'DISCORD_PUBLIC_KEY',
     tokenEnv: 'DISCORD_WEBHOOK_URL',
-    extraEnv: ['DISCORD_APPLICATION_ID'],
+    extraEnv: ['DISCORD_APPLICATION_ID', 'DISCORD_CHANNEL_SECRET'],
     docsUrl: 'https://discord.com/developers/docs/interactions/receiving-and-responding',
-    steps: 'Set DISCORD_CHANNEL_SECRET and either DISCORD_APPLICATION_ID (interaction followups) or DISCORD_WEBHOOK_URL (channel webhook replies).'
+    steps: 'Set DISCORD_PUBLIC_KEY for native Ed25519 verification (X-Signature-Ed25519 + X-Signature-Timestamp), or DISCORD_CHANNEL_SECRET for relay bots. Set DISCORD_APPLICATION_ID or DISCORD_WEBHOOK_URL for outbound replies.'
   },
   {
     id: 'slack',
@@ -122,11 +122,11 @@ export const CHANNEL_CATALOG = [
     category: 'sms',
     supportedOnWorkers: true,
     webhookPath: '/v1/channels/twilio',
-    secretEnv: 'TWILIO_CHANNEL_SECRET',
-    tokenEnv: 'TWILIO_AUTH_TOKEN',
-    extraEnv: ['TWILIO_ACCOUNT_SID', 'TWILIO_FROM_NUMBER'],
-    docsUrl: 'https://www.twilio.com/docs/messaging/api',
-    steps: 'Forward Twilio incoming JSON webhooks with x-channel-secret matching TWILIO_CHANNEL_SECRET; set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN & TWILIO_FROM_NUMBER for SMS replies.'
+    secretEnv: 'TWILIO_AUTH_TOKEN',
+    tokenEnv: 'TWILIO_FROM_NUMBER',
+    extraEnv: ['TWILIO_ACCOUNT_SID', 'TWILIO_CHANNEL_SECRET'],
+    docsUrl: 'https://www.twilio.com/docs/usage/webhooks/webhooks-security',
+    steps: 'Point Twilio incoming webhook (form-urlencoded or JSON) to /v1/channels/twilio. Verified natively via X-Twilio-Signature (HMAC-SHA1 with TWILIO_AUTH_TOKEN), or via x-channel-secret with TWILIO_CHANNEL_SECRET.'
   },
   {
     id: 'teams',
@@ -134,10 +134,11 @@ export const CHANNEL_CATALOG = [
     category: 'workspace',
     supportedOnWorkers: true,
     webhookPath: '/v1/channels/teams',
-    secretEnv: 'TEAMS_WEBHOOK_SECRET',
+    secretEnv: 'TEAMS_SECURITY_TOKEN',
     tokenEnv: 'TEAMS_INCOMING_WEBHOOK_URL',
-    docsUrl: 'https://learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/',
-    steps: 'Point your Teams/Mattermost outgoing webhook to /v1/channels/teams with x-channel-secret matching TEAMS_WEBHOOK_SECRET; replies return JSON text and optionally post to TEAMS_INCOMING_WEBHOOK_URL.'
+    extraEnv: ['TEAMS_WEBHOOK_SECRET'],
+    docsUrl: 'https://learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/how-to/add-outgoing-webhook',
+    steps: 'Set TEAMS_SECURITY_TOKEN (Base64 from Teams) for native Authorization: HMAC verification (HMAC-SHA256), or TEAMS_WEBHOOK_SECRET for relay webhooks. Replies return JSON text and optionally post to TEAMS_INCOMING_WEBHOOK_URL.'
   },
   {
     id: 'webhook',
@@ -205,7 +206,7 @@ async function verifySlackSignature({ headers, rawBody, secret }) {
   if (!timestamp || !signature) return false;
   const age = Math.abs(Date.now() / 1000 - Number(timestamp));
   if (!Number.isFinite(age) || age > 300) return false;
-  const mac = await hmacSha256Bytes(secret, `${timestamp}:${rawBody}`);
+  const mac = await hmacSha256Bytes(secret, `v0:${timestamp}:${rawBody}`);
   const expected = 'v0=' + [...mac].map(b => b.toString(16).padStart(2, '0')).join('');
   return timingEqual(expected, signature);
 }
@@ -219,14 +220,101 @@ async function verifyMetaSignature({ headers, rawBody, secret }) {
   return timingEqual(expected, sig);
 }
 
+function chHexToBytes(hex) {
+  const clean = String(hex || '').trim();
+  if (!clean || clean.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(clean)) return null;
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+function chBytesToBase64(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function chBase64ToBytes(b64) {
+  try {
+    const bin = atob(String(b64 || '').trim());
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+async function verifyDiscordEd25519({ headers, rawBody, publicKeyHex }) {
+  const sigHex = headers.get('x-signature-ed25519') || '';
+  const ts = headers.get('x-signature-timestamp') || '';
+  if (!publicKeyHex || !sigHex || !ts) return false;
+  const pubBytes = chHexToBytes(publicKeyHex);
+  const sigBytes = chHexToBytes(sigHex);
+  if (!pubBytes || pubBytes.length !== 32 || !sigBytes || sigBytes.length !== 64) return false;
+  try {
+    const key = await crypto.subtle.importKey('raw', pubBytes, { name: 'Ed25519' }, false, ['verify']);
+    const msg = new TextEncoder().encode(ts + rawBody);
+    return await crypto.subtle.verify({ name: 'Ed25519' }, key, sigBytes, msg);
+  } catch {
+    return false;
+  }
+}
+
+async function verifyTwilioSignature({ headers, requestUrl, formParams, rawBody, authToken }) {
+  const sig = headers.get('x-twilio-signature') || '';
+  if (!authToken || !sig || !requestUrl) return false;
+  let dataStr = String(requestUrl);
+  if (formParams && typeof formParams === 'object') {
+    const keys = Object.keys(formParams).sort();
+    for (const k of keys) {
+      dataStr += k + String(formParams[k] ?? '');
+    }
+  } else if (rawBody) {
+    // Official Twilio JSON webhook verification checks bodySHA256 query parameter.
+    try {
+      const u = new URL(requestUrl);
+      const expectedHash = (u.searchParams.get('bodySHA256') || '').toLowerCase();
+      if (!expectedHash) return false;
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(rawBody)));
+      const actualHash = [...digest].map(b => b.toString(16).padStart(2, '0')).join('');
+      if (!timingEqual(actualHash, expectedHash)) return false;
+    } catch {
+      return false;
+    }
+  }
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(authToken),
+    { name: 'HMAC', hash: 'SHA-1' },
+    false,
+    ['sign']
+  );
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(dataStr)));
+  return timingEqual(chBytesToBase64(mac), sig);
+}
+
+async function verifyTeamsHmac({ headers, rawBody, securityTokenB64 }) {
+  const authHeader = headers.get('authorization') || '';
+  if (!securityTokenB64 || !/^HMAC\s+/i.test(authHeader)) return false;
+  const provided = authHeader.replace(/^HMAC\s+/i, '').trim();
+  const keyBytes = chBase64ToBytes(securityTokenB64);
+  if (!keyBytes || !provided) return false;
+  try {
+    const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(rawBody)));
+    return timingEqual(chBytesToBase64(mac), provided);
+  } catch {
+    return false;
+  }
+}
+
 async function verifyLineSignature({ headers, rawBody, secret }) {
   if (!secret) return false;
   const sig = headers.get('x-line-signature') || '';
   if (!sig) return false;
   const mac = await hmacSha256Bytes(secret, rawBody);
-  let bin = '';
-  for (let i = 0; i < mac.length; i++) bin += String.fromCharCode(mac[i]);
-  return timingEqual(btoa(bin), sig);
+  return timingEqual(chBytesToBase64(mac), sig);
 }
 
 function telegramText(payload) {
@@ -492,7 +580,8 @@ async function deliver(env, canonical, reply, fetchImpl) {
     const token = String(env.WHATSAPP_ACCESS_TOKEN || '');
     const phoneId = String(env.WHATSAPP_PHONE_NUMBER_ID || '');
     if (!token || !phoneId) return { delivered: false, mode: 'echo' };
-    const res = await fetchImpl(`https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}/messages`, {
+    const graphVer = /^v\d+\.\d+$/.test(String(env.WHATSAPP_GRAPH_VERSION || '')) ? String(env.WHATSAPP_GRAPH_VERSION) : 'v27.0';
+    const res = await fetchImpl(`https://graph.facebook.com/${graphVer}/${encodeURIComponent(phoneId)}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: JSON.stringify({ messaging_product: 'whatsapp', to: canonical.peer.id, text: { body: text } })
@@ -563,6 +652,8 @@ export async function handleChannelMessage({
   payload,
   headers = new Headers(),
   rawBody = '',
+  requestUrl = '',
+  formParams = null,
   env,
   store,
   fetchImpl = globalThis.fetch,
@@ -587,9 +678,11 @@ export async function handleChannelMessage({
   } else if (channel === 'line') {
     if (!(await verifyLineSignature({ headers, rawBody, secret: String(env.LINE_CHANNEL_SECRET || '') }))) return secretError();
   } else if (channel === 'discord') {
-    const expected = String(env.DISCORD_CHANNEL_SECRET || '');
-    const actual = headers.get('x-channel-secret') || '';
-    if (!expected || !timingEqual(actual, expected)) return secretError();
+    const pubKey = String(env.DISCORD_PUBLIC_KEY || '');
+    const relaySecret = String(env.DISCORD_CHANNEL_SECRET || '');
+    const edOk = pubKey && await verifyDiscordEd25519({ headers, rawBody, publicKeyHex: pubKey });
+    const relayOk = relaySecret && timingEqual(headers.get('x-channel-secret') || '', relaySecret);
+    if (!edOk && !relayOk) return secretError();
   } else if (channel === 'kakaotalk') {
     const expected = String(env.KAKAO_CHANNEL_SECRET || '');
     const actual = headers.get('x-channel-secret') || '';
@@ -599,13 +692,17 @@ export async function handleChannelMessage({
     const actual = headers.get('x-channel-secret') || '';
     if (!expected || !timingEqual(actual, expected)) return secretError();
   } else if (channel === 'twilio') {
-    const expected = String(env.TWILIO_CHANNEL_SECRET || '');
-    const actual = headers.get('x-channel-secret') || '';
-    if (!expected || !timingEqual(actual, expected)) return secretError();
+    const authToken = String(env.TWILIO_AUTH_TOKEN || '');
+    const relaySecret = String(env.TWILIO_CHANNEL_SECRET || '');
+    const sigOk = authToken && await verifyTwilioSignature({ headers, requestUrl, formParams, rawBody, authToken });
+    const relayOk = relaySecret && timingEqual(headers.get('x-channel-secret') || '', relaySecret);
+    if (!sigOk && !relayOk) return secretError();
   } else if (channel === 'teams') {
-    const expected = String(env.TEAMS_WEBHOOK_SECRET || '');
-    const actual = headers.get('x-channel-secret') || '';
-    if (!expected || !timingEqual(actual, expected)) return secretError();
+    const secToken = String(env.TEAMS_SECURITY_TOKEN || '');
+    const relaySecret = String(env.TEAMS_WEBHOOK_SECRET || '');
+    const hmacOk = secToken && await verifyTeamsHmac({ headers, rawBody, securityTokenB64: secToken });
+    const relayOk = relaySecret && timingEqual(headers.get('x-channel-secret') || '', relaySecret);
+    if (!hmacOk && !relayOk) return secretError();
   } else if (channel === 'webhook') {
     const expected = String(env.WEBHOOK_CHANNEL_SECRET || '');
     const actual = headers.get('x-channel-secret') || '';
@@ -675,7 +772,13 @@ export async function handleChannelMessage({
       reply
     });
   }
+  const nativeEnvelope = channel === 'discord'
+    ? { type: 4, data: { content: truncate(reply, 2000) } }
+    : channel === 'teams'
+      ? { type: 'message', text: truncate(reply) }
+      : {};
   return ok({
+    ...nativeEnvelope,
     channel,
     peer: canonical.peer.id,
     reply,

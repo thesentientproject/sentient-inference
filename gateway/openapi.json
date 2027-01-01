@@ -2250,10 +2250,25 @@
         }
       }
     },
+    "/v1/channels/whatsapp": {
+      "get": {
+        "summary": "WhatsApp Cloud API webhook verification handshake",
+        "description": "Responds to Meta's GET verification request when hub.mode=subscribe and hub.verify_token matches WHATSAPP_VERIFY_TOKEN, echoing raw hub.challenge.",
+        "parameters": [
+          { "name": "hub.mode", "in": "query", "schema": { "type": "string" } },
+          { "name": "hub.verify_token", "in": "query", "schema": { "type": "string" } },
+          { "name": "hub.challenge", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Plain-text hub.challenge echo" },
+          "401": { "description": "Invalid verify token" }
+        }
+      }
+    },
     "/v1/channels/{channel}": {
       "post": {
         "summary": "Inbound channel message for the agent",
-        "description": "Verifies the channel webhook secret, normalizes the payload, runs the same agent loop as /v1/agent (tools, failover, quota), then delivers the reply through the platform API when its bot token is configured; otherwise the JSON response contains the reply. Telegram: x-telegram-bot-api-secret-token. Slack: x-slack-request-timestamp + x-slack-signature (HMAC-SHA256). Discord/generic: x-channel-secret. Sessions are per channel+peer.",
+        "description": "Verifies each platform's latest official webhook signature, normalizes the payload, runs the read-only agent loop, and delivers the reply. Telegram: x-telegram-bot-api-secret-token. Slack: x-slack-request-timestamp + x-slack-signature (HMAC-SHA256 over v0:{timestamp}:{rawBody}) + url_verification echo. Discord: Ed25519 (X-Signature-Ed25519 + X-Signature-Timestamp with DISCORD_PUBLIC_KEY; type 1 PING -> PONG, type 2 -> type 4 reply) or DISCORD_CHANNEL_SECRET relay. WhatsApp: X-Hub-Signature-256 (Graph API v27.0 outbound). LINE: x-line-signature (Base64 HMAC-SHA256). Twilio: X-Twilio-Signature (HMAC-SHA1 Base64 over form-urlencoded params or JSON bodySHA256) or TWILIO_CHANNEL_SECRET relay. Teams: Authorization: HMAC <Base64 HMAC-SHA256> with Base64-decoded TEAMS_SECURITY_TOKEN (returns type:\"message\") or TEAMS_WEBHOOK_SECRET relay. KakaoTalk/WeChat/Webhook: x-channel-secret. Sessions are per channel+peer.",
         "parameters": [
           {
             "name": "channel",
@@ -2265,6 +2280,12 @@
                 "telegram",
                 "discord",
                 "slack",
+                "whatsapp",
+                "line",
+                "kakaotalk",
+                "wechat",
+                "twilio",
+                "teams",
                 "webhook"
               ]
             }
@@ -2276,6 +2297,12 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ChannelPayload"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": { "type": "string" }
               }
             }
           }

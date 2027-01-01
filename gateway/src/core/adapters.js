@@ -800,6 +800,13 @@ export function buildProviderRequest(provider, key, { body, modelId, stream }) {
   const payload = sanitizeOpenAIRequestPayload(body, modelId, stream);
   // Cohere's OpenAI-compatibility layer rejects stream_options on strict validation.
   if (provider.id === 'cohere') delete payload.stream_options;
+  // Groq documents 400 errors for logprobs, logit_bias, top_logprobs, and n != 1.
+  if (provider.id === 'groq') {
+    delete payload.logprobs;
+    delete payload.logit_bias;
+    delete payload.top_logprobs;
+    if (payload.n !== undefined && payload.n !== 1) payload.n = 1;
+  }
   return {
     url: `${base}/chat/completions`,
     headers,

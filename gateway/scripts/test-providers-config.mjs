@@ -133,7 +133,7 @@ await test('Slack url_verification handshake and Discord type 1 PING return offi
   const ts = String(Math.floor(Date.now() / 1000));
   const slackBody = JSON.stringify({ type: 'url_verification', challenge: 'chk_abc123' });
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode('sl_sec'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${ts}:${slackBody}`)));
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`v0:${ts}:${slackBody}`)));
   const sig = 'v0=' + [...mac].map(b => b.toString(16).padStart(2, '0')).join('');
   const sRes = await handleChannelMessage({
     channel: 'slack',

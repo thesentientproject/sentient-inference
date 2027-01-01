@@ -118,7 +118,7 @@ check('telegram delivers through Bot API when configured', delivered.status === 
 
 const slackRaw = JSON.stringify({ type: 'event_callback', event: { type: 'message', channel: 'C1', user: 'U1', text: 'hello slack', ts: '1700000001.000100' } });
 const slackTs = String(Math.floor(Date.now() / 1000));
-const slackSig = () => 'v0=' + crypto.createHmac('sha256', SLACK_SECRET).update(`${slackTs}:${slackRaw}`).digest('hex');
+const slackSig = () => 'v0=' + crypto.createHmac('sha256', SLACK_SECRET).update(`v0:${slackTs}:${slackRaw}`).digest('hex');
 const slackEnv = envFor({ SLACK_SIGNING_SECRET: SLACK_SECRET });
 
 const slackBad = await channel('slack', JSON.parse(slackRaw), new Headers({ 'x-slack-request-timestamp': slackTs, 'x-slack-signature': 'v0=deadbeef' }), slackEnv, slackRaw);

@@ -1232,6 +1232,7 @@ async function handleAdmin(request, env, store, url, path, method) {
       '- On Cloudflare Workers, SEARXNG_URL and custom provider base URLs require https:// (http:// only works locally or with ALLOW_INSECURE_CUSTOM=1).',
       '- Web search failover runs automatically in default priority order: exa -> firecrawl -> tavily -> brave -> serper -> searxng -> duckduckgo -> wikipedia (skipping disabled or unconfigured providers).',
       '- Signal requires a local signal-cli daemon (self-hosted Node/Docker only, not Cloudflare Workers). Custom HTTP/SOCKS5 proxies and local Cloudflare WARP (socks5://127.0.0.1:40000) are self-hosted only (not Cloudflare Workers).',
+      '- Native channel webhook signatures verified per latest official docs: Slack v0:{timestamp}:{rawBody} HMAC-SHA256 + url_verification, Discord Ed25519 (DISCORD_PUBLIC_KEY, type 1 PING / type 4 reply), Twilio X-Twilio-Signature HMAC-SHA1 (TWILIO_AUTH_TOKEN, form-urlencoded or JSON bodySHA256), Teams Authorization: HMAC (TEAMS_SECURITY_TOKEN, Base64-decoded HMAC-SHA256, type:"message" reply), LINE x-line-signature Base64 HMAC-SHA256, WhatsApp X-Hub-Signature-256 + Graph API v27.0 (WHATSAPP_GRAPH_VERSION override).',
       '- Automated IP rotation for quota evasion is NOT supported; use key stacking and multi-provider failover.',
       '- Unattended channels run read-only for safety.',
       `LIVE GATEWAY STATE: mode=${ov.mode}, version=${ov.version}, baseUrl=${ov.baseUrl}, providers=${ov.providers.enabled}/${ov.providers.total}, visibleModels=${ov.models.visible} (${ov.models.visibleFree} free, ${ov.models.visiblePaid} paid), activeKeys=${ov.keyStates.active}/${ov.keyStates.total}, paidEnabled=${ov.routing.enablePaid}, autoFallback=${ov.routing.autoFallback}.`,
@@ -1786,14 +1787,23 @@ async function handleRequest(request, env, url, path, method) {
   if (method === 'POST' && path.startsWith('/v1/channels/')) {
     const channel = decodeURIComponent(path.slice('/v1/channels/'.length));
     const raw = await request.text();
+    const ct = (request.headers.get('content-type') || '').toLowerCase();
     let body;
-    try { body = JSON.parse(raw); } catch { return errorResponse(400, 'Invalid JSON body', 'bad_request'); }
-    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    let formParams = null;
+    if (ct.includes('application/x-www-form-urlencoded')) {
+      formParams = Object.fromEntries(new URLSearchParams(raw).entries());
+      body = formParams;
+    } else {
+      try { body = JSON.parse(raw); } catch { return errorResponse(400, 'Invalid JSON body', 'bad_request'); }
+    }
+    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid request body', 'bad_request');
     const result = await handleChannelMessage({
       channel,
       payload: body,
       headers: request.headers,
       rawBody: raw,
+      requestUrl: url.toString(),
+      formParams,
       env,
       store,
       fetchImpl: fetch,
