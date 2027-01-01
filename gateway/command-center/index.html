@@ -1030,6 +1030,34 @@
     word-break: break-word;
   }
   .msg-bubble .code-block code { padding: 0; background: none; color: #dbeafe; }
+  /* Accessible glassmorphic confirm dialog */
+  dialog.confirm-dialog {
+    padding: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: 16px;
+    background: rgba(11, 16, 28, 0.94);
+    color: var(--text);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    width: min(92vw, 400px);
+    max-width: 92vw;
+  }
+  dialog.confirm-dialog::backdrop {
+    background: rgba(3, 6, 14, 0.68);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+  }
+  .confirm-dialog-body { padding: 20px 20px 14px; }
+  .confirm-dialog-title { margin: 0 0 8px; font-size: 16px; font-weight: 680; letter-spacing: -0.01em; }
+  .confirm-dialog-msg { margin: 0; color: var(--text-soft); font-size: 13.5px; line-height: 1.5; }
+  .confirm-dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 12px 20px 16px;
+    border-top: 1px solid var(--border);
+  }
   .composer-dock {
     flex: none;
     width: 100%;
@@ -1198,6 +1226,17 @@
 
 <div id="notice" class="notice hidden" role="status" aria-live="polite"></div>
 
+<dialog id="confirm-dialog" class="confirm-dialog" aria-modal="true" aria-labelledby="confirm-dialog-title">
+  <div class="confirm-dialog-body">
+    <h3 id="confirm-dialog-title" class="confirm-dialog-title">Confirm action</h3>
+    <p id="confirm-dialog-msg" class="confirm-dialog-msg"></p>
+  </div>
+  <div class="confirm-dialog-actions">
+    <button type="button" class="btn secondary small" id="confirm-dialog-cancel">Cancel</button>
+    <button type="button" class="btn danger small" id="confirm-dialog-ok">Confirm</button>
+  </div>
+</dialog>
+
 <script>
 (() => {
   const TOKEN_KEY = 'sentient_cc_token';
@@ -1261,6 +1300,38 @@
 
   const $ = sel => document.querySelector(sel);
   const content = () => $('#content');
+
+  function uiConfirm(message, { title = 'Confirm action', confirmText = 'Confirm' } = {}) {
+    return new Promise(resolve => {
+      const dlg = $('#confirm-dialog');
+      if (!dlg || typeof dlg.showModal !== 'function') {
+        resolve(typeof window.confirm === 'function' ? window.confirm(message) : true);
+        return;
+      }
+      $('#confirm-dialog-title').textContent = title;
+      $('#confirm-dialog-msg').textContent = message;
+      const okBtn = $('#confirm-dialog-ok');
+      const cancelBtn = $('#confirm-dialog-cancel');
+      okBtn.textContent = confirmText;
+      const done = (val) => {
+        okBtn.removeEventListener('click', onOk);
+        cancelBtn.removeEventListener('click', onCancel);
+        dlg.removeEventListener('cancel', onCancel);
+        dlg.removeEventListener('click', onBackdrop);
+        if (dlg.open) dlg.close();
+        resolve(val);
+      };
+      const onOk = () => done(true);
+      const onCancel = (ev) => { if (ev) ev.preventDefault(); done(false); };
+      const onBackdrop = (ev) => { if (ev.target === dlg) done(false); };
+      okBtn.addEventListener('click', onOk);
+      cancelBtn.addEventListener('click', onCancel);
+      dlg.addEventListener('cancel', onCancel);
+      dlg.addEventListener('click', onBackdrop);
+      dlg.showModal();
+      cancelBtn.focus();
+    });
+  }
 
   function esc(value) {
     return String(value ?? '').replace(/[&<>"']/g, ch => ({
@@ -2923,7 +2994,7 @@
     }
     if (action === 'clear-keys') {
       const box = el.closest('[data-key-group]');
-      if (!confirm(`Clear override keys for ${box.dataset.provider} · ${box.dataset.group}?`)) return;
+      if (!(await uiConfirm(`Clear override keys for ${box.dataset.provider} · ${box.dataset.group}?`, { title: 'Clear override keys', confirmText: 'Clear Keys' }))) return;
       await api(`/v1/admin/keys/${encodeURIComponent(box.dataset.provider)}/${encodeURIComponent(box.dataset.group)}`, { method: 'DELETE' });
       notice('Override keys cleared');
       await loaders.keys();
@@ -3027,7 +3098,7 @@
       return;
     }
     if (action === 'egress-clear') {
-      if (!confirm('Clear the saved outbound proxy URL and revert to direct connections?')) return;
+      if (!(await uiConfirm('Clear the saved outbound proxy URL and revert to direct connections?', { title: 'Clear outbound proxy', confirmText: 'Clear Proxy' }))) return;
       await api('/v1/admin/egress', { method: 'PUT', body: { enabled: false, proxyUrl: '' } });
       notice('Saved proxy cleared — direct egress active');
       await loaders.settings();
@@ -3050,21 +3121,21 @@
     if (action === 'revoke-device') {
       const devId = el.dataset.deviceId;
       const wsId = el.dataset.workspaceId || 'default';
-      if (!confirm(`Revoke device ${devId} and invalidate its scoped token?`)) return;
+      if (!(await uiConfirm(`Revoke device ${devId} and invalidate its scoped token?`, { title: 'Revoke device', confirmText: 'Revoke' }))) return;
       await api(`/v1/devices/${encodeURIComponent(devId)}/revoke`, { method: 'POST', body: { workspace_id: wsId } });
       notice('Device and scoped token revoked');
       await loaders.settings();
       return;
     }
     if (action === 'reset-state') {
-      if (!confirm('Reset all key/group cooldowns and runtime usage counters?')) return;
+      if (!(await uiConfirm('Reset all key/group cooldowns and runtime usage counters?', { title: 'Reset cooldowns', confirmText: 'Reset' }))) return;
       await api('/v1/admin/reset-state', { method: 'POST', body: {} });
       notice('Runtime cooldown state reset');
       await selectTab(store.tab);
       return;
     }
     if (action === 'reset-overrides') {
-      if (!confirm('Reset all dashboard overrides, custom endpoints, catalog tweaks, and KV key overrides back to seed/env defaults?')) return;
+      if (!(await uiConfirm('Reset all dashboard overrides, custom endpoints, catalog tweaks, and KV key overrides back to seed/env defaults?', { title: 'Factory reset overrides', confirmText: 'Reset All' }))) return;
       await api('/v1/admin/reset-overrides', { method: 'POST', body: {} });
       notice('Overrides reset to defaults');
       await selectTab(store.tab);

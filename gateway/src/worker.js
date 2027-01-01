@@ -41,7 +41,7 @@ import {
 } from './store/d1.js';
 import { buildEgressView, parseProxyUrl, resolveEgressSettings } from './core/egress-policy.js';
 import { buildChannelsView, handleChannelMessage } from './core/channels.js';
-import { buildSearchConfigView, runSearchWithFailover, resolveSearchConfig } from './core/websearch.js';
+import { SEARCH_PROVIDER_REGISTRY, buildSearchConfigView, runSearchWithFailover, resolveSearchConfig } from './core/websearch.js';
 import { checkForUpdate } from './core/update-check.js';
 import { availableKeys, getGroupRuntime, groupQuotaRemaining, keySummary, resetRuntimeState } from './core/keys.js';
 import { clearGroupKeys, isLocalMode, saveEnvSecret, saveGroupKeys, clearEnvSecret } from './core/keystore.js';
@@ -68,7 +68,9 @@ function htmlResponse(request, env) {
     headers: baseHeaders({
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
-      'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'"
+      'X-Frame-Options': 'DENY',
+      'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+      'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
     })
   });
 }
@@ -619,6 +621,9 @@ async function handleAdmin(request, env, store, url, path, method) {
     const filterProvider = body.provider ? String(body.provider).trim().toLowerCase() : null;
     const filterGroup = body.group ? String(body.group).trim() : null;
     const filterFp = body.fingerprint ? String(body.fingerprint).trim() : null;
+    if (filterProvider && !config.providers.some(p => p.id.toLowerCase() === filterProvider)) {
+      return errorResponse(400, `Unknown provider: ${filterProvider}`, 'invalid_provider');
+    }
     if (!store.state.keyMeta) store.state.keyMeta = {};
 
     const results = [];
@@ -976,12 +981,19 @@ async function handleAdmin(request, env, store, url, path, method) {
     if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
     const prev = store.state.overrides.search || {};
     const next = { ...prev };
+    const knownSearchIds = new Set(SEARCH_PROVIDER_REGISTRY.map(p => p.id));
     if (body.enabled !== undefined) next.enabled = Boolean(body.enabled);
     if (Array.isArray(body.priority)) {
-      next.priority = [...new Set(body.priority.map(s => String(s || '').trim().toLowerCase()).filter(Boolean))];
+      const cleaned = [...new Set(body.priority.map(s => String(s || '').trim().toLowerCase()).filter(Boolean))];
+      const bad = cleaned.find(id => !knownSearchIds.has(id));
+      if (bad) return errorResponse(400, `Unknown search provider: ${bad}`, 'invalid_search_provider');
+      next.priority = cleaned;
     }
     if (Array.isArray(body.disabledProviders)) {
-      next.disabledProviders = [...new Set(body.disabledProviders.map(s => String(s || '').trim().toLowerCase()).filter(Boolean))];
+      const cleaned = [...new Set(body.disabledProviders.map(s => String(s || '').trim().toLowerCase()).filter(Boolean))];
+      const bad = cleaned.find(id => !knownSearchIds.has(id));
+      if (bad) return errorResponse(400, `Unknown search provider: ${bad}`, 'invalid_search_provider');
+      next.disabledProviders = cleaned;
     }
     if (body.fetchExtractor !== undefined) {
       if (!['native', 'firecrawl', 'jina'].includes(body.fetchExtractor)) {
@@ -1014,6 +1026,9 @@ async function handleAdmin(request, env, store, url, path, method) {
     const body = await readJson(request) || {};
     const query = String(body.query || 'Sentient Inference').trim();
     const provider = body.provider ? String(body.provider).trim().toLowerCase() : null;
+    if (provider && !SEARCH_PROVIDER_REGISTRY.some(p => p.id === provider)) {
+      return errorResponse(400, `Unknown search provider: ${provider}`, 'invalid_search_provider');
+    }
     const res = await runSearchWithFailover(query, {
       env,
       store,
