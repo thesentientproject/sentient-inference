@@ -228,10 +228,14 @@ async function fetchWithTimeout(fetchImpl, url, init, timeoutMs) {
   }
 }
 
-async function attemptCandidate(candidate, { env, store, body, clientFormat, fetchImpl, now, attempts, maxAttempts }) {
+async function attemptCandidate(candidate, { env, store, body, clientFormat, fetchImpl, now, attempts, maxAttempts, allowedGroups = null }) {
   const provider = candidate.provider;
+  const allowSet = Array.isArray(allowedGroups) && allowedGroups.length > 0
+    ? new Set(allowedGroups.map(g => String(g).trim().toLowerCase()).filter(Boolean))
+    : null;
   const groupList = provider.groups
     .filter(g => groupAllowsTier(g, candidate.model.tier))
+    .filter(g => !allowSet || allowSet.has(String(g.name || '').toLowerCase()) || allowSet.has(String(g.id || '').toLowerCase()))
     .sort((a, b) => {
       const ar = groupQuotaRemaining(a, store, now);
       const br = groupQuotaRemaining(b, store, now);
@@ -366,7 +370,8 @@ export async function routeChat({
   fetchImpl = fetch,
   now = Date.now(),
   allowFallback = true,
-  agentTrace = false
+  agentTrace = false,
+  allowedGroups = null
 }) {
   const { entries, config } = buildCatalogEntries(env, store, { now });
   const requestedModel = String(body?.model || '').trim();
@@ -398,7 +403,7 @@ export async function routeChat({
     if (!provider) continue;
     const result = await attemptCandidate(
       { provider, model: entry.model },
-      { env, store, body, clientFormat, fetchImpl, now, attempts, maxAttempts }
+      { env, store, body, clientFormat, fetchImpl, now, attempts, maxAttempts, allowedGroups }
     );
     if (result?.response) {
       if (!agentTrace) return result.response;
@@ -430,7 +435,8 @@ export async function routeChat({
         fetchImpl,
         now,
         allowFallback: false,
-        agentTrace
+        agentTrace,
+        allowedGroups
       });
       if (fallbackResponse.ok) {
         const headers = new Headers(fallbackResponse.headers);

@@ -1189,3 +1189,397 @@ export async function listEvalRuns(env, { suite = null, limit = 50 } = {}) {
     details: parseJsonSafe(row.detailsJson, {})
   }));
 }
+
+/* -------------------------------------------------------------------------- */
+/* Workspaces listing, pairing challenges, device tokens & artifact retention */
+/* -------------------------------------------------------------------------- */
+
+export const DEFAULT_ARTIFACT_RETENTION_DAYS = 7;
+export const DEFAULT_MAX_ARTIFACTS_PER_WORKSPACE = 500;
+
+function timingEqHash(a, b) {
+  const sa = String(a ?? '');
+  const sb = String(b ?? '');
+  if (!sa || !sb || sa.length !== sb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < sa.length; i++) {
+    diff |= sa.charCodeAt(i) ^ sb.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export async function listWorkspaces(env, { ownerUserId = null, limit = 100 } = {}) {
+  if (!hasD1(env)) return [];
+  const capped = Math.max(1, Math.min(200, Number(limit) || 100));
+  const where = ownerUserId ? 'WHERE owner_user_id = ?' : '';
+  const params = ownerUserId ? [String(ownerUserId), capped] : [capped];
+  const res = await prepareBound(
+    env.SOUL_DB,
+    `SELECT id, name, owner_user_id AS ownerUserId, default_stack_id AS defaultStackId,
+            retention_days AS retentionDays, created_at AS createdAt
+     FROM gw_workspaces ${where}
+     ORDER BY created_at DESC
+     LIMIT ?`,
+    params
+  ).all();
+  return res?.results || [];
+}
+
+export async function createPairingChallenge(env, challenge = {}) {
+  if (!hasD1(env)) return d1UnavailableError();
+  const {
+    id,
+    workspaceId,
+    codeHash,
+    role = 'member',
+    allowedGroupsJson = null,
+    rpmLimit = 60,
+    createdByUserId = null,
+    expiresAt,
+    createdAt = new Date().toISOString()
+  } = challenge;
+  if (!id || !workspaceId || !codeHash || !expiresAt) {
+    return validationError('invalid_challenge', 'id, workspaceId, codeHash, and expiresAt are required');
+  }
+  if (!VALID_ROLES.has(role)) {
+    return validationError('invalid_role', `Unsupported role: ${role}`);
+  }
+  await prepareBound(
+    env.SOUL_DB,
+    `INSERT INTO gw_pairing_challenges
+     (id, workspace_id, code_hash, role, allowed_groups_json, rpm_limit,
+      created_by_user_id, claimed_by_device_id, expires_at, claimed_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?)`,
+    [
+      String(id),
+      String(workspaceId),
+      String(codeHash),
+      String(role),
+      allowedGroupsJson ? String(allowedGroupsJson) : null,
+      Math.max(0, Number(rpmLimit) || 0),
+      createdByUserId ? String(createdByUserId) : null,
+      String(expiresAt),
+      String(createdAt)
+    ]
+  ).run();
+  return { ok: true, id: String(id), workspaceId: String(workspaceId) };
+}
+
+export async function claimPairingChallenge(env, { id, codeHash, deviceId, nowIso = new Date().toISOString() } = {}) {
+  if (!hasD1(env)) return d1UnavailableError();
+  const row = await prepareBound(
+    env.SOUL_DB,
+    `SELECT id, workspace_id AS workspaceId, code_hash AS codeHash, role,
+            allowed_groups_json AS allowedGroupsJson, rpm_limit AS rpmLimit,
+            created_by_user_id AS createdByUserId, claimed_by_device_id AS claimedByDeviceId,
+            expires_at AS expiresAt, claimed_at AS claimedAt, created_at AS createdAt
+     FROM gw_pairing_challenges WHERE id = ?`,
+    [String(id)]
+  ).first();
+  if (!row) {
+    return {
+      ok: false,
+      status: 404,
+      code: 'challenge_not_found',
+      error: { code: 'challenge_not_found', message: 'Pairing challenge not found' }
+    };
+  }
+  if (row.claimedAt) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'challenge_already_claimed',
+      error: { code: 'challenge_already_claimed', message: 'Pairing challenge already claimed' }
+    };
+  }
+  if (row.expiresAt && row.expiresAt <= String(nowIso)) {
+    return {
+      ok: false,
+      status: 410,
+      code: 'challenge_expired',
+      error: { code: 'challenge_expired', message: 'Pairing challenge expired' }
+    };
+  }
+  if (!timingEqHash(row.codeHash, codeHash)) {
+    return {
+      ok: false,
+      status: 401,
+      code: 'invalid_pairing_code',
+      error: { code: 'invalid_pairing_code', message: 'Invalid pairing code' }
+    };
+  }
+  // Atomic single-claim CAS guard.
+  const res = await prepareBound(
+    env.SOUL_DB,
+    `UPDATE gw_pairing_challenges
+     SET claimed_at = ?, claimed_by_device_id = ?
+     WHERE id = ? AND claimed_at IS NULL AND expires_at > ?`,
+    [String(nowIso), String(deviceId), String(id), String(nowIso)]
+  ).run();
+  if (Number(res?.meta?.changes || 0) !== 1) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'challenge_already_claimed',
+      error: { code: 'challenge_already_claimed', message: 'Pairing challenge already claimed' }
+    };
+  }
+  return { ok: true, challenge: { ...row, claimedAt: String(nowIso), claimedByDeviceId: String(deviceId) } };
+}
+
+export async function createDeviceToken(env, tok = {}) {
+  if (!hasD1(env)) return d1UnavailableError();
+  const {
+    tokenHash,
+    id,
+    deviceId,
+    workspaceId,
+    role = 'member',
+    allowedGroupsJson = null,
+    rpmLimit = 60,
+    createdAt = new Date().toISOString()
+  } = tok;
+  if (!tokenHash || !id || !deviceId || !workspaceId) {
+    return validationError('invalid_device_token', 'tokenHash, id, deviceId, and workspaceId are required');
+  }
+  if (!VALID_ROLES.has(role)) {
+    return validationError('invalid_role', `Unsupported role: ${role}`);
+  }
+  await prepareBound(
+    env.SOUL_DB,
+    `INSERT INTO gw_device_tokens
+     (token_hash, id, device_id, workspace_id, role, allowed_groups_json, rpm_limit, revoked, created_at, revoked_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, NULL)`,
+    [
+      String(tokenHash),
+      String(id),
+      String(deviceId),
+      String(workspaceId),
+      String(role),
+      allowedGroupsJson ? String(allowedGroupsJson) : null,
+      Math.max(0, Number(rpmLimit) || 0),
+      String(createdAt)
+    ]
+  ).run();
+  return { ok: true, id: String(id), deviceId: String(deviceId), workspaceId: String(workspaceId) };
+}
+
+export async function getDeviceTokenByHash(env, tokenHash) {
+  if (!hasD1(env) || !tokenHash) return null;
+  const row = await prepareBound(
+    env.SOUL_DB,
+    `SELECT token_hash AS tokenHash, id, device_id AS deviceId, workspace_id AS workspaceId,
+            role, allowed_groups_json AS allowedGroupsJson, rpm_limit AS rpmLimit,
+            revoked, created_at AS createdAt, revoked_at AS revokedAt
+     FROM gw_device_tokens WHERE token_hash = ?`,
+    [String(tokenHash)]
+  ).first();
+  if (!row) return null;
+  return {
+    ...row,
+    revoked: Boolean(row.revoked),
+    allowedGroups: parseJsonSafe(row.allowedGroupsJson, null)
+  };
+}
+
+export async function revokeDeviceTokens(env, workspaceId, deviceId, revokedAt = new Date().toISOString()) {
+  if (!hasD1(env) || !workspaceId || !deviceId) return 0;
+  const res = await prepareBound(
+    env.SOUL_DB,
+    `UPDATE gw_device_tokens SET revoked = 1, revoked_at = ?
+     WHERE workspace_id = ? AND device_id = ? AND revoked = 0`,
+    [String(revokedAt), String(workspaceId), String(deviceId)]
+  ).run();
+  return Number(res?.meta?.changes || 0);
+}
+
+export async function registerArtifact(env, artifact = {}) {
+  if (!hasD1(env)) return d1UnavailableError();
+  const {
+    id,
+    workspaceId,
+    runId = null,
+    kind = 'artifact',
+    pathOrKey,
+    sizeBytes = 0,
+    pinned = false,
+    createdAt = new Date().toISOString()
+  } = artifact;
+  if (!id || !workspaceId || !pathOrKey) {
+    return validationError('invalid_artifact', 'id, workspaceId, and pathOrKey are required');
+  }
+  await prepareBound(
+    env.SOUL_DB,
+    `INSERT OR REPLACE INTO gw_artifacts
+     (id, workspace_id, run_id, kind, path_or_key, size_bytes, pinned, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      String(id),
+      String(workspaceId),
+      runId ? String(runId) : null,
+      String(kind).slice(0, 48),
+      String(pathOrKey).slice(0, 512),
+      Math.max(0, Number(sizeBytes) || 0),
+      pinned ? 1 : 0,
+      String(createdAt)
+    ]
+  ).run();
+  return { ok: true, id: String(id), workspaceId: String(workspaceId) };
+}
+
+export async function listArtifacts(env, workspaceId, { includePinned = true, limit = 200 } = {}) {
+  if (!hasD1(env) || !workspaceId) return [];
+  const capped = Math.max(1, Math.min(1000, Number(limit) || 200));
+  const wherePinned = includePinned ? '' : 'AND pinned = 0';
+  const res = await prepareBound(
+    env.SOUL_DB,
+    `SELECT id, workspace_id AS workspaceId, run_id AS runId, kind,
+            path_or_key AS pathOrKey, size_bytes AS sizeBytes, pinned, created_at AS createdAt
+     FROM gw_artifacts
+     WHERE workspace_id = ? ${wherePinned}
+     ORDER BY created_at DESC LIMIT ?`,
+    [String(workspaceId), capped]
+  ).all();
+  return (res?.results || []).map(row => ({ ...row, pinned: Boolean(row.pinned) }));
+}
+
+export async function pruneArtifacts(env, {
+  workspaceId = null,
+  retentionDays = DEFAULT_ARTIFACT_RETENTION_DAYS,
+  maxItemsPerWorkspace = DEFAULT_MAX_ARTIFACTS_PER_WORKSPACE,
+  nowMs = Date.now()
+} = {}) {
+  if (!hasD1(env)) return { ok: false, deletedAge: 0, deletedOverflow: 0, code: 'd1_unavailable' };
+  const days = Math.max(1, Number(retentionDays) || DEFAULT_ARTIFACT_RETENTION_DAYS);
+  const maxItems = Math.max(1, Number(maxItemsPerWorkspace) || DEFAULT_MAX_ARTIFACTS_PER_WORKSPACE);
+  const cutoffIso = new Date(nowMs - days * 86_400_000).toISOString();
+
+  // 1. Prune unpinned artifacts older than retentionDays (7d default).
+  const ageRes = workspaceId
+    ? await prepareBound(
+      env.SOUL_DB,
+      'DELETE FROM gw_artifacts WHERE workspace_id = ? AND pinned = 0 AND created_at < ?',
+      [String(workspaceId), cutoffIso]
+    ).run()
+    : await prepareBound(
+      env.SOUL_DB,
+      'DELETE FROM gw_artifacts WHERE pinned = 0 AND created_at < ?',
+      [cutoffIso]
+    ).run();
+  const deletedAge = Number(ageRes?.meta?.changes || 0);
+
+  // 2. Enforce FIFO ring-buffer cap (500 unpinned items/workspace default).
+  let workspaces = [];
+  if (workspaceId) {
+    workspaces = [String(workspaceId)];
+  } else {
+    const wsRes = await prepareBound(
+      env.SOUL_DB,
+      'SELECT DISTINCT workspace_id AS workspaceId FROM gw_artifacts WHERE pinned = 0',
+      []
+    ).all();
+    workspaces = (wsRes?.results || []).map(r => r.workspaceId).filter(Boolean);
+  }
+
+  let deletedOverflow = 0;
+  for (const ws of workspaces) {
+    const ovRes = await prepareBound(
+      env.SOUL_DB,
+      `DELETE FROM gw_artifacts
+       WHERE workspace_id = ? AND pinned = 0 AND id NOT IN (
+         SELECT id FROM gw_artifacts
+         WHERE workspace_id = ? AND pinned = 0
+         ORDER BY created_at DESC LIMIT ?
+       )`,
+      [String(ws), String(ws), maxItems]
+    ).run();
+    deletedOverflow += Number(ovRes?.meta?.changes || 0);
+  }
+
+  return { ok: true, deletedAge, deletedOverflow, deleted: deletedAge + deletedOverflow, cutoffIso, maxItems };
+}
+
+export async function runRetentionSweep(env, {
+  workspaceId = null,
+  retentionDays = DEFAULT_RETENTION_DAYS,
+  artifactRetentionDays = DEFAULT_ARTIFACT_RETENTION_DAYS,
+  maxArtifactsPerWorkspace = DEFAULT_MAX_ARTIFACTS_PER_WORKSPACE,
+  nowMs = Date.now(),
+  vacuum = false
+} = {}) {
+  if (!hasD1(env)) return { ok: false, code: 'd1_unavailable' };
+  const nowIso = new Date(nowMs).toISOString();
+  const summary = {
+    ok: true,
+    sweptAt: nowIso,
+    approvalsExpired: 0,
+    runsExpired: 0,
+    processEventsDeleted: 0,
+    logsDeleted: 0,
+    pairingChallengesDeleted: 0,
+    artifactsDeleted: 0,
+    vacuumed: false
+  };
+
+  try {
+    const exp = await sweepExpiredApprovals(env, { workspaceId, nowIso });
+    summary.approvalsExpired = Number(exp?.expiredApprovals ?? exp?.approvalsExpired ?? 0);
+    summary.runsExpired = Number(exp?.expiredRuns ?? exp?.runsExpired ?? 0);
+  } catch (err) {
+    logError('d1', 'retention_approvals_failed', err);
+  }
+
+  try {
+    const ev = await pruneOldProcessEvents(env, { retentionDays, workspaceId, nowMs });
+    summary.processEventsDeleted = Number(ev?.deleted || 0);
+  } catch (err) {
+    logError('d1', 'retention_events_failed', err);
+  }
+
+  try {
+    const logs = await pruneLogsByAge(env, { retentionDays, nowMs });
+    summary.logsDeleted = Number(logs?.deleted || 0);
+  } catch (err) {
+    logError('d1', 'retention_logs_failed', err);
+  }
+
+  try {
+    const pairRes = workspaceId
+      ? await prepareBound(
+        env.SOUL_DB,
+        'DELETE FROM gw_pairing_challenges WHERE workspace_id = ? AND expires_at < ?',
+        [String(workspaceId), nowIso]
+      ).run()
+      : await prepareBound(
+        env.SOUL_DB,
+        'DELETE FROM gw_pairing_challenges WHERE expires_at < ?',
+        [nowIso]
+      ).run();
+    summary.pairingChallengesDeleted = Number(pairRes?.meta?.changes || 0);
+  } catch {
+    // Table optional until 0003 migration is applied.
+  }
+
+  try {
+    const art = await pruneArtifacts(env, {
+      workspaceId,
+      retentionDays: artifactRetentionDays,
+      maxItemsPerWorkspace: maxArtifactsPerWorkspace,
+      nowMs
+    });
+    summary.artifactsDeleted = Number(art?.deleted || 0);
+  } catch {
+    // Table optional until 0003 migration is applied.
+  }
+
+  if (vacuum && typeof env.SOUL_DB.exec === 'function') {
+    try {
+      await env.SOUL_DB.exec('VACUUM;');
+      summary.vacuumed = true;
+    } catch {
+      summary.vacuumed = false;
+    }
+  }
+
+  return summary;
+}

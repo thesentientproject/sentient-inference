@@ -21,6 +21,7 @@ const MODULES = [
   'core/redact.js',
   'core/http.js',
   'store/d1.js',
+  'core/devices.js',
   'core/state.js',
   'core/keys.js',
   'core/providers-seed.js',

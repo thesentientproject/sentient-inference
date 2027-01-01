@@ -23,46 +23,34 @@
 
 ## Phase 0 — Research, Evidence Log & Branch Hygiene (No Product Code)
 
-- [ ] **Task 0.1: Clean Branch & Commit Readiness (Optional User Gate)**
-  - Review `git diff` on `fix/provider-formats`, confirm deletion of the 23 legacy files + addition of v2.1 blueprint docs, and merge `fix/provider-formats` into `main`.
-- [ ] **Task 0.2: Provider Catalog & Official Docs Evidence Log**
-  - Files to create: `docs/research/provider-catalog.json`, `docs/research/evidence-log.md`.
-  - Document official API specs (URL, date checked, fact, risk) for OpenAI Responses/Chat, Anthropic Messages (`thinking` + `signature`), and Google Gemini (`thoughtSignature`, JSON Schema subset, tool-call ID rules).
-  - Run minimal read-only verification spikes where docs are ambiguous; log uncertainties explicitly.
-- [ ] **Task 0.3: Threat Model & Golden Eval Fixtures**
-  - Files to create: `docs/research/threat-model.md`, `docs/research/eval-fixtures.md`.
-  - Cover prompt injection, secret redaction, approval replay, container escape, and record/replay anonymized HTTP fixtures (streaming deltas, `429` cooldowns, `thoughtSignature` payloads).
+- [x] **Task 0.1: Clean Branch & Commit Readiness (Optional User Gate)**
+  - `fix/provider-formats` merged into `main`.
+- [x] **Task 0.2: Provider Catalog & Official Docs Evidence Log**
+  - Created: `docs/research/provider-catalog.json` (50 seeded providers in `gateway/providers.json`), `docs/research/evidence-log.md`.
+- [x] **Task 0.3: Threat Model & Golden Eval Fixtures**
+  - Created: `docs/research/threat-model.md`, `docs/research/eval-fixtures.md`.
 
-**Phase 0 Exit Gate:** Evidence log, threat model, and anonymized record/replay fixtures reviewed; zero guessed API fields.
+**Phase 0 Exit Gate:** Completed on `main`.
 
 ---
 
 ## Phase 1 — `sentient-inference` Gateway Hardening & Phase 2 Approval/Resume
 
-- [ ] **Task 1.1: Canonical IR Translator (`CanonicalMessage`)**
-  - Target files: create `gateway/src/core/canonical.js`, modify `gateway/src/core/adapters.js`, add contract tests in `gateway/scripts/test-core.mjs`.
-  - Implement lossless same-family preservation of `thinking.signature` / `thoughtSignature`, safe stripping across cross-family failover, deterministic `call_<hash8>` ID mapping, and partial JSON streaming delta buffer recovery.
-  - **Verify:** Mock-server failover test switching OpenAI -> Anthropic -> Gemini mid-thread with zero corrupted tool adjacency or leaked signatures.
+- [x] **Task 1.1: Canonical IR Translator (`CanonicalMessage`)**
+  - Implemented in `gateway/src/core/canonical.js` + `gateway/src/core/adapters.js`; verified by `test-canonical.mjs` (157 assertions) & `test-core.mjs` (672 assertions).
 
-- [ ] **Task 1.2: D1 + SQLite Migration (`0002_companion_v2.sql`) & KV Offload**
-  - Target files: create `gateway/migrations/0002_companion_v2.sql`, wire `gateway/src/store/d1.js` into `gateway/src/core/state.js`.
-  - Add tables: `gw_workspaces`, `gw_devices`, `gw_agent_runs`, `gw_approvals`, `gw_tool_executions`, `gw_process_events`, `gw_visual_nodes`, `gw_eval_runs`.
-  - Enforce KV write protection (debounced routing state only; mutable runs/logs/approvals in D1/SQLite) + `256 KB` snapshot cap + `30d` TTL prune helper.
-  - **Verify:** Migration smoke test + snapshot oversize (`approval_state_too_large`) + TTL expiry unit tests.
+- [x] **Task 1.2: D1 + SQLite Migration (`0002_companion_v2.sql` + `0003_companion_v2_ops.sql`) & KV Offload**
+  - Implemented in `gateway/migrations/0002_companion_v2.sql`, `gateway/migrations/0003_companion_v2_ops.sql`, and `gateway/src/store/d1.js`.
+  - Enforces 256 KB snapshot cap, 10 MB Worker KV virtual file quota (`413 workspace_quota_exceeded`), 7d/500 unpinned artifact ring buffer, 30d TTL retention sweep (`POST /v1/admin/retention/sweep` + Worker `scheduled()`), and 85% local disk-pressure guard.
 
-- [ ] **Task 1.3: Phase 2 Idempotent Pause/Resume (`/v1/agent/approve`)**
-  - Spec ref: `docs/superpowers/specs/2026-12-26-agent-approval-resume-design.md`.
-  - Target files: `gateway/src/core/agent-runtime.js`, `gateway/src/core/agent-tools.js`, `gateway/src/worker.js`, `gateway/scripts/test-agent-runtime.mjs`.
-  - Gate mutations behind `AGENT_MUTATIONS=disabled|ask|allow` (default `disabled`).
-  - Implement `409 approval_required` pause payload, atomic CAS claim (`awaiting_approval -> running`), `edited_args` schema/path/SSRF revalidation, `tool_execution:{idempotency_key}` (`started` -> `completed`), fail-closed `unknown_outcome`, and `410 approval_expired`.
-  - **Verify:** Double-approve idempotency test, crash-during-`started` fail-closed test, TTL expiry `410` test, `deny` continuation test.
+- [x] **Task 1.3: Phase 2 Idempotent Pause/Resume (`/v1/agent/approve`) + Event Replay & Cancel**
+  - Implemented in `gateway/src/core/agent-runtime.js`, `gateway/src/core/agent-tools.js`, `gateway/src/worker.js`.
+  - Verified: `409 approval_required`, atomic CAS claim, `edited_args` revalidation, `unknown_outcome` fail-closed, `410 approval_expired`, `GET /v1/agent/runs/{run_id}/events` (`Last-Event-ID` JSON + SSE), `POST /v1/agent/runs/{run_id}/cancel`, and `client_mutation_id` idempotent replay.
 
-- [ ] **Task 1.4: Loop Breakers, Secret-Leak Fuzzer & OpenAPI Lock**
-  - Target files: `gateway/src/core/agent-runtime.js`, `gateway/scripts/sync-openapi.mjs`, `gateway/openapi.json`, `gateway/scripts/test-security.mjs` (new).
-  - Add 3-strike identical-tool-error breaker, secret-redaction fuzzer across `gw_process_events` / `gw_logs` / `409 args_preview`, and regenerate locked `openapi.json`.
-  - **Verify:** `npm test`, `npm run bundle`, and security fuzzer pass with zero secret leaks.
+- [x] **Task 1.4: Device Pairing, RBAC, Loop Breakers, Secret-Leak Fuzzer & OpenAPI Lock**
+  - Implemented Ed25519 QR device pairing (`POST /v1/devices/pair/init`, `/claim`, `GET /v1/devices`, `POST /v1/devices/{id}/revoke`), workspace isolation, 5-role RBAC + scoped `snt_dev_*` tokens (redacted in `redact.js`), `allowed_groups` + RPM limits, Discord outbound delivery, 3-strike circuit breaker, secret-leak/SSRF fuzzer (`test-security.mjs`), and locked `gateway/openapi.json` (50 paths).
 
-**Phase 1 Exit Gate:** All gateway contract, failover, idempotency, security, and bundle checks pass on `sentient-inference` with zero runtime npm dependencies.
+**Phase 1 Exit Gate:** Passed (`npm test` all 10 suites + `npm run bundle` clean with zero runtime npm dependencies).
 
 ---
 

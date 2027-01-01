@@ -24,6 +24,12 @@ function assertPhase2OpenApiLock(doc) {
     [Boolean(paths['/v1/agent/approve']?.post?.responses?.['410']), 'Missing /v1/agent/approve POST 410 response'],
     [Boolean(paths['/v1/agent/approve']?.post?.responses?.['422']), 'Missing /v1/agent/approve POST 422 response'],
     [Boolean(paths['/v1/agent/runs/{run_id}']?.get?.responses?.['200']), 'Missing /v1/agent/runs/{run_id} GET 200 response'],
+    [Boolean(paths['/v1/agent/runs/{run_id}/events']?.get?.responses?.['200']), 'Missing /v1/agent/runs/{run_id}/events GET 200 response'],
+    [Boolean(paths['/v1/agent/runs/{run_id}/cancel']?.post?.responses?.['200']), 'Missing /v1/agent/runs/{run_id}/cancel POST 200 response'],
+    [Boolean(paths['/v1/devices/pair/init']?.post?.responses?.['201']), 'Missing /v1/devices/pair/init POST 201 response'],
+    [Boolean(paths['/v1/devices/pair/claim']?.post?.responses?.['201']), 'Missing /v1/devices/pair/claim POST 201 response'],
+    [Boolean(paths['/v1/devices/{id}/revoke']?.post?.responses?.['200']), 'Missing /v1/devices/{id}/revoke POST 200 response'],
+    [Boolean(paths['/v1/admin/retention/sweep']?.post?.responses?.['200']), 'Missing /v1/admin/retention/sweep POST 200 response'],
     [Boolean(schemas.ApprovalRequiredResponse), 'Missing ApprovalRequiredResponse schema'],
     [Boolean(schemas.ApprovalExpiredResponse), 'Missing ApprovalExpiredResponse schema'],
     [Boolean(schemas.CircuitBreakerResponse), 'Missing CircuitBreakerResponse schema']

@@ -724,13 +724,50 @@ function kvKey(prefix, ns, key) {
   return `${prefix}store:${String(ns || 'agent').replace(/[^a-zA-Z0-9_-]/g, '_')}:${String(key).replace(/[^a-zA-Z0-9_.-]/g, '_')}`;
 }
 
+export const MAX_WORKSPACE_BYTES = 10 * 1024 * 1024; // 10 MB per workspace virtual filesystem cap
+
 export function createKvRuntime(kv, options = {}) {
   const prefix = options.prefix || 'agent:';
   const filePrefix = `${prefix}fs:`;
   const maxFileBytes = options.maxFileBytes || MAX_FILE_BYTES;
+  const maxWorkspaceBytes = Number.isFinite(Number(options.maxWorkspaceBytes))
+    ? Math.max(1, Number(options.maxWorkspaceBytes))
+    : MAX_WORKSPACE_BYTES;
   const maxStoreValue = options.maxStoreValue || MAX_STORE_VALUE;
 
   const kvPath = (rel) => `${filePrefix}${rel}`;
+
+  async function measureWorkspaceBytes(excludeKey = null) {
+    let total = 0;
+    if (typeof kv.list !== 'function') return 0;
+    let cursor = undefined;
+    for (let page = 0; page < 20; page++) {
+      const listed = await kv.list({ prefix: filePrefix, limit: 1000, ...(cursor ? { cursor } : {}) });
+      for (const item of listed?.keys || []) {
+        if (excludeKey && item.name === excludeKey) continue;
+        const metaSize = Number(item.metadata?.size);
+        if (Number.isFinite(metaSize) && metaSize >= 0) {
+          total += metaSize;
+        } else {
+          const val = await kv.get(item.name);
+          if (val !== null) total += byteLength(String(val));
+        }
+      }
+      if (!listed?.cursor || listed?.list_complete !== false) break;
+      cursor = listed.cursor;
+    }
+    return total;
+  }
+
+  async function assertWorkspaceQuota(targetKey, nextBytes) {
+    const otherBytes = await measureWorkspaceBytes(targetKey);
+    if (otherBytes + nextBytes > maxWorkspaceBytes) {
+      const err = new Error(`Workspace virtual file quota exceeded (${otherBytes + nextBytes} > ${maxWorkspaceBytes} bytes)`);
+      err.code = 'workspace_quota_exceeded';
+      err.status = 413;
+      throw err;
+    }
+  }
 
   return {
     kind: 'kv',
@@ -753,9 +790,11 @@ export function createKvRuntime(kv, options = {}) {
       const key = kvPath(rel);
       const existing = append ? await kv.get(key) : null;
       const next = append ? `${existing ?? ''}${text}` : text;
-      if (byteLength(next) > maxFileBytes) throw new Error(`File too large (max ${maxFileBytes} bytes)`);
-      await kv.put(key, next, { metadata: { size: byteLength(next), contentType: 'text/plain' } });
-      return { path: rel, bytes: byteLength(next), append };
+      const nextBytes = byteLength(next);
+      if (nextBytes > maxFileBytes) throw new Error(`File too large (max ${maxFileBytes} bytes)`);
+      await assertWorkspaceQuota(key, nextBytes);
+      await kv.put(key, next, { metadata: { size: nextBytes, contentType: 'text/plain' } });
+      return { path: rel, bytes: nextBytes, append };
     },
 
     async editFile(p, oldString, newString, replaceAll = false) {
@@ -765,8 +804,10 @@ export function createKvRuntime(kv, options = {}) {
       const text = String(current);
       if (!text.includes(oldString)) throw new Error(`Text not found in ${rel}`);
       const next = replaceAll ? text.split(oldString).join(newString) : text.replace(oldString, newString);
-      if (byteLength(next) > maxFileBytes) throw new Error(`File too large (max ${maxFileBytes} bytes)`);
-      await kv.put(kvPath(rel), next, { metadata: { size: byteLength(next), contentType: 'text/plain' } });
+      const nextBytes = byteLength(next);
+      if (nextBytes > maxFileBytes) throw new Error(`File too large (max ${maxFileBytes} bytes)`);
+      await assertWorkspaceQuota(kvPath(rel), nextBytes);
+      await kv.put(kvPath(rel), next, { metadata: { size: nextBytes, contentType: 'text/plain' } });
       return { path: rel, replacements: replaceAll ? text.split(oldString).length - 1 : 1 };
     },
 
@@ -804,7 +845,9 @@ export function createKvRuntime(kv, options = {}) {
         // Moving into a directory is not represented in KV; require explicit rename.
         throw new Error('Destination must be a file path in KV mode; use a rename path');
       }
-      await kv.put(kvPath(dest), value, { metadata: { size: byteLength(String(value)), contentType: 'text/plain' } });
+      const valueBytes = byteLength(String(value));
+      await assertWorkspaceQuota(kvPath(src), valueBytes);
+      await kv.put(kvPath(dest), value, { metadata: { size: valueBytes, contentType: 'text/plain' } });
       await kv.delete(kvPath(src));
       return { from: src, to: dest };
     },
@@ -846,7 +889,8 @@ export async function createToolRuntime(env, store, options = {}) {
   return createKvRuntime(env.GATEWAY_KV, {
     prefix: options.prefix || env.AGENT_STORE_PREFIX || 'agent:',
     fetchImpl: options.fetchImpl,
-    maxFileBytes: options.maxFileBytes
+    maxFileBytes: options.maxFileBytes,
+    maxWorkspaceBytes: options.maxWorkspaceBytes || Number(env.AGENT_WORKSPACE_MAX_BYTES) || undefined
   });
 }
 
@@ -946,7 +990,12 @@ export async function runToolCall(runtime, name, args, options = {}) {
         return { ok: false, error: `Unknown tool: ${name}` };
     }
   } catch (err) {
-    return { ok: false, error: err?.message || String(err) };
+    return {
+      ok: false,
+      error: err?.message || String(err),
+      ...(err?.code ? { code: err.code } : {}),
+      ...(err?.status ? { status: err.status } : {})
+    };
   }
 }
 

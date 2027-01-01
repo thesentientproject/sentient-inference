@@ -20,8 +20,25 @@ import { classifyProviderModels, discoverProvider } from './core/catalog.js';
 import { anthropicToOpenAIRequest } from './core/adapters.js';
 import { AGENT_TOOL_NAMES } from './core/agent-tools.js';
 import { agentSse, runAgentLoop } from './core/agent.js';
-import { approveAgentRun, getAgentRunStatus, runAgentRuntime } from './core/agent-runtime.js';
-import { hasD1, insertGatewayLog } from './store/d1.js';
+import { approveAgentRun, cancelAgentRun, getAgentRunEvents, getAgentRunStatus, runAgentRuntime } from './core/agent-runtime.js';
+import {
+  claimDevicePairing,
+  initDevicePairing,
+  listDevicesForWorkspace,
+  resolveAuthContext,
+  revokeDeviceAndTokens,
+  roleAtLeast,
+  sanitizeWorkspaceId
+} from './core/devices.js';
+import {
+  createWorkspace,
+  hasD1,
+  insertGatewayLog,
+  listArtifacts,
+  listWorkspaces,
+  pruneArtifacts,
+  runRetentionSweep
+} from './store/d1.js';
 import { handleChannelMessage } from './core/channels.js';
 import { checkForUpdate } from './core/update-check.js';
 import { availableKeys, getGroupRuntime, groupQuotaRemaining, keySummary, resetRuntimeState } from './core/keys.js';
@@ -104,14 +121,18 @@ function ensureD1OffloadHooks(env) {
   });
 }
 
-function checkAgentAuth(request, env, store) {
-  const bearer = extractBearerToken(request);
-  const paidHeader = (request.headers.get('x-paid-token') || '').trim();
+function forbidden(message = 'Insufficient role', code = 'insufficient_role') {
+  return errorResponse(403, message, code);
+}
+
+async function checkAgentAuth(request, env, store, { minRole = 'agent_restricted' } = {}) {
   const config = getRuntimeConfig(env, store);
-  const gatewayOk = isAdminAuthorized(request, env);
-  const presentedToken = paidHeader || bearer;
-  const paidOk = Boolean(config.routing.paidToken) && constantTimeEqual(presentedToken, config.routing.paidToken);
-  return { authorized: gatewayOk || paidOk, isAdminCaller: gatewayOk };
+  const ctx = await resolveAuthContext(request, env, store, { paidTokenOverride: config.routing.paidToken || '' });
+  if (!ctx.authorized) return { ...ctx, response: ctx.status === 401 ? unauthorized() : errorResponse(ctx.status || 403, ctx.error || 'Forbidden', ctx.code || 'forbidden') };
+  if (!roleAtLeast(ctx.role, minRole)) {
+    return { ...ctx, authorized: false, status: 403, code: 'insufficient_role', response: forbidden(`Role "${ctx.role}" cannot perform this action (requires "${minRole}")`) };
+  }
+  return ctx;
 }
 
 function publicHealth(env) {
@@ -671,9 +692,43 @@ async function handleAdmin(request, env, store, url, path, method) {
         probeTtlMs: config.routing.probeTtlMs,
         allowInsecureCustom: String(env.ALLOW_INSECURE_CUSTOM || '') === '1',
         allowedOrigins: String(env.ALLOWED_ORIGINS || ''),
-        paidModelsConfigured: config.providers.some(p => p.models.some(m => m.tier === 'paid'))
+        paidModelsConfigured: config.providers.some(p => p.models.some(m => m.tier === 'paid')),
+        defaultWorkspaceId: sanitizeWorkspaceId(env.AGENT_DEFAULT_WORKSPACE_ID || env.DEFAULT_WORKSPACE_ID || 'default', 'default'),
+        retentionDays: Math.max(1, Number(env.RETENTION_DAYS) || 30),
+        agentMutations: String(env.AGENT_MUTATIONS || 'disabled')
       }
     });
+  }
+
+  if (method === 'POST' && path === '/v1/admin/retention/sweep') {
+    const body = await readJson(request) || {};
+    const sweep = await runRetentionSweep(env, {
+      workspaceId: body.workspace_id || body.workspaceId || null,
+      retentionDays: Number(body.retention_days ?? body.retentionDays ?? env.RETENTION_DAYS) || 30,
+      artifactRetentionDays: Number(body.artifact_retention_days ?? body.artifactRetentionDays) || 7,
+      maxArtifactsPerWorkspace: Number(body.max_artifacts_per_workspace ?? body.maxArtifactsPerWorkspace) || 500,
+      vacuum: Boolean(body.vacuum)
+    });
+    return jsonResponse(sweep, sweep.ok ? 200 : 503);
+  }
+
+  if (method === 'GET' && path === '/v1/admin/artifacts') {
+    const wsId = sanitizeWorkspaceId(url.searchParams.get('workspace_id') || env.AGENT_DEFAULT_WORKSPACE_ID || env.DEFAULT_WORKSPACE_ID || 'default', null);
+    if (!wsId) return errorResponse(400, 'Invalid workspace_id', 'invalid_workspace_id');
+    const includePinned = url.searchParams.get('include_pinned') !== '0';
+    const limit = Math.min(1000, Math.max(1, Number(url.searchParams.get('limit')) || 200));
+    const artifacts = await listArtifacts(env, wsId, { includePinned, limit });
+    return jsonResponse({ ok: true, workspace_id: wsId, artifacts });
+  }
+
+  if (method === 'POST' && path === '/v1/admin/artifacts/prune') {
+    const body = await readJson(request) || {};
+    const pruned = await pruneArtifacts(env, {
+      workspaceId: body.workspace_id || body.workspaceId || null,
+      retentionDays: Number(body.retention_days ?? body.retentionDays) || 7,
+      maxItemsPerWorkspace: Number(body.max_items_per_workspace ?? body.maxItemsPerWorkspace) || 500
+    });
+    return jsonResponse(pruned, pruned.ok ? 200 : 503);
   }
 
   return errorResponse(404, 'Unknown admin endpoint', 'not_found');
@@ -809,22 +864,119 @@ async function handleRequest(request, env, url, path, method) {
   const store = await getStore(env);
 
   if (path === '/auth/me' && method === 'GET') {
-    if (!isAdminAuthorized(request, env)) return unauthorized();
-    return jsonResponse({ ok: true, mode: isLocalMode(env) ? 'local' : 'cloudflare', role: 'admin' });
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'agent_restricted' });
+    if (!auth.authorized) return auth.response;
+    return jsonResponse({
+      ok: true,
+      mode: isLocalMode(env) ? 'local' : 'cloudflare',
+      role: auth.source === 'master' ? 'admin' : auth.role,
+      rbac_role: auth.role,
+      workspace_id: auth.workspaceId,
+      device_id: auth.deviceId || null,
+      allowed_groups: auth.allowedGroups || null,
+      source: auth.source
+    });
+  }
+
+  // Public single-use pairing claim (verified by challenge code hash + optional Ed25519 signature)
+  if (method === 'POST' && path === '/v1/devices/pair/claim') {
+    const body = await readJson(request);
+    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    const result = await claimDevicePairing({ env, body, nowMs: Date.now() });
+    if (!result.ok) {
+      return errorResponse(result.status || 400, result.error?.message || result.error || 'Pairing claim failed', result.code || 'pairing_claim_failed');
+    }
+    return jsonResponse(result, result.status || 201);
+  }
+
+  // Device pairing initiation, listing & 1-tap revocation (admin/owner)
+  if (method === 'POST' && path === '/v1/devices/pair/init') {
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'admin' });
+    if (!auth.authorized) return auth.response;
+    const body = await readJson(request) || {};
+    const result = await initDevicePairing({ env, body, actor: auth, nowMs: Date.now() });
+    if (!result.ok) {
+      return errorResponse(result.status || 400, result.error?.message || result.error || 'Pairing init failed', result.code || 'pairing_init_failed');
+    }
+    return jsonResponse({ ok: true, ...result.challenge }, result.status || 201);
+  }
+
+  if (method === 'GET' && path === '/v1/devices') {
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'admin' });
+    if (!auth.authorized) return auth.response;
+    const qWs = url.searchParams.get('workspace_id');
+    if (qWs && auth.source === 'device' && qWs !== auth.workspaceId) {
+      return forbidden('Device token cannot list another workspace', 'workspace_forbidden');
+    }
+    const wsId = sanitizeWorkspaceId(qWs || auth.workspaceId || 'default', null);
+    if (!wsId) return errorResponse(400, 'Invalid workspace_id', 'invalid_workspace_id');
+    const includeRevoked = url.searchParams.get('include_revoked') === '1';
+    const devices = await listDevicesForWorkspace({ env, workspaceId: wsId, includeRevoked });
+    return jsonResponse({ ok: true, workspace_id: wsId, devices });
+  }
+
+  if (method === 'POST' && path.startsWith('/v1/devices/') && path.endsWith('/revoke') && path.split('/').length === 5) {
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'admin' });
+    if (!auth.authorized) return auth.response;
+    let deviceId;
+    try { deviceId = decodeURIComponent(path.split('/')[3]); } catch { return errorResponse(400, 'Invalid device id', 'invalid_device_id'); }
+    const body = await readJson(request) || {};
+    const requestedWs = body.workspace_id || body.workspaceId || url.searchParams.get('workspace_id') || auth.workspaceId;
+    if (auth.source === 'device' && requestedWs !== auth.workspaceId) {
+      return forbidden('Device token cannot revoke devices in another workspace', 'workspace_forbidden');
+    }
+    const rev = await revokeDeviceAndTokens({ env, workspaceId: requestedWs, deviceId, nowMs: Date.now() });
+    if (!rev.ok) {
+      return errorResponse(rev.status || 400, rev.error?.message || rev.error || 'Revoke failed', rev.code || 'revoke_failed');
+    }
+    return jsonResponse(rev);
+  }
+
+  // Workspaces (isolation metadata)
+  if (method === 'GET' && path === '/v1/workspaces') {
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'viewer' });
+    if (!auth.authorized) return auth.response;
+    if (auth.source === 'device') {
+      const all = await listWorkspaces(env, { limit: 200 });
+      const own = all.filter(w => w.id === auth.workspaceId);
+      return jsonResponse({ ok: true, workspaces: own });
+    }
+    const workspaces = await listWorkspaces(env, { limit: 200 });
+    return jsonResponse({ ok: true, workspaces });
+  }
+
+  if (method === 'POST' && path === '/v1/workspaces') {
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'admin' });
+    if (!auth.authorized) return auth.response;
+    const body = await readJson(request) || {};
+    const wsId = sanitizeWorkspaceId(body.id, null);
+    if (!wsId || !body.name) return errorResponse(400, 'Valid id and name are required', 'invalid_workspace');
+    const created = await createWorkspace(env, {
+      id: wsId,
+      name: String(body.name).slice(0, 120),
+      ownerUserId: String(body.owner_user_id || auth.userId || 'owner'),
+      defaultStackId: body.default_stack_id || null,
+      retentionDays: body.retention_days ?? 30
+    });
+    if (!created.ok) return errorResponse(created.status || 503, created.error?.message || 'Workspace creation failed', created.code || 'workspace_create_failed');
+    return jsonResponse(created, 201);
   }
 
   if (path === '/v1/admin' || path.startsWith('/v1/admin/')) {
-    if (!isAdminAuthorized(request, env)) return unauthorized();
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'admin' });
+    if (!auth.authorized) return auth.response;
     return handleAdmin(request, env, store, url, path, method);
   }
 
   if (path === '/v1/status' && method === 'GET') {
-    if (!isAdminAuthorized(request, env)) return unauthorized();
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'viewer' });
+    if (!auth.authorized) return auth.response;
     return jsonResponse(statusView(env, store));
   }
 
   if (path.startsWith('/v1/models') && method === 'GET') {
-    if (!isAdminAuthorized(request, env)) return unauthorized();
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'viewer' });
+    if (!auth.authorized) return auth.response;
     if (path === '/v1/models') {
       const tier = url.searchParams.get('tier');
       if (tier && tier !== 'free' && tier !== 'paid') return errorResponse(400, 'tier must be free or paid', 'invalid_tier');
@@ -856,13 +1008,10 @@ async function handleRequest(request, env, url, path, method) {
   }
 
   if (method === 'POST' && (path === '/v1/chat/completions' || path === '/v1/messages')) {
-    const bearer = extractBearerToken(request);
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'agent_restricted' });
+    if (!auth.authorized) return auth.response;
     const paidHeader = (request.headers.get('x-paid-token') || '').trim();
-    const config = getRuntimeConfig(env, store);
-    const gatewayOk = isAdminAuthorized(request, env);
-    const presentedToken = paidHeader || bearer;
-    const paidOk = Boolean(config.routing.paidToken) && constantTimeEqual(presentedToken, config.routing.paidToken);
-    if (!gatewayOk && !paidOk) return unauthorized();
+    const presentedToken = paidHeader || extractBearerToken(request);
     const body = await readJson(request);
     if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
 
@@ -879,7 +1028,7 @@ async function handleRequest(request, env, url, path, method) {
         if (body.stream && result.ok) return agentSse(result.data, 'anthropic');
         return result;
       }
-      return routeChat({ env, store, body: canonical, clientFormat: 'anthropic', presentedToken });
+      return routeChat({ env, store, body: canonical, clientFormat: 'anthropic', presentedToken, allowedGroups: auth.allowedGroups });
     }
 
     if (wantsAgent) {
@@ -887,7 +1036,7 @@ async function handleRequest(request, env, url, path, method) {
       if (body.stream && result.ok) return agentSse(result.data, 'openai');
       return result;
     }
-    return routeChat({ env, store, body, clientFormat: 'openai', presentedToken });
+    return routeChat({ env, store, body, clientFormat: 'openai', presentedToken, allowedGroups: auth.allowedGroups });
   }
 
   if (method === 'POST' && path.startsWith('/v1/channels/')) {
@@ -910,10 +1059,15 @@ async function handleRequest(request, env, url, path, method) {
   }
 
   if (method === 'POST' && path === '/v1/agent') {
-    const auth = checkAgentAuth(request, env, store);
-    if (!auth.authorized) return unauthorized();
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'agent_restricted' });
+    if (!auth.authorized) return auth.response;
+    if (auth.role === 'viewer') return forbidden('Viewer role cannot start agent runs');
     const body = await readJson(request);
     if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    const bodyWs = body.workspace_id || body.workspaceId;
+    if (auth.source === 'device' && bodyWs && bodyWs !== auth.workspaceId) {
+      return forbidden('Device token cannot access another workspace', 'workspace_forbidden');
+    }
     const result = await runAgentRuntime({
       env,
       store,
@@ -921,6 +1075,8 @@ async function handleRequest(request, env, url, path, method) {
       clientFormat: 'openai',
       fetchImpl: fetch,
       now: Date.now(),
+      workspaceId: auth.workspaceId,
+      readOnly: auth.role === 'agent_restricted' ? true : undefined,
       isAdminCaller: auth.isAdminCaller,
       signal: request.signal,
       deadlineAt: Number(env.AGENT_RUN_TIMEOUT_MS) ? Date.now() + Number(env.AGENT_RUN_TIMEOUT_MS) : null
@@ -930,34 +1086,81 @@ async function handleRequest(request, env, url, path, method) {
   }
 
   if (method === 'POST' && path === '/v1/agent/approve') {
-    const auth = checkAgentAuth(request, env, store);
-    if (!auth.authorized) return unauthorized();
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'member' });
+    if (!auth.authorized) return auth.response;
     const body = await readJson(request);
     if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    const bodyWs = body.workspace_id || body.workspaceId;
+    if (auth.source === 'device' && bodyWs && bodyWs !== auth.workspaceId) {
+      return forbidden('Device token cannot approve runs in another workspace', 'workspace_forbidden');
+    }
     return approveAgentRun({
       env,
       store,
       body,
       fetchImpl: fetch,
       now: Date.now(),
+      workspaceId: auth.workspaceId,
+      decidedByDevice: auth.deviceId || null,
       isAdminCaller: auth.isAdminCaller,
       signal: request.signal
     });
   }
 
+  if (method === 'GET' && path.startsWith('/v1/agent/runs/') && path.endsWith('/events') && path.split('/').length === 6) {
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'viewer' });
+    if (!auth.authorized) return auth.response;
+    let runId;
+    try { runId = decodeURIComponent(path.split('/')[4]); } catch { return errorResponse(400, 'Invalid run id', 'invalid_run_id'); }
+    const lastEventHeader = request.headers.get('last-event-id');
+    const afterSeqParam = url.searchParams.get('after_seq') ?? url.searchParams.get('last_event_seq');
+    const rawSeq = lastEventHeader !== null && lastEventHeader !== '' ? lastEventHeader : afterSeqParam;
+    const lastEventSeq = rawSeq !== null && rawSeq !== undefined && rawSeq !== '' ? Number(rawSeq) : 0;
+    const accept = request.headers.get('accept') || '';
+    const stream = url.searchParams.get('stream') === '1' || accept.includes('text/event-stream');
+    const limit = Number(url.searchParams.get('limit')) || 200;
+    return getAgentRunEvents({
+      env,
+      store,
+      runId,
+      workspaceId: auth.workspaceId,
+      lastEventSeq: Number.isFinite(lastEventSeq) ? lastEventSeq : 0,
+      limit,
+      stream
+    });
+  }
+
+  if (method === 'POST' && path.startsWith('/v1/agent/runs/') && path.endsWith('/cancel') && path.split('/').length === 6) {
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'member' });
+    if (!auth.authorized) return auth.response;
+    let runId;
+    try { runId = decodeURIComponent(path.split('/')[4]); } catch { return errorResponse(400, 'Invalid run id', 'invalid_run_id'); }
+    const body = await readJson(request) || {};
+    return cancelAgentRun({
+      env,
+      store,
+      runId,
+      workspaceId: auth.workspaceId,
+      clientMutationId: body.client_mutation_id || body.clientMutationId || null,
+      decidedByDevice: auth.deviceId || null,
+      now: Date.now()
+    });
+  }
+
   if (method === 'GET' && path.startsWith('/v1/agent/runs/') && path.split('/').length === 5) {
-    const auth = checkAgentAuth(request, env, store);
-    if (!auth.authorized) return unauthorized();
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'viewer' });
+    if (!auth.authorized) return auth.response;
     let runId;
     try { runId = decodeURIComponent(path.slice('/v1/agent/runs/'.length)); } catch { return errorResponse(400, 'Invalid run id', 'invalid_run_id'); }
-    return getAgentRunStatus({ env, store, runId, now: Date.now() });
+    return getAgentRunStatus({ env, store, runId, workspaceId: auth.workspaceId, now: Date.now() });
   }
 
   if (method === 'POST' && path === '/v1/agent/run') {
     // Compatibility alias for the web/Android client shape during migration.
     // Delegates to /v1/agent and maps the canonical response to the web shape.
-    const auth = checkAgentAuth(request, env, store);
-    if (!auth.authorized) return unauthorized();
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'agent_restricted' });
+    if (!auth.authorized) return auth.response;
+    if (auth.role === 'viewer') return forbidden('Viewer role cannot start agent runs');
     const body = await readJson(request);
     if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
 
@@ -977,6 +1180,8 @@ async function handleRequest(request, env, url, path, method) {
       clientFormat: 'openai',
       fetchImpl: fetch,
       now: Date.now(),
+      workspaceId: auth.workspaceId,
+      readOnly: auth.role === 'agent_restricted' ? true : undefined,
       isAdminCaller: auth.isAdminCaller,
       signal: request.signal,
       deadlineAt: Number(env.AGENT_RUN_TIMEOUT_MS) ? Date.now() + Number(env.AGENT_RUN_TIMEOUT_MS) : null
@@ -1054,5 +1259,16 @@ export default {
       console.error('[worker] unhandled error:', err?.message || String(err));
       return applyHeaders(errorResponse(500, 'Internal gateway error', 'internal_error'), { ...baseHeaders(), ...cors });
     }
+  },
+  async scheduled(_event, env, ctx) {
+    const task = runRetentionSweep(env, {
+      retentionDays: Number(env?.RETENTION_DAYS) || 30,
+      artifactRetentionDays: Number(env?.ARTIFACT_RETENTION_DAYS) || 7,
+      maxArtifactsPerWorkspace: Number(env?.MAX_ARTIFACTS_PER_WORKSPACE) || 500
+    }).catch(err => {
+      console.error('[worker] scheduled retention sweep failed:', err?.message || String(err));
+    });
+    if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(task);
+    else await task;
   }
 };

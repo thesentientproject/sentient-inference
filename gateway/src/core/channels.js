@@ -114,7 +114,12 @@ function normalizeIngest(channel, payload, headers) {
           sender: { id: extracted.from.id, displayName: extracted.from.displayName, isBot: false },
           message: { id: extracted.messageId, timestamp: '', text: extracted.text, attachments: [], replyTo: null, rawFormat: 'discord-interaction' },
           chat: { type: extracted.chat.type, title: extracted.chat.title, isGroup: extracted.chat.type === 'group' },
-          meta: { platform: 'discord', command: extracted.command, rawFormat: 'discord-interaction' }
+          meta: {
+            platform: 'discord',
+            command: extracted.command,
+            rawFormat: 'discord-interaction',
+            ...(payload.token ? { interactionToken: String(payload.token) } : {})
+          }
         }
       };
     }
@@ -178,6 +183,31 @@ async function deliver(env, canonical, reply, fetchImpl) {
     let data = null;
     try { data = await res.json(); } catch {}
     return res.ok && data?.ok !== false ? { delivered: true, mode: 'slack' } : { delivered: false, mode: 'slack', error: data?.error || `slack HTTP ${res.status}` };
+  }
+  if (canonical.channel === 'discord') {
+    const webhookUrl = String(env.DISCORD_WEBHOOK_URL || '');
+    const appId = String(env.DISCORD_APPLICATION_ID || '');
+    const interactionToken = String(canonical.meta?.interactionToken || '');
+    if (appId && interactionToken) {
+      const res = await fetchImpl(`https://discord.com/api/v10/webhooks/${encodeURIComponent(appId)}/${encodeURIComponent(interactionToken)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ content: text.slice(0, 2000) })
+      });
+      return res.ok ? { delivered: true, mode: 'discord_interaction' } : { delivered: false, mode: 'discord_interaction', error: `discord HTTP ${res.status}` };
+    }
+    if (webhookUrl) {
+      if (!/^https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\//i.test(webhookUrl)) {
+        return { delivered: false, mode: 'discord_webhook', error: 'invalid_discord_webhook_url' };
+      }
+      const res = await fetchImpl(webhookUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ content: text.slice(0, 2000) })
+      });
+      return res.ok ? { delivered: true, mode: 'discord_webhook' } : { delivered: false, mode: 'discord_webhook', error: `discord HTTP ${res.status}` };
+    }
+    return { delivered: false, mode: 'echo' };
   }
   return { delivered: false, mode: 'echo' };
 }

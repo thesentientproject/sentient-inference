@@ -3,7 +3,7 @@
  * Zero runtime dependencies; Cloudflare Workers + Node compatible; safe for flat bundle.
  */
 
-const SECRET_TOKEN_RE = /\b(?:sk-(?:ant-|proj-|live-|svcacct-)?|AIza|gsk_|xai-|ghp_|github_pat_|xox[baprs]-|gw_tok_)[A-Za-z0-9_.-]{6,}/g;
+const SECRET_TOKEN_RE = /\b(?:sk-(?:ant-|proj-|live-|svcacct-)?|AIza|gsk_|xai-|ghp_|github_pat_|xox[baprs]-|gw_tok_|snt_dev_)[A-Za-z0-9_.-]{6,}/g;
 const BEARER_HEADER_RE = /(["']?Authorization["']?\s*:\s*["']?Bearer\s+)[A-Za-z0-9._~+/=-]{6,}/gi;
 const STANDALONE_BEARER_RE = /\b(Bearer\s+)(?=[A-Za-z0-9._~+/=-]*[0-9_./+=-])[A-Za-z0-9._~+/=-]{8,}/gi;
 const API_KEY_HEADER_RE = /(["']?(?:x-api-key|x-goog-api-key)["']?\s*[:=]\s*["']?)[A-Za-z0-9._~+/=-]{6,}/gi;

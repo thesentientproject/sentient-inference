@@ -37,6 +37,7 @@ import {
 } from '../skills.js';
 import {
   SNAPSHOT_MAX_BYTES,
+  appendProcessEvent,
   claimPendingApproval,
   completeToolExecution,
   createApprovalRequest,
@@ -45,6 +46,7 @@ import {
   getToolExecution,
   hasD1,
   markToolExecutionUnknownOutcome,
+  queryProcessEventsSince,
   saveAgentRunSnapshot,
   startToolExecution,
   utf8ByteLength
@@ -78,7 +80,153 @@ const AGENT_CONTROL_FIELDS = new Set([
 
 const kvClaimQueues = new Map();
 const kvExecQueues = new Map();
+const kvEventQueues = new Map();
+const memProcessEvents = new Map(); // `${wsId}::${runId}` -> event[]
+const memClientMutations = new Map(); // `${wsId}::${runId}::${mutationId}` -> { status, body, createdAt }
 const activeToolExecutions = new Set();
+const EVENT_RING_BUFFER_MAX = 1000;
+const CLIENT_MUTATION_CACHE_MAX = 2000;
+
+function kvEventsKey(workspaceId, runId) {
+  return `agent:events:${workspaceId}:${runId}`;
+}
+
+function kvMutationKey(workspaceId, runId, mutationId) {
+  return `agent:mut:${workspaceId}:${runId}:${mutationId}`;
+}
+
+async function emitRunEvent(env, store, {
+  runId,
+  workspaceId,
+  type,
+  status = 'ok',
+  title,
+  tool = null,
+  provider = null,
+  model = null,
+  credentialGroup = null,
+  durationMs = null,
+  payload = null,
+  runtimeSecrets = [],
+  nowIso = new Date().toISOString()
+} = {}) {
+  if (!runId || !workspaceId || !type || !title) return null;
+  const safeTitle = redactSecrets(String(title), runtimeSecrets).slice(0, 240);
+  const safePayload = payload ? redactObject(payload, runtimeSecrets) : null;
+
+  if (hasD1(env)) {
+    try {
+      const res = await appendProcessEvent(env, {
+        runId,
+        workspaceId,
+        type,
+        status,
+        title: safeTitle,
+        tool,
+        provider,
+        model,
+        credentialGroup,
+        durationMs,
+        payload: safePayload,
+        createdAt: nowIso
+      }, { store, extraSecrets: runtimeSecrets });
+      if (res?.ok) {
+        return {
+          run_id: runId,
+          event_seq: res.eventSeq,
+          workspace_id: workspaceId,
+          type,
+          status,
+          title: safeTitle,
+          tool,
+          provider,
+          model,
+          credential_group: credentialGroup,
+          duration_ms: durationMs,
+          payload: safePayload,
+          created_at: nowIso
+        };
+      }
+    } catch {
+      // Fall through to KV/memory ring buffer so telemetry never crashes a run.
+    }
+  }
+
+  const memKey = `${workspaceId}::${runId}`;
+  return withNamedQueue(kvEventQueues, memKey, async () => {
+    const kv = getKvBackend(env, store);
+    let list = null;
+    if (kv) {
+      list = await kv.getJson(kvEventsKey(workspaceId, runId));
+    }
+    if (!Array.isArray(list)) {
+      list = memProcessEvents.get(memKey) ? [...memProcessEvents.get(memKey)] : [];
+    }
+    const lastSeq = list.length > 0 ? Number(list[list.length - 1].event_seq || 0) : 0;
+    const eventSeq = lastSeq + 1;
+    const item = {
+      run_id: runId,
+      event_seq: eventSeq,
+      workspace_id: workspaceId,
+      type: String(type),
+      status: String(status),
+      title: safeTitle,
+      tool: tool ? String(tool) : null,
+      provider: provider ? String(provider) : null,
+      model: model ? String(model) : null,
+      credential_group: credentialGroup ? String(credentialGroup) : null,
+      duration_ms: durationMs !== null && durationMs !== undefined ? Number(durationMs) : null,
+      payload: safePayload,
+      created_at: nowIso
+    };
+    list.push(item);
+    if (list.length > EVENT_RING_BUFFER_MAX) {
+      list = list.slice(list.length - EVENT_RING_BUFFER_MAX);
+    }
+    memProcessEvents.set(memKey, list);
+    if (kv) {
+      await kv.putJson(kvEventsKey(workspaceId, runId), list, { expirationTtl: 7 * 86_400 }).catch(() => {});
+    }
+    return item;
+  });
+}
+
+async function readClientMutation(env, store, workspaceId, runId, mutationId) {
+  if (!mutationId) return null;
+  const key = `${workspaceId}::${runId}::${mutationId}`;
+  if (memClientMutations.has(key)) return memClientMutations.get(key);
+  const kv = getKvBackend(env, store);
+  if (kv) {
+    const cached = await kv.getJson(kvMutationKey(workspaceId, runId, mutationId));
+    if (cached) {
+      memClientMutations.set(key, cached);
+      return cached;
+    }
+  }
+  return null;
+}
+
+async function saveClientMutation(env, store, workspaceId, runId, mutationId, status, body) {
+  if (!mutationId) return;
+  const key = `${workspaceId}::${runId}::${mutationId}`;
+  const record = { status, body, createdAt: new Date().toISOString() };
+  memClientMutations.set(key, record);
+  if (memClientMutations.size > CLIENT_MUTATION_CACHE_MAX) {
+    const oldest = memClientMutations.keys().next().value;
+    if (oldest) memClientMutations.delete(oldest);
+  }
+  const kv = getKvBackend(env, store);
+  if (kv) {
+    await kv.putJson(kvMutationKey(workspaceId, runId, mutationId), record, { expirationTtl: 86_400 }).catch(() => {});
+  }
+}
+
+function replayMutationResponse(cached) {
+  const payload = cached?.body && typeof cached.body === 'object'
+    ? { ...cached.body, idempotent_replay: true }
+    : cached?.body;
+  return jsonResponse(payload, Number(cached?.status) || 200, { 'X-Sentient-Agent': 'true', 'X-Sentient-Idempotent-Replay': 'true' });
+}
 
 function withNamedQueue(map, key, fn) {
   const prev = map.get(key) || Promise.resolve();
@@ -987,6 +1135,17 @@ async function continueAgentLoop({
         if (!saved.ok) {
           return errorWithTrace(saved.status || 500, saved.message || 'Failed to persist approval snapshot', saved.code || 'snapshot_save_failed', ctx);
         }
+        await emitRunEvent(env, store, {
+          runId,
+          workspaceId,
+          type: 'approval_required',
+          status: 'waiting',
+          title: `Approval required for ${call.name}`,
+          tool: call.name,
+          payload: { approval_id: approvalPayload.id, risk: approvalPayload.risk, idempotency_key: idempotencyKey, expires_at: expiresAt },
+          runtimeSecrets: ctx.runtimeSecrets,
+          nowIso
+        });
         return jsonResponse({
           error: {
             code: 'approval_required',
@@ -1002,6 +1161,16 @@ async function continueAgentLoop({
       }
 
       const started = Date.now();
+      await emitRunEvent(env, store, {
+        runId,
+        workspaceId,
+        type: 'tool_call',
+        status: 'started',
+        title: `Calling tool ${call.name}`,
+        tool: call.name,
+        payload: { step: ctx.steps, args: call.args },
+        runtimeSecrets: ctx.runtimeSecrets
+      });
       let result;
       if (decision === 'deny' || !toolNames.has(call.name)) {
         result = { ok: false, error: `Tool not available in this agent mode: ${call.name}` };
@@ -1027,11 +1196,32 @@ async function continueAgentLoop({
         output: result.output,
         error: result.error
       });
+      await emitRunEvent(env, store, {
+        runId,
+        workspaceId,
+        type: 'tool_result',
+        status: result.ok ? 'ok' : 'error',
+        title: result.ok ? `${call.name} completed` : `${call.name} failed`,
+        tool: call.name,
+        durationMs,
+        payload: result.ok ? { step: ctx.steps, ok: true } : { step: ctx.steps, ok: false, error: result.error },
+        runtimeSecrets: ctx.runtimeSecrets
+      });
       working.push(nativeMode
         ? { role: 'tool', tool_call_id: call.id, content: result.ok ? result.output : `ERROR: ${result.error}` }
         : { role: 'user', content: `Tool result for ${call.id} (${call.name}):\n${result.ok ? result.output : `ERROR: ${result.error}`}` });
 
       if (recordErrorStreak(ctx, call.name, result)) {
+        await emitRunEvent(env, store, {
+          runId,
+          workspaceId,
+          type: 'circuit_breaker',
+          status: 'error',
+          title: `Circuit breaker tripped on ${call.name}`,
+          tool: call.name,
+          payload: { error_streak: ctx.errorStreak, threshold: CIRCUIT_BREAKER_THRESHOLD },
+          runtimeSecrets: ctx.runtimeSecrets
+        });
         return errorWithTrace(
           422,
           `Circuit breaker tripped: tool "${call.name}" failed ${CIRCUIT_BREAKER_THRESHOLD} consecutive times with identical error`,
@@ -1113,7 +1303,18 @@ async function continueAgentLoop({
           runtimeSecrets: ctx.runtimeSecrets
         }).catch(() => {});
       }
-      return jsonResponse(finalized, 200, { 'X-Sentient-Agent': 'true' });
+      await emitRunEvent(env, store, {
+        runId,
+        workspaceId,
+        type: 'run_completed',
+        status: 'ok',
+        title: 'Agent run completed',
+        provider: meta.provider || null,
+        model: meta.model || null,
+        payload: { steps: ctx.steps, tool_calls: ctx.events.length },
+        runtimeSecrets: ctx.runtimeSecrets
+      });
+      return jsonResponse({ ...finalized, gateway_run_id: runId }, 200, { 'X-Sentient-Agent': 'true', 'X-Sentient-Run-Id': runId });
     }
 
     const nativeMode = native.length > 0;
@@ -1212,6 +1413,17 @@ export async function runAgentRuntime({
   const wsId = resolveWorkspaceId(env, workspaceId);
   const conversationId = String(body.conversation_id || body.conversationId || runId);
 
+  await emitRunEvent(env, store, {
+    runId,
+    workspaceId: wsId,
+    type: 'run_started',
+    status: 'running',
+    title: 'Agent run started',
+    model: body.model || null,
+    payload: { mode: mutationMode, max_steps: maxSteps, max_tool_calls: maxToolCalls },
+    runtimeSecrets
+  });
+
   return continueAgentLoop({
     env,
     store,
@@ -1264,6 +1476,13 @@ export async function approveAgentRun({
   }
 
   const wsId = resolveWorkspaceId(env, workspaceId);
+  const clientMutationId = body.client_mutation_id || body.clientMutationId
+    ? String(body.client_mutation_id || body.clientMutationId).trim().slice(0, 128)
+    : null;
+  if (clientMutationId) {
+    const cached = await readClientMutation(env, store, wsId, runId, clientMutationId);
+    if (cached) return replayMutationResponse(cached);
+  }
   const nowMs = Number.isFinite(Number(now)) ? Number(now) : Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const runtimeSecrets = collectRuntimeSecrets(env, store);
@@ -1457,6 +1676,17 @@ export async function approveAgentRun({
       durationMs: 0,
       error: denyMsg
     });
+    await emitRunEvent(env, store, {
+      runId,
+      workspaceId: wsId,
+      type: 'approval_decision',
+      status: 'denied',
+      title: `Denied ${pendingCall.name}`,
+      tool: pendingCall.name,
+      payload: { approval_id: approvalId, decision: 'deny', decided_by_device: decidedByDevice },
+      runtimeSecrets,
+      nowIso
+    });
     working.push(nativeMode
       ? { role: 'tool', tool_call_id: pendingCall.id, content: `ERROR: ${denyMsg} — user denied execution of ${pendingCall.name}` }
       : { role: 'user', content: `Tool result for ${pendingCall.id} (${pendingCall.name}):\nERROR: ${denyMsg} — user denied execution of ${pendingCall.name}` });
@@ -1535,6 +1765,16 @@ export async function approveAgentRun({
           finishedAt: new Date().toISOString(),
           runtimeSecrets
         });
+        await emitRunEvent(env, store, {
+          runId,
+          workspaceId: wsId,
+          type: 'unknown_outcome',
+          status: 'error',
+          title: `Unknown outcome for ${pendingCall.name}; run failed closed`,
+          tool: pendingCall.name,
+          payload: { idempotency_key: idempotencyKey },
+          runtimeSecrets
+        });
         await updateRunRecord(env, store, {
           runId,
           workspaceId: wsId,
@@ -1570,6 +1810,17 @@ export async function approveAgentRun({
     }
 
     const durationMs = Date.now() - started;
+    await emitRunEvent(env, store, {
+      runId,
+      workspaceId: wsId,
+      type: 'approval_decision',
+      status: 'approved',
+      title: `Approved and executed ${pendingCall.name}`,
+      tool: pendingCall.name,
+      durationMs,
+      payload: { approval_id: approvalId, decision: 'approve', ok: result.ok, idempotency_key: idempotencyKey, decided_by_device: decidedByDevice },
+      runtimeSecrets
+    });
     pushRedactedToolEvent(ctx, {
       step: ctx.steps,
       tool: pendingCall.name,
@@ -1598,7 +1849,7 @@ export async function approveAgentRun({
   const requestedToolCalls = Number(requestBody.max_tool_calls ?? requestBody.maxToolCalls);
   const maxToolCalls = Math.min(MAX_TOOL_CALLS_HARD_CAP, Math.max(1, Number.isFinite(requestedToolCalls) && requestedToolCalls > 0 ? requestedToolCalls : DEFAULT_MAX_TOOL_CALLS));
 
-  return continueAgentLoop({
+  const resumeResp = await continueAgentLoop({
     env,
     store,
     runId,
@@ -1628,6 +1879,13 @@ export async function approveAgentRun({
       : null,
     createdAt: existingRun.createdAt || nowIso
   });
+  if (clientMutationId) {
+    try {
+      const cloned = await resumeResp.clone().json();
+      await saveClientMutation(env, store, wsId, runId, clientMutationId, resumeResp.status, cloned);
+    } catch {}
+  }
+  return resumeResp;
 }
 
 /**
@@ -1673,5 +1931,165 @@ export async function getAgentRunStatus({
       gateway_attempts: redactObject(snapshot.attempts || [], runtimeSecrets),
       result: redactObject(snapshot.finalResponse || null, runtimeSecrets)
     }
+  });
+}
+
+/**
+ * Cancel a running or awaiting_approval agent run with `client_mutation_id` dedup.
+ * (`POST /v1/agent/runs/:id/cancel`)
+ */
+export async function cancelAgentRun({
+  env = {},
+  store,
+  runId,
+  workspaceId = null,
+  clientMutationId = null,
+  decidedByDevice = null,
+  now = Date.now()
+} = {}) {
+  const id = String(runId || '').trim();
+  if (!id) return errorResponse(400, 'Missing run id', 'missing_run_id');
+  const wsId = resolveWorkspaceId(env, workspaceId);
+  const mutId = clientMutationId ? String(clientMutationId).trim().slice(0, 128) : null;
+  if (mutId) {
+    const cached = await readClientMutation(env, store, wsId, id, mutId);
+    if (cached) return replayMutationResponse(cached);
+  }
+  const loaded = await loadRunRecord(env, store, wsId, id);
+  if (!loaded || !loaded.run) {
+    return errorResponse(404, `Agent run not found: ${id}`, 'run_not_found');
+  }
+  const run = loaded.run;
+  const nowIso = new Date(Number.isFinite(Number(now)) ? Number(now) : Date.now()).toISOString();
+  const runtimeSecrets = collectRuntimeSecrets(env, store);
+
+  if (run.status === 'cancelled') {
+    const body = { ok: true, run_id: id, workspace_id: wsId, status: 'cancelled', idempotent_replay: true };
+    if (mutId) await saveClientMutation(env, store, wsId, id, mutId, 200, body);
+    return jsonResponse(body);
+  }
+  if (run.status === 'completed' || run.status === 'failed' || run.status === 'expired') {
+    const body = { error: { code: 'run_not_cancellable', type: 'run_not_cancellable', message: `Run is already ${run.status}` }, run_id: id, status: run.status };
+    return jsonResponse(body, 409);
+  }
+
+  await updateRunRecord(env, store, {
+    runId: id,
+    workspaceId: wsId,
+    conversationId: run.conversationId || id,
+    status: 'cancelled',
+    mode: run.mode || 'ask',
+    stepCount: run.stepCount || 0,
+    toolCallCount: run.toolCallCount || 0,
+    errorStreak: run.errorStreak || 0,
+    snapshot: { ...(run.snapshot || {}), cancelledAt: nowIso, cancelledByDevice: decidedByDevice || null },
+    expiresAt: null,
+    createdAt: run.createdAt || nowIso,
+    nowIso,
+    runtimeSecrets
+  });
+
+  await emitRunEvent(env, store, {
+    runId: id,
+    workspaceId: wsId,
+    type: 'run_cancelled',
+    status: 'cancelled',
+    title: 'Agent run cancelled',
+    payload: { cancelled_by_device: decidedByDevice || null, client_mutation_id: mutId },
+    runtimeSecrets,
+    nowIso
+  });
+
+  const body = { ok: true, run_id: id, workspace_id: wsId, status: 'cancelled', cancelled_at: nowIso };
+  if (mutId) await saveClientMutation(env, store, wsId, id, mutId, 200, body);
+  return jsonResponse(body);
+}
+
+/**
+ * Replay monotonic `ProcessEvent` entries for a run after `lastEventSeq` / `Last-Event-ID`.
+ * Supports JSON and SSE (`Accept: text/event-stream` or `?stream=1`).
+ */
+export async function getAgentRunEvents({
+  env = {},
+  store,
+  runId,
+  workspaceId = null,
+  lastEventSeq = 0,
+  limit = 200,
+  stream = false
+} = {}) {
+  const id = String(runId || '').trim();
+  if (!id) return errorResponse(400, 'Missing run id', 'missing_run_id');
+  const wsId = resolveWorkspaceId(env, workspaceId);
+  const afterSeq = Math.max(0, Number.isFinite(Number(lastEventSeq)) ? Math.floor(Number(lastEventSeq)) : 0);
+  const cappedLimit = Math.max(1, Math.min(1000, Number(limit) || 200));
+
+  let events = [];
+  if (hasD1(env)) {
+    try {
+      const rows = await queryProcessEventsSince(env, wsId, id, { lastEventSeq: afterSeq, limit: cappedLimit });
+      events = rows.map(row => ({
+        run_id: row.runId,
+        event_seq: row.eventSeq,
+        workspace_id: row.workspaceId,
+        type: row.type,
+        status: row.status,
+        title: row.title,
+        tool: row.tool,
+        provider: row.provider,
+        model: row.model,
+        credential_group: row.credentialGroup,
+        duration_ms: row.durationMs,
+        payload: row.payload,
+        created_at: row.createdAt
+      }));
+    } catch {
+      events = [];
+    }
+  }
+  if (!events.length && !hasD1(env)) {
+    const kv = getKvBackend(env, store);
+    let list = null;
+    if (kv) {
+      list = await kv.getJson(kvEventsKey(wsId, id));
+    }
+    if (!Array.isArray(list)) {
+      list = memProcessEvents.get(`${wsId}::${id}`) || [];
+    }
+    events = list
+      .filter(ev => Number(ev.event_seq || 0) > afterSeq)
+      .slice(0, cappedLimit);
+  }
+
+  const maxSeq = events.length > 0
+    ? Number(events[events.length - 1].event_seq || afterSeq)
+    : afterSeq;
+
+  if (stream) {
+    const chunks = [];
+    for (const ev of events) {
+      chunks.push(`id: ${ev.event_seq}\nevent: process_event\ndata: ${JSON.stringify(ev)}\n\n`);
+    }
+    if (!events.length) {
+      chunks.push(`: no new events after seq ${afterSeq}\n\n`);
+    }
+    return new Response(chunks.join(''), {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-store',
+        'Connection': 'keep-alive',
+        'X-Sentient-Last-Event-Seq': String(maxSeq)
+      }
+    });
+  }
+
+  return jsonResponse({
+    ok: true,
+    run_id: id,
+    workspace_id: wsId,
+    after_seq: afterSeq,
+    last_event_seq: maxSeq,
+    events
   });
 }

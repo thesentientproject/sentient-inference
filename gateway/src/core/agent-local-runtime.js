@@ -9,6 +9,43 @@ import { spawn } from 'node:child_process';
 import { byteLength, normalizeWorkspacePath, truncateText } from './agent-tools.js';
 
 const MAX_FILE_BYTES = 1024 * 1024;
+export const DEFAULT_DISK_PRESSURE_THRESHOLD = 0.85;
+
+/**
+ * Check filesystem utilization (85% default guard from v2.1 Section 5.3).
+ * Injectable `statfsImpl` enables deterministic unit testing.
+ */
+export async function checkDiskPressure(targetDir, { threshold = DEFAULT_DISK_PRESSURE_THRESHOLD, statfsImpl = null } = {}) {
+  const fn = statfsImpl || (typeof fs.statfs === 'function' ? fs.statfs.bind(fs) : null);
+  if (!fn) return { ok: true, available: false, pressured: false, usedRatio: 0, usedPct: 0, threshold };
+  try {
+    const stat = await fn(targetDir);
+    const bsize = Number(stat?.bsize || 0);
+    const blocks = Number(stat?.blocks || 0);
+    const bavail = Number(stat?.bavail ?? stat?.bfree ?? 0);
+    if (!blocks || !bsize) {
+      return { ok: true, available: false, pressured: false, usedRatio: 0, usedPct: 0, threshold };
+    }
+    const totalBytes = blocks * bsize;
+    const freeBytes = Math.max(0, bavail * bsize);
+    const usedBytes = Math.max(0, totalBytes - freeBytes);
+    const usedRatio = usedBytes / totalBytes;
+    const pressured = usedRatio >= threshold;
+    return {
+      ok: true,
+      available: true,
+      pressured,
+      usedRatio: Number(usedRatio.toFixed(4)),
+      usedPct: Number((usedRatio * 100).toFixed(1)),
+      freeBytes,
+      totalBytes,
+      threshold,
+      ...(pressured ? { warning: `Disk usage at ${(usedRatio * 100).toFixed(1)}% (>= ${(threshold * 100).toFixed(0)}%); pausing non-essential trace/screenshot writes` } : {})
+    };
+  } catch (err) {
+    return { ok: false, available: false, pressured: false, usedRatio: 0, usedPct: 0, threshold, error: err?.message || String(err) };
+  }
+}
 
 function splitCommand(command) {
   const args = [];
@@ -65,6 +102,10 @@ export function createLocalToolRuntime(options = {}) {
   const execMaxOutputChars = options.execMaxOutputChars || 20000;
   const killGraceMs = Number.isFinite(Number(options.killGraceMs)) ? Math.max(50, Number(options.killGraceMs)) : 3000;
   const maxFileBytes = options.maxFileBytes || MAX_FILE_BYTES;
+  const diskPressureThreshold = Number.isFinite(Number(options.diskPressureThreshold))
+    ? Number(options.diskPressureThreshold)
+    : DEFAULT_DISK_PRESSURE_THRESHOLD;
+  const statfsImpl = options.statfsImpl || null;
 
   const toRelative = (input) => {
     if (typeof input !== 'string' || !input.trim()) throw new Error('Path is required');
@@ -144,6 +185,30 @@ export function createLocalToolRuntime(options = {}) {
 
   return {
     kind: 'local',
+    async getDiskPressure() {
+      return checkDiskPressure(root, { threshold: diskPressureThreshold, statfsImpl });
+    },
+    async writeArtifact(p, content) {
+      const pressure = await checkDiskPressure(root, { threshold: diskPressureThreshold, statfsImpl });
+      if (pressure.pressured) {
+        return {
+          ok: false,
+          paused: true,
+          code: 'disk_pressure',
+          error: pressure.warning,
+          pressure
+        };
+      }
+      const rel = toRelative(p);
+      const text = String(content ?? '');
+      if (byteLength(text) > maxFileBytes) throw new Error(`File too large (max ${maxFileBytes} bytes)`);
+      const { target } = await assertSafeWritablePath(rel);
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
+      await fs.writeFile(tmp, text, 'utf8');
+      await fs.rename(tmp, target);
+      return { ok: true, path: rel, bytes: byteLength(text), pressure };
+    },
     async webSearch(query, opts) {
       // Reuse the shared implementation with an injectable fetch.
       const { webSearch } = await import('./agent-tools.js');

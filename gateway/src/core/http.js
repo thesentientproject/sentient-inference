@@ -49,7 +49,7 @@ export function corsHeaders(request, env = null, { admin = false } = {}) {
   return {
     ...(origin ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {}),
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-API-Key, X-Paid-Token'
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-API-Key, X-Paid-Token, X-Workspace-Id, Last-Event-ID'
   };
 }
 
