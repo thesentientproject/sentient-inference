@@ -1225,6 +1225,22 @@
   @media (max-width: 390px) {
     #mode-badge { display: none; }
   }
+  .cd-pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 9px; border-radius: 999px;
+    font-size: 11px; font-weight: 600; white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.35);
+    color: var(--warn);
+  }
+  .cd-pill::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: 0.9; }
+  .cd-pill.ready {
+    background: rgba(34, 197, 94, 0.14);
+    border-color: rgba(34, 197, 94, 0.35);
+    color: var(--good);
+  }
 </style>
 </head>
 <body>
@@ -1410,6 +1426,80 @@
     return badge(state || 'unknown', cls, true);
   }
 
+  function fmtDuration(ms) {
+    const totalSec = Math.max(0, Math.ceil(Number(ms || 0) / 1000));
+    if (totalSec <= 0) return 'Ready';
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    const pad = n => String(n).padStart(2, '0');
+    if (h > 0) return `${h}h ${pad(m)}m ${pad(s)}s`;
+    if (m > 0) return `${m}m ${pad(s)}s`;
+    return `${s}s`;
+  }
+
+  function cooldownStats(keys = []) {
+    const now = Date.now();
+    const cooling = (keys || []).filter(k => k && Number(k.cooldownUntil) > now);
+    if (!cooling.length) return { count: 0, total: (keys || []).length, earliest: null, latest: null };
+    const times = cooling.map(k => Number(k.cooldownUntil)).sort((a, b) => a - b);
+    return { count: cooling.length, total: (keys || []).length, earliest: times[0], latest: times[times.length - 1] };
+  }
+
+  function cooldownPillHtml(until, prefix = '') {
+    const ts = Number(until || 0);
+    if (!ts) return '';
+    const rem = ts - Date.now();
+    const ready = rem <= 0;
+    const txt = ready ? 'Ready' : `${prefix ? prefix + ' ' : ''}${fmtDuration(rem)}`;
+    const title = ready ? 'Cooldown finished — refresh to sync' : `Cooldown ends ${new Date(ts).toLocaleString()}`;
+    return `<span class="cd-pill${ready ? ' ready' : ''}" data-cooldown-until="${ts}" data-cd-prefix="${esc(prefix)}" title="${esc(title)}">${esc(txt)}</span>`;
+  }
+
+  function groupCooldownPill(keys = [], labelPrefix = '') {
+    const st = cooldownStats(keys);
+    if (!st.count) return '';
+    const prefix = labelPrefix || (st.count === st.total ? 'Cooldown' : `${st.count}/${st.total} cooling · next`);
+    return cooldownPillHtml(st.earliest, prefix);
+  }
+
+  function updateCooldownTickers() {
+    const nodes = document.querySelectorAll('[data-cooldown-until]');
+    if (!nodes.length) {
+      if (store.cooldownTimer) { clearInterval(store.cooldownTimer); store.cooldownTimer = null; }
+      return;
+    }
+    const now = Date.now();
+    let activeCount = 0;
+    nodes.forEach(el => {
+      const ts = Number(el.dataset.cooldownUntil || 0);
+      const rem = ts - now;
+      if (rem <= 0) {
+        if (!el.classList.contains('ready')) {
+          el.classList.add('ready');
+          el.textContent = 'Ready';
+          el.title = 'Cooldown finished — refresh to sync';
+        }
+      } else {
+        activeCount++;
+        const prefix = el.dataset.cdPrefix || '';
+        el.textContent = `${prefix ? prefix + ' ' : ''}${fmtDuration(rem)}`;
+      }
+    });
+    if (!activeCount && store.cooldownTimer) {
+      clearInterval(store.cooldownTimer);
+      store.cooldownTimer = null;
+    }
+  }
+
+  function startCooldownTicker() {
+    if (store.cooldownTimer) { clearInterval(store.cooldownTimer); store.cooldownTimer = null; }
+    updateCooldownTickers();
+    if (document.querySelector('[data-cooldown-until]')) {
+      store.cooldownTimer = setInterval(updateCooldownTickers, 1000);
+    }
+  }
+
   async function api(path, opts = {}) {
     const headers = { ...(store.token ? { Authorization: `Bearer ${store.token}` } : {}), ...(opts.headers || {}) };
     let body = opts.body;
@@ -1473,6 +1563,7 @@
       mainEl.innerHTML = `<div class="card"><p style="color:var(--bad);margin:0">${esc(err.message || err)}</p></div>`;
     }
     if (typeof window.__syncDeviceProfile === 'function') window.__syncDeviceProfile();
+    startCooldownTicker();
   }
 
   function copyText(text, label = 'Copied to clipboard') {
@@ -2085,9 +2176,28 @@
     },
 
     async overview() {
-      const data = await api('/v1/admin/overview');
+      const [data, quotaData] = await Promise.all([
+        api('/v1/admin/overview'),
+        api('/v1/admin/quota').catch(() => ({ groups: [] }))
+      ]);
       setModeUi(data.mode, data.baseUrl);
       const pctKeys = data.keyStates.total ? Math.round((data.keyStates.active / data.keyStates.total) * 100) : 0;
+      const nowMs = Date.now();
+      const cooldownByProv = new Map();
+      for (const g of (quotaData.groups || [])) {
+        for (const k of (g.keys || [])) {
+          if (Number(k.cooldownUntil) > nowMs) {
+            const cur = cooldownByProv.get(g.provider) || { label: g.providerLabel || g.provider, id: g.provider, keys: [], totalKeys: 0 };
+            cur.keys.push(k);
+            cooldownByProv.set(g.provider, cur);
+          }
+        }
+      }
+      for (const g of (quotaData.groups || [])) {
+        const cur = cooldownByProv.get(g.provider);
+        if (cur) cur.totalKeys += (g.keys || []).length;
+      }
+      const coolingProvs = [...cooldownByProv.values()];
       content().innerHTML = `
         <div class="section-head">
           <div>
@@ -2121,6 +2231,31 @@
             <div class="stat-foot">${pctKeys}% active · ${esc(data.keyStates.cooldown)} cooldown · ${esc(data.keyStates.exhausted)} exhausted</div>
           </div>
         </div>
+        ${coolingProvs.length ? `
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Active Provider Cooldowns</h2>
+                <p class="sub" style="margin:2px 0 0">Live countdown until rate-limited keys become eligible again.</p>
+              </div>
+              <div class="row">
+                <button class="btn small secondary" data-jump="quota">Quota &amp; Health</button>
+                <button class="btn small secondary" data-action="reset-state">Reset Cooldowns</button>
+              </div>
+            </div>
+            <div class="table-wrap"><table>
+              <thead><tr><th>Provider</th><th>Cooling Keys</th><th>Next Ready</th><th>All Clear</th></tr></thead>
+              <tbody>${coolingProvs.map(p => {
+                const st = cooldownStats(p.keys);
+                return `<tr>
+                  <td><strong>${esc(p.label)}</strong> <span class="sub mono">${esc(p.id)}</span></td>
+                  <td class="num">${esc(st.count)} / ${esc(p.totalKeys)}</td>
+                  <td>${cooldownPillHtml(st.earliest)}</td>
+                  <td>${st.latest && st.latest !== st.earliest ? cooldownPillHtml(st.latest) : '<span class="sub">—</span>'}</td>
+                </tr>`;
+              }).join('')}</tbody>
+            </table></div>
+          </div>` : ''}
         <div class="grid-2">
           <div class="card">
             <div class="card-head">
@@ -2159,16 +2294,19 @@
     },
 
     async providers() {
-      const [data, localData] = await Promise.all([
+      const [data, localData, quotaData] = await Promise.all([
         api('/v1/admin/providers'),
-        api('/v1/admin/local-models').catch(() => ({ mode: store.mode, localhostAllowed: false, presets: [], configured: [] }))
+        api('/v1/admin/local-models').catch(() => ({ mode: store.mode, localhostAllowed: false, presets: [], configured: [] })),
+        api('/v1/admin/quota').catch(() => ({ groups: [] }))
       ]);
+      const quotaGroupKeys = new Map((quotaData.groups || []).map(g => [`${g.provider}/${g.group}`, g.keys || []]));
       store.providers = data.providers || [];
       const localPresets = localData.presets || [];
       const localConfigured = localData.configured || [];
       const cards = store.providers.map(p => {
         const hasKeys = providerHasKeys(p);
         const totalKeys = (p.groups || []).reduce((sum, g) => sum + Number(g.keyCount || 0), 0);
+        const allProvKeys = (p.groups || []).flatMap(g => quotaGroupKeys.get(`${p.id}/${g.name}`) || []);
         const searchHay = [
           p.id, p.label, p.protocol, p.baseUrl,
           ...(p.groups || []).flatMap(g => [g.name, g.env])
@@ -2185,6 +2323,7 @@
               ${p.custom ? badge('Custom') : ''}
             </div>
             <div class="summary-right">
+              ${groupCooldownPill(allProvKeys)}
               ${(p.missingConfig || []).length ? badge(`Needs ${p.missingConfig.join(', ')}`, 'warn', true) : ''}
               ${badge(hasKeys ? (totalKeys ? `${totalKeys} key(s)` : 'Keyless') : 'No keys', hasKeys ? 'ok' : 'warn')}
               <span class="sub">${esc((p.groups || []).length)} group(s)</span>
@@ -2230,7 +2369,10 @@
                     ${g.keyless ? badge('Keyless', 'ok') : badge(g.keySource || 'env', g.keyCount ? 'info' : '')}
                     <span class="sub mono">${esc(g.env || 'no env')}</span>
                   </div>
-                  <span class="key-stat-pill">${esc(g.availableKeys)} ready / ${esc(g.keyCount)} keys</span>
+                  <div class="row" style="gap:6px">
+                    ${groupCooldownPill(quotaGroupKeys.get(`${p.id}/${g.name}`) || [])}
+                    <span class="key-stat-pill">${esc(g.availableKeys)} ready / ${esc(g.keyCount)} keys</span>
+                  </div>
                 </div>
                 <div class="fields-grid">
                   <div><label>Env Variable</label><input type="text" data-field="env" value="${esc(g.env || '')}" ${g.keyless ? 'disabled' : ''} /></div>
@@ -2470,7 +2612,7 @@
         <tr data-confkey-row data-search="${esc(hay)}">
           <td><strong style="font-size:12.5px">${esc(k.providerLabel)}</strong><div class="sub mono">${esc(k.group)} · ${esc(k.env || '')}</div></td>
           <td class="mono">${esc(k.masked)}</td>
-          <td>${keyStateBadge(k.state)}</td>
+          <td><div style="display:grid;gap:4px">${keyStateBadge(k.state)}${Number(k.cooldownUntil) > Date.now() ? cooldownPillHtml(k.cooldownUntil) : ''}</div></td>
           <td>
             <div style="display:grid;gap:5px;min-width:170px">
               <div class="row" style="gap:5px">${fmtMeta(k) || '<span class="sub">—</span>'}</div>
@@ -2509,6 +2651,7 @@
               <span class="sub mono">${esc(g.env || 'keyless')}</span>
             </div>
             <div class="summary-right">
+              ${groupCooldownPill(g.keys || [])}
               ${(g.missingConfig || []).length ? badge(`Needs ${g.missingConfig.join(', ')}`, 'warn', true) : ''}
               ${g.keyless ? badge('Keyless', 'ok', true) : badge(count ? `${count} key(s) · ${g.keySource || 'env'}` : 'Not configured', count ? 'ok' : 'warn', true)}
             </div>
@@ -2553,7 +2696,7 @@
                       <button class="btn secondary small" type="button" data-action="save-key-meta" data-fp="${esc(k.fingerprint)}">Save</button>
                     </div>
                     ${k.reason ? `<div class="sub" style="color:var(--warn)">Reason: ${esc(k.reason)}</div>` : ''}
-                    ${k.cooldownUntil ? `<div class="sub">Cooldown until ${esc(new Date(k.cooldownUntil).toLocaleString())}</div>` : ''}
+                    ${k.cooldownUntil ? `<div class="row" style="gap:6px;align-items:center">${cooldownPillHtml(k.cooldownUntil, 'Cooldown')}<span class="sub">${esc(new Date(k.cooldownUntil).toLocaleTimeString())}</span></div>` : ''}
                   </div>`).join('') || '<div class="sub">No keys stored yet — paste one or more keys below to stack them for failover.</div>'}
               </div>
               <div>
@@ -2780,7 +2923,16 @@
           <div class="card" style="display:grid;gap:12px">
             <div class="row between">
               <div><h3 style="margin:0">${esc(g.providerLabel || g.provider)} · ${esc(g.group)}</h3><span class="sub mono">${esc(g.env || 'keyless')}</span></div>
-              ${badge('Tiers: ' + g.allowedTiers, 'info')}
+              <div class="row" style="gap:6px">
+                ${(() => {
+                  const st = cooldownStats(g.keys || []);
+                  if (!st.count) return '';
+                  const parts = [cooldownPillHtml(st.earliest, st.count === st.total ? 'Next' : `${st.count}/${st.total} cooling · next`)];
+                  if (st.latest && st.latest !== st.earliest) parts.push(cooldownPillHtml(st.latest, 'all clear'));
+                  return parts.join(' ');
+                })()}
+                ${badge('Tiers: ' + g.allowedTiers, 'info')}
+              </div>
             </div>
             <div class="kv-grid">
               <div class="kv-item"><dt>Quota Used / Limit / Left</dt><dd class="num">${esc(g.quotaUsed)} / ${g.quotaLimit == null ? '∞' : esc(g.quotaLimit)} / ${g.quotaRemaining == null ? '∞' : esc(g.quotaRemaining)}</dd></div>
@@ -2794,7 +2946,7 @@
                 <td class="mono">${esc(k.masked)}</td><td>${keyStateBadge(k.state)}</td>
                 <td class="num">${esc(k.usage?.rpm ?? 0)}</td><td class="num">${esc(k.usage?.tpm ?? 0)}</td>
                 <td class="num">${esc(k.usage?.requests ?? 0)} / ${esc(k.usage?.tokens ?? 0)}</td>
-                <td>${k.cooldownUntil ? esc(new Date(k.cooldownUntil).toLocaleString()) : '—'}</td>
+                <td>${k.cooldownUntil ? cooldownPillHtml(k.cooldownUntil) : '—'}</td>
               </tr>`).join('')}</tbody>
             </table></div>` : ''}
           </div>`).join('') || '<div class="card empty">No quota or key activity recorded yet.</div>'}
