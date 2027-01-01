@@ -540,7 +540,8 @@ export const PROVIDERS_SEED = [
     ],
     "catalog": {
       "models": []
-    }
+    },
+    "statusNote": "Requires vendor/model IDs (e.g., openai/gpt-4o, deepseek/deepseek-r1); bare names return 404."
   },
   {
     "id": "pollinations_text",
@@ -1376,7 +1377,8 @@ export const PROVIDERS_SEED = [
     ],
     "catalog": {
       "models": []
-    }
+    },
+    "statusNote": "Docs confirm /api/v1/chat/completions with X-API-Key or Bearer auth."
   },
   {
     "id": "aion",
@@ -1400,7 +1402,8 @@ export const PROVIDERS_SEED = [
     ],
     "catalog": {
       "models": []
-    }
+    },
+    "statusNote": "Free tier requires payment card verification (not charged)."
   },
   {
     "id": "longcat",
@@ -1524,7 +1527,7 @@ export const PROVIDERS_SEED = [
   },
   {
     "id": "logfare",
-    "label": "Logfare AI (Free Tier)",
+    "label": "Logfare AI (Shut Down)",
     "protocol": "openai",
     "baseUrl": "https://logfare.ai/v1",
     "baseUrlEnv": "LOGFARE_BASE_URL",
@@ -1544,7 +1547,8 @@ export const PROVIDERS_SEED = [
     ],
     "catalog": {
       "models": []
-    }
+    },
+    "statusNote": "Logfare permanently shut down its API on December 17, 2026."
   },
   {
     "id": "simplellm",

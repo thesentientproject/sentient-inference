@@ -2250,6 +2250,37 @@
         }
       }
     },
+    "/v1/embeddings": {
+      "post": {
+        "summary": "OpenAI-compatible embeddings proxy",
+        "description": "Forwards /v1/embeddings to an explicit provider/model or the first configured embeddings-capable provider (cloudflare, openrouter, nvidia, mistral, together, siliconflow, huggingface). Returns 501 when no embeddings provider is configured.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "required": ["input"], "properties": { "model": { "type": "string" }, "input": {}, "encoding_format": { "type": "string" }, "dimensions": { "type": "integer" } } } } }
+        },
+        "responses": {
+          "200": { "description": "OpenAI embeddings response" },
+          "400": { "description": "Missing input" },
+          "501": { "description": "No embeddings-capable provider configured" }
+        }
+      }
+    },
+    "/v1/channels/wechat": {
+      "get": {
+        "summary": "WeChat Work (WeCom) callback URL verification",
+        "description": "Verifies SHA-1 msg_signature over sorted [WECHAT_TOKEN, timestamp, nonce, echostr], decrypts echostr via AES-256-CBC (32-byte PKCS#7) using WECHAT_ENCODING_AES_KEY, validates WECHAT_CORP_ID when set, and echoes decrypted plaintext.",
+        "parameters": [
+          { "name": "msg_signature", "in": "query", "schema": { "type": "string" } },
+          { "name": "timestamp", "in": "query", "schema": { "type": "string" } },
+          { "name": "nonce", "in": "query", "schema": { "type": "string" } },
+          { "name": "echostr", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Decrypted echostr plaintext" },
+          "401": { "description": "Invalid signature or decrypt failure" }
+        }
+      }
+    },
     "/v1/channels/whatsapp": {
       "get": {
         "summary": "WhatsApp Cloud API webhook verification handshake",
@@ -2268,7 +2299,7 @@
     "/v1/channels/{channel}": {
       "post": {
         "summary": "Inbound channel message for the agent",
-        "description": "Verifies each platform's latest official webhook signature, normalizes the payload, runs the read-only agent loop, and delivers the reply. Telegram: x-telegram-bot-api-secret-token. Slack: x-slack-request-timestamp + x-slack-signature (HMAC-SHA256 over v0:{timestamp}:{rawBody}) + url_verification echo. Discord: Ed25519 (X-Signature-Ed25519 + X-Signature-Timestamp with DISCORD_PUBLIC_KEY; type 1 PING -> PONG, type 2 -> type 4 reply) or DISCORD_CHANNEL_SECRET relay. WhatsApp: X-Hub-Signature-256 (Graph API v27.0 outbound). LINE: x-line-signature (Base64 HMAC-SHA256). Twilio: X-Twilio-Signature (HMAC-SHA1 Base64 over form-urlencoded params or JSON bodySHA256) or TWILIO_CHANNEL_SECRET relay. Teams: Authorization: HMAC <Base64 HMAC-SHA256> with Base64-decoded TEAMS_SECURITY_TOKEN (returns type:\"message\") or TEAMS_WEBHOOK_SECRET relay. KakaoTalk/WeChat/Webhook: x-channel-secret. Sessions are per channel+peer.",
+        "description": "Verifies each platform's latest official webhook signature, normalizes the payload, runs the read-only agent loop, and delivers the reply. Telegram: x-telegram-bot-api-secret-token. Slack: x-slack-request-timestamp + x-slack-signature (HMAC-SHA256 over v0:{timestamp}:{rawBody}) + url_verification echo. Discord: Ed25519 (X-Signature-Ed25519 + X-Signature-Timestamp with DISCORD_PUBLIC_KEY; type 1 PING -> PONG, type 2 -> type 4 reply) or DISCORD_CHANNEL_SECRET relay. WhatsApp: X-Hub-Signature-256 (Graph API v27.0 outbound). LINE: x-line-signature (Base64 HMAC-SHA256). Twilio: X-Twilio-Signature (HMAC-SHA1 Base64 over form-urlencoded params or JSON bodySHA256) with TwiML XML response for form webhooks, or TWILIO_CHANNEL_SECRET relay. Teams: Authorization: HMAC <Base64 HMAC-SHA256> with Base64-decoded TEAMS_SECURITY_TOKEN (returns type:\"message\") or TEAMS_WEBHOOK_SECRET relay. WeChat Work: native XML AES-256-CBC (32-byte PKCS#7) + SHA-1 msg_signature + encrypted XML passive reply, or WECHAT_CHANNEL_SECRET JSON relay. KakaoTalk: ?token= query param (OpenBuilder Skill UI) or x-channel-secret custom header (Talk Bot Webhook). Webhook: x-channel-secret. Sessions are per channel+peer.",
         "parameters": [
           {
             "name": "channel",
@@ -2304,6 +2335,9 @@
                 "type": "object",
                 "additionalProperties": { "type": "string" }
               }
+            },
+            "application/xml": {
+              "schema": { "type": "string" }
             }
           }
         },
@@ -4115,6 +4149,37 @@
               }
             }
           }
+        }
+      }
+    },
+    "/v1/embeddings": {
+      "post": {
+        "summary": "OpenAI-compatible embeddings proxy",
+        "description": "Forwards /v1/embeddings to an explicit provider/model or the first configured embeddings-capable provider (cloudflare, openrouter, nvidia, mistral, together, siliconflow, huggingface). Returns 501 when no embeddings provider is configured.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "required": ["input"], "properties": { "model": { "type": "string" }, "input": {}, "encoding_format": { "type": "string" }, "dimensions": { "type": "integer" } } } } }
+        },
+        "responses": {
+          "200": { "description": "OpenAI embeddings response" },
+          "400": { "description": "Missing input" },
+          "501": { "description": "No embeddings-capable provider configured" }
+        }
+      }
+    },
+    "/v1/channels/wechat": {
+      "get": {
+        "summary": "WeChat Work (WeCom) callback URL verification",
+        "description": "Verifies SHA-1 msg_signature over sorted [WECHAT_TOKEN, timestamp, nonce, echostr], decrypts echostr via AES-256-CBC (32-byte PKCS#7) using WECHAT_ENCODING_AES_KEY, validates WECHAT_CORP_ID when set, and echoes decrypted plaintext.",
+        "parameters": [
+          { "name": "msg_signature", "in": "query", "schema": { "type": "string" } },
+          { "name": "timestamp", "in": "query", "schema": { "type": "string" } },
+          { "name": "nonce", "in": "query", "schema": { "type": "string" } },
+          { "name": "echostr", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Decrypted echostr plaintext" },
+          "401": { "description": "Invalid signature or decrypt failure" }
         }
       }
     },

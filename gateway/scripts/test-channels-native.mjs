@@ -13,10 +13,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { handleChannelMessage } from '../src/core/channels.js';
+import { handleChannelMessage, verifyWecomGetHandshake, wecomDecryptMessage, wecomEncryptMessage } from '../src/core/channels.js';
 import { createLocalToolRuntime } from '../src/core/agent-local-runtime.js';
 import { buildProviderRequest } from '../src/core/adapters.js';
 import { emptyState } from '../src/core/state.js';
+import worker from '../src/worker.js';
 
 let passed = 0;
 async function test(name, fn) {
@@ -303,6 +304,144 @@ await test('Groq buildProviderRequest strips logprobs, logit_bias, top_logprobs 
   assert.equal(built.payload.top_logprobs, undefined);
   assert.equal(built.payload.logit_bias, undefined);
   assert.equal(built.payload.n, 1);
+});
+
+await test('WeChat Work (WeCom) native GET echostr & POST XML AES-256-CBC (32-byte PKCS#7 <=16 & >16 pad)', async () => {
+  const rawKey = crypto.randomBytes(32);
+  const encodingAesKey = rawKey.toString('base64').replace(/=+$/, '');
+  const iv = rawKey.subarray(0, 16);
+  const token = 'wecom_tok_123';
+  const corpId = 'ww_test_corp';
+
+  const nodeEncrypt = (plainText) => {
+    const rand = crypto.randomBytes(16);
+    const msgBuf = Buffer.from(plainText, 'utf8');
+    const lenBuf = Buffer.alloc(4);
+    lenBuf.writeUInt32BE(msgBuf.length, 0);
+    const idBuf = Buffer.from(corpId, 'utf8');
+    const content = Buffer.concat([rand, lenBuf, msgBuf, idBuf]);
+    const padLen = 32 - (content.length % 32);
+    const padded = Buffer.concat([content, Buffer.alloc(padLen, padLen)]);
+    const cipher = crypto.createCipheriv('aes-256-cbc', rawKey, iv);
+    cipher.setAutoPadding(false);
+    return Buffer.concat([cipher.update(padded), cipher.final()]).toString('base64');
+  };
+  const sha1 = (parts) => crypto.createHash('sha1').update([...parts].sort().join('')).digest('hex');
+
+  // Test two lengths so one triggers padLen <= 16 and the other triggers padLen > 16 (e.g. 20+)
+  for (const echo of ['SHORT', 'ECHO_LONGER_PAYLOAD_FOR_32_BYTE_PAD_CHECK_12345']) {
+    const enc = nodeEncrypt(echo);
+    const ts = '1767300000';
+    const nonce = 'n_99';
+    const sp = new URLSearchParams({ msg_signature: sha1([token, ts, nonce, enc]), timestamp: ts, nonce, echostr: enc });
+    const res = await verifyWecomGetHandshake({ searchParams: sp, env: { WECHAT_TOKEN: token, WECHAT_ENCODING_AES_KEY: encodingAesKey, WECHAT_CORP_ID: corpId } });
+    assert.equal(res.status, 200);
+    assert.equal(res.rawBody, echo);
+  }
+
+  // Bad signature rejected
+  const badSp = new URLSearchParams({ msg_signature: 'deadbeef', timestamp: '1', nonce: '2', echostr: nodeEncrypt('x') });
+  const badGet = await verifyWecomGetHandshake({ searchParams: badSp, env: { WECHAT_TOKEN: token, WECHAT_ENCODING_AES_KEY: encodingAesKey, WECHAT_CORP_ID: corpId } });
+  assert.equal(badGet.status, 401);
+
+  // POST XML decrypt -> agent -> encrypted XML reply decrypt round-trip
+  const innerXml = '<xml><ToUserName><![CDATA[ww_bot]]></ToUserName><FromUserName><![CDATA[alice]]></FromUserName><CreateTime>1767300000</CreateTime><MsgType><![CDATA[text]]></MsgType><Content><![CDATA[Hi WeCom]]></Content><MsgId>123</MsgId></xml>';
+  const encIn = nodeEncrypt(innerXml);
+  const ts = '1767300001';
+  const nonce = 'n_post';
+  const sig = sha1([token, ts, nonce, encIn]);
+  const rawXml = `<xml><ToUserName><![CDATA[ww_bot]]></ToUserName><Encrypt><![CDATA[${encIn}]]></Encrypt></xml>`;
+  const postRes = await handleChannelMessage({
+    channel: 'wechat',
+    payload: { rawXml },
+    rawBody: rawXml,
+    searchParams: new URLSearchParams({ msg_signature: sig, timestamp: ts, nonce }),
+    headers: new Headers({ 'content-type': 'application/xml' }),
+    env: withRuntime({ WECHAT_TOKEN: token, WECHAT_ENCODING_AES_KEY: encodingAesKey, WECHAT_CORP_ID: corpId }),
+    store: dummyStore,
+    fetchImpl: okModelFetch('WECOM_REPLY_OK')
+  });
+  assert.equal(postRes.status, 200);
+  assert.equal(postRes.contentType, 'application/xml; charset=utf-8');
+  const encOut = (postRes.rawBody.match(/<Encrypt><!\[CDATA\[([^\]]+)\]\]><\/Encrypt>/) || [])[1];
+  assert.ok(encOut, 'Expected encrypted XML reply');
+  const decOut = await wecomDecryptMessage(encOut, encodingAesKey, corpId);
+  assert.ok(decOut.msg.includes('WECOM_REPLY_OK'), `Unexpected decrypted reply: ${decOut.msg}`);
+
+  // Also test our encryptor directly with Node's raw AES-256-CBC decrypt
+  const ourEnc = await wecomEncryptMessage('ROUNDTRIP_NODE_CHECK', encodingAesKey, corpId);
+  const decipher = crypto.createDecipheriv('aes-256-cbc', rawKey, iv);
+  decipher.setAutoPadding(false);
+  const decBuf = Buffer.concat([decipher.update(Buffer.from(ourEnc, 'base64')), decipher.final()]);
+  const padByte = decBuf[decBuf.length - 1];
+  assert.ok(padByte >= 1 && padByte <= 32);
+  const unpad = decBuf.subarray(0, decBuf.length - padByte);
+  const len = unpad.readUInt32BE(16);
+  assert.equal(unpad.subarray(20, 20 + len).toString('utf8'), 'ROUNDTRIP_NODE_CHECK');
+  assert.equal(unpad.subarray(20 + len).toString('utf8'), corpId);
+});
+
+await test('KakaoTalk accepts ?token= URL secret (OpenBuilder Skill UI) and rejects invalid token', async () => {
+  const payload = { userRequest: { utterance: 'Hi Kakao', user: { id: 'k1' } } };
+  const env = withRuntime({ KAKAO_CHANNEL_SECRET: 'kakao_url_secret' });
+
+  const badRes = await handleChannelMessage({
+    channel: 'kakaotalk',
+    payload,
+    searchParams: new URLSearchParams({ token: 'wrong' }),
+    headers: new Headers(),
+    env,
+    store: dummyStore,
+    fetchImpl: okModelFetch('NO')
+  });
+  assert.equal(badRes.status, 401);
+
+  const okRes = await handleChannelMessage({
+    channel: 'kakaotalk',
+    payload,
+    searchParams: new URLSearchParams({ token: 'kakao_url_secret' }),
+    headers: new Headers(),
+    env,
+    store: dummyStore,
+    fetchImpl: okModelFetch('KAKAO_OK')
+  });
+  assert.equal(okRes.status, 200);
+  assert.equal(okRes.body.version, '2.0');
+  assert.equal(okRes.body.template.outputs[0].simpleText.text, 'KAKAO_OK');
+});
+
+await test('Twilio form-urlencoded returns escaped TwiML XML (and empty <Response/> when REST delivers)', async () => {
+  const authToken = 'tw_xml_tok';
+  const formUrl = 'https://gw.example.com/v1/channels/twilio';
+  const formParams = { Body: 'Hi', From: '+15551234567', MessageSid: 'SM99' };
+  const sigInput = formUrl + Object.keys(formParams).sort().map(k => k + formParams[k]).join('');
+  const formSig = crypto.createHmac('sha1', authToken).update(sigInput).digest('base64');
+
+  const res = await handleChannelMessage({
+    channel: 'twilio',
+    payload: formParams,
+    formParams,
+    requestUrl: formUrl,
+    headers: new Headers({ 'x-twilio-signature': formSig }),
+    env: withRuntime({ TWILIO_AUTH_TOKEN: authToken }),
+    store: dummyStore,
+    fetchImpl: okModelFetch('A < B & C')
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.contentType, 'text/xml; charset=utf-8');
+  assert.equal(res.rawBody, '<?xml version="1.0" encoding="UTF-8"?><Response><Message>A &lt; B &amp; C</Message></Response>');
+});
+
+await test('Worker POST /v1/embeddings returns 501 cleanly when no embeddings provider is configured', async () => {
+  const req = new Request('https://gw.example.com/v1/embeddings', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer gw_test_tok', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'auto', input: 'hello world' })
+  });
+  const res = await worker.fetch(req, { GATEWAY_TOKEN: 'gw_test_tok' });
+  assert.equal(res.status, 501);
+  const j = await res.json();
+  assert.equal(j.error?.code, 'embeddings_unavailable');
 });
 
 console.log(`\n${passed}/${passed} native channel & provider doc tests passed`);

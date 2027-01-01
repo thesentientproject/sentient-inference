@@ -96,25 +96,26 @@ export const CHANNEL_CATALOG = [
   },
   {
     id: 'kakaotalk',
-    label: 'KakaoTalk (OpenBuilder)',
+    label: 'KakaoTalk (OpenBuilder / Bot Webhook)',
     category: 'messenger',
     supportedOnWorkers: true,
     webhookPath: '/v1/channels/kakaotalk',
     secretEnv: 'KAKAO_CHANNEL_SECRET',
     tokenEnv: null,
     docsUrl: 'https://kakaobusiness.gitbook.io/main/tool/chatbot/skill_guide',
-    steps: 'Point your Kakao i OpenBuilder Skill URL to /v1/channels/kakaotalk with header x-channel-secret matching KAKAO_CHANNEL_SECRET. Replies return native Skill v2 JSON.'
+    steps: 'For Kakao i OpenBuilder Skills (no custom header UI), append ?token=<KAKAO_CHANNEL_SECRET> to the webhook URL. For Kakao Talk Bot Webhooks, send custom header x-channel-secret matching KAKAO_CHANNEL_SECRET. Replies return native Skill v2 JSON.'
   },
   {
     id: 'wechat',
-    label: 'WeChat Work / Bot',
+    label: 'WeChat Work (WeCom)',
     category: 'messenger',
     supportedOnWorkers: true,
     webhookPath: '/v1/channels/wechat',
-    secretEnv: 'WECHAT_CHANNEL_SECRET',
+    secretEnv: 'WECHAT_TOKEN',
     tokenEnv: 'WECHAT_WEBHOOK_URL',
-    docsUrl: 'https://developer.work.weixin.qq.com/document/',
-    steps: 'Relay WeChat messages with header x-channel-secret matching WECHAT_CHANNEL_SECRET. Optionally set WECHAT_WEBHOOK_URL for outbound push delivery.'
+    extraEnv: ['WECHAT_ENCODING_AES_KEY', 'WECHAT_CORP_ID', 'WECHAT_CHANNEL_SECRET'],
+    docsUrl: 'https://developer.work.weixin.qq.com/document/path/90930',
+    steps: 'Native Safe Mode: set WECHAT_TOKEN, WECHAT_ENCODING_AES_KEY (43 chars), and optional WECHAT_CORP_ID for official GET echostr verification + POST XML AES-256-CBC (32-byte PKCS#7) + encrypted passive XML reply. Relay mode: set WECHAT_CHANNEL_SECRET and send JSON with x-channel-secret.'
   },
   {
     id: 'twilio',
@@ -153,14 +154,14 @@ export const CHANNEL_CATALOG = [
   },
   {
     id: 'signal',
-    label: 'Signal (Self-Hosted Only)',
+    label: 'Signal (Self-Hosted Bridge)',
     category: 'messenger',
     supportedOnWorkers: false,
     webhookPath: null,
     secretEnv: null,
     tokenEnv: null,
-    docsUrl: 'https://github.com/AsamK/signal-cli',
-    steps: 'Signal requires a local signal-cli daemon and cannot run inside Cloudflare Workers. Run it alongside the self-hosted Node/Docker companion runtime and bridge via /v1/channels/webhook.'
+    docsUrl: 'https://github.com/bbernhard/signal-cli-rest-api',
+    steps: 'Signal has no serverless webhook API. Run bbernhard/signal-cli-rest-api (Docker/VPS) and bridge inbound envelopes to /v1/channels/webhook with x-channel-secret matching WEBHOOK_CHANNEL_SECRET.'
   }
 ];
 
@@ -315,6 +316,150 @@ async function verifyLineSignature({ headers, rawBody, secret }) {
   if (!sig) return false;
   const mac = await hmacSha256Bytes(secret, rawBody);
   return timingEqual(chBytesToBase64(mac), sig);
+}
+
+// ============================================================================
+// WeChat Work (WeCom) official AES-256-CBC + SHA-1 + 32-byte PKCS#7 (WebCrypto)
+// ============================================================================
+
+function chXmlEscape(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function chCdataEscape(value) {
+  return String(value ?? '').replace(/\]\]>/g, ']]]]><![CDATA[>');
+}
+
+function chParseXmlTag(xml, tag) {
+  const reCdata = new RegExp(`<${tag}>\\s*<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>\\s*<\\/${tag}>`, 'i');
+  const m1 = String(xml || '').match(reCdata);
+  if (m1) return m1[1];
+  const rePlain = new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, 'i');
+  const m2 = String(xml || '').match(rePlain);
+  return m2 ? m2[1].trim() : '';
+}
+
+async function chSha1Hex(parts) {
+  const sorted = parts.map(p => String(p ?? '')).sort().join('');
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(sorted)));
+  return [...digest].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function chWecomPkcs7Pad32(data) {
+  const blockSize = 32;
+  const padLen = blockSize - (data.length % blockSize);
+  const out = new Uint8Array(data.length + padLen);
+  out.set(data, 0);
+  out.fill(padLen, data.length);
+  return out;
+}
+
+function chWecomPkcs7Unpad32(data) {
+  if (!data || data.length === 0) return null;
+  const pad = data[data.length - 1];
+  if (pad < 1 || pad > 32 || pad > data.length) return null;
+  for (let i = data.length - pad; i < data.length; i++) {
+    if (data[i] !== pad) return null;
+  }
+  return data.subarray(0, data.length - pad);
+}
+
+async function chWecomImportKey(encodingAesKey) {
+  const raw = String(encodingAesKey || '').trim();
+  if (!raw) return null;
+  const keyBytes = chBase64ToBytes(raw.endsWith('=') ? raw : `${raw}=`);
+  if (!keyBytes || keyBytes.length !== 32) return null;
+  const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-CBC' }, false, ['encrypt', 'decrypt']);
+  return { key, iv: keyBytes.slice(0, 16) };
+}
+
+export async function wecomDecryptMessage(encryptB64, encodingAesKey, expectedCorpId = '') {
+  const imported = await chWecomImportKey(encodingAesKey);
+  if (!imported) throw new Error('invalid_wechat_encoding_aes_key');
+  const cipher = chBase64ToBytes(encryptB64);
+  if (!cipher || cipher.length < 16 || cipher.length % 16 !== 0) {
+    throw new Error('invalid_wechat_ciphertext');
+  }
+  // WebCrypto AES-CBC enforces 16-byte PKCS#7 on decrypt; WeCom uses 32-byte PKCS#7.
+  // Append one encrypted 0x10-padded block using the final ciphertext block as IV so
+  // WebCrypto strips only that synthetic block, letting us validate 1..32-byte padding.
+  const lastBlock = cipher.subarray(cipher.length - 16);
+  const padBlock = new Uint8Array(await crypto.subtle.encrypt(
+    { name: 'AES-CBC', iv: lastBlock },
+    imported.key,
+    new Uint8Array(0)
+  ));
+  const combined = new Uint8Array(cipher.length + padBlock.length);
+  combined.set(cipher, 0);
+  combined.set(padBlock, cipher.length);
+  const rawPlain = new Uint8Array(await crypto.subtle.decrypt(
+    { name: 'AES-CBC', iv: imported.iv },
+    imported.key,
+    combined
+  ));
+  const unpadded = chWecomPkcs7Unpad32(rawPlain);
+  if (!unpadded || unpadded.length < 20) throw new Error('invalid_wechat_padding');
+  const view = new DataView(unpadded.buffer, unpadded.byteOffset, unpadded.byteLength);
+  const msgLen = view.getUint32(16, false);
+  if (20 + msgLen > unpadded.length) throw new Error('invalid_wechat_msg_len');
+  const msgBytes = unpadded.subarray(20, 20 + msgLen);
+  const receiveId = new TextDecoder().decode(unpadded.subarray(20 + msgLen));
+  if (expectedCorpId && receiveId && !timingEqual(receiveId, expectedCorpId)) {
+    throw new Error('wechat_corp_id_mismatch');
+  }
+  return { msg: new TextDecoder().decode(msgBytes), receiveId };
+}
+
+export async function wecomEncryptMessage(plainText, encodingAesKey, corpId = '') {
+  const imported = await chWecomImportKey(encodingAesKey);
+  if (!imported) throw new Error('invalid_wechat_encoding_aes_key');
+  const random16 = new Uint8Array(16);
+  crypto.getRandomValues(random16);
+  const msgBytes = new TextEncoder().encode(String(plainText ?? ''));
+  const idBytes = new TextEncoder().encode(String(corpId ?? ''));
+  const lenBytes = new Uint8Array(4);
+  new DataView(lenBytes.buffer).setUint32(0, msgBytes.length, false);
+  const content = new Uint8Array(16 + 4 + msgBytes.length + idBytes.length);
+  content.set(random16, 0);
+  content.set(lenBytes, 16);
+  content.set(msgBytes, 20);
+  content.set(idBytes, 20 + msgBytes.length);
+  const padded = chWecomPkcs7Pad32(content);
+  const encrypted = new Uint8Array(await crypto.subtle.encrypt(
+    { name: 'AES-CBC', iv: imported.iv },
+    imported.key,
+    padded
+  ));
+  // Since `padded` is a multiple of 32 (and 16), WebCrypto adds one trailing 16-byte 0x10 block; drop it.
+  return chBytesToBase64(encrypted.subarray(0, encrypted.length - 16));
+}
+
+export async function verifyWecomGetHandshake({ searchParams, env = {} }) {
+  const token = String(env.WECHAT_TOKEN || '');
+  const aesKey = String(env.WECHAT_ENCODING_AES_KEY || '');
+  const corpId = String(env.WECHAT_CORP_ID || '');
+  const msgSig = searchParams?.get('msg_signature') || '';
+  const ts = searchParams?.get('timestamp') || '';
+  const nonce = searchParams?.get('nonce') || '';
+  const echostr = searchParams?.get('echostr') || '';
+  if (!token || !aesKey || !msgSig || !ts || !nonce || !echostr) {
+    return { status: 401, contentType: 'text/plain; charset=utf-8', rawBody: 'unauthorized' };
+  }
+  const expectedSig = await chSha1Hex([token, ts, nonce, echostr]);
+  if (!timingEqual(expectedSig, msgSig.toLowerCase())) {
+    return { status: 401, contentType: 'text/plain; charset=utf-8', rawBody: 'invalid signature' };
+  }
+  try {
+    const { msg } = await wecomDecryptMessage(echostr, aesKey, corpId);
+    return { status: 200, contentType: 'text/plain; charset=utf-8', rawBody: msg };
+  } catch {
+    return { status: 401, contentType: 'text/plain; charset=utf-8', rawBody: 'decrypt failed' };
+  }
 }
 
 function telegramText(payload) {
@@ -654,6 +799,7 @@ export async function handleChannelMessage({
   rawBody = '',
   requestUrl = '',
   formParams = null,
+  searchParams = null,
   env,
   store,
   fetchImpl = globalThis.fetch,
@@ -667,6 +813,7 @@ export async function handleChannelMessage({
     return { status: 403, body: { ok: false, error: { message: `Channel "${channel}" is disabled in settings`, type: 'channel_disabled', code: 'channel_disabled' } } };
   }
 
+  let wecomReplyCtx = null;
   if (channel === 'telegram') {
     const expected = String(env.TELEGRAM_WEBHOOK_SECRET || '');
     const actual = headers.get('x-telegram-bot-api-secret-token') || '';
@@ -685,12 +832,40 @@ export async function handleChannelMessage({
     if (!edOk && !relayOk) return secretError();
   } else if (channel === 'kakaotalk') {
     const expected = String(env.KAKAO_CHANNEL_SECRET || '');
-    const actual = headers.get('x-channel-secret') || '';
-    if (!expected || !timingEqual(actual, expected)) return secretError();
+    const qsToken = searchParams?.get('token') || searchParams?.get('secret') || '';
+    const hdrToken = headers.get('x-channel-secret') || '';
+    const tokenOk = expected && (timingEqual(hdrToken, expected) || timingEqual(qsToken, expected));
+    if (!tokenOk) return secretError();
   } else if (channel === 'wechat') {
-    const expected = String(env.WECHAT_CHANNEL_SECRET || '');
-    const actual = headers.get('x-channel-secret') || '';
-    if (!expected || !timingEqual(actual, expected)) return secretError();
+    const encTag = rawBody && /<Encrypt>/i.test(rawBody) ? chParseXmlTag(rawBody, 'Encrypt') : '';
+    const wecomToken = String(env.WECHAT_TOKEN || '');
+    const wecomAesKey = String(env.WECHAT_ENCODING_AES_KEY || '');
+    const wecomCorpId = String(env.WECHAT_CORP_ID || '');
+    if (encTag && wecomToken && wecomAesKey) {
+      const sp = searchParams || (requestUrl ? new URL(requestUrl).searchParams : null);
+      const msgSig = sp?.get('msg_signature') || '';
+      const ts = sp?.get('timestamp') || String(Math.floor(now / 1000));
+      const nonce = sp?.get('nonce') || '';
+      if (!msgSig || !nonce) return secretError('Missing WeCom msg_signature/nonce');
+      const expectedSig = await chSha1Hex([wecomToken, ts, nonce, encTag]);
+      if (!timingEqual(expectedSig, msgSig.toLowerCase())) return secretError('Invalid WeCom msg_signature');
+      try {
+        const { msg } = await wecomDecryptMessage(encTag, wecomAesKey, wecomCorpId);
+        const fromUser = chParseXmlTag(msg, 'FromUserName');
+        const toUser = chParseXmlTag(msg, 'ToUserName');
+        const content = chParseXmlTag(msg, 'Content');
+        const msgId = chParseXmlTag(msg, 'MsgId');
+        const createTime = chParseXmlTag(msg, 'CreateTime');
+        payload = { FromUserName: fromUser, ToUserName: toUser, Content: content, MsgId: msgId, CreateTime: createTime };
+        wecomReplyCtx = { token: wecomToken, aesKey: wecomAesKey, corpId: wecomCorpId, fromUser: toUser, toUser: fromUser, nonce };
+      } catch {
+        return secretError('WeCom XML decryption failed');
+      }
+    } else {
+      const expected = String(env.WECHAT_CHANNEL_SECRET || '');
+      const actual = headers.get('x-channel-secret') || '';
+      if (!expected || !timingEqual(actual, expected)) return secretError();
+    }
   } else if (channel === 'twilio') {
     const authToken = String(env.TWILIO_AUTH_TOKEN || '');
     const relaySecret = String(env.TWILIO_CHANNEL_SECRET || '');
@@ -764,6 +939,35 @@ export async function handleChannelMessage({
   const updated = [...messages, { role: 'assistant', content: reply }].slice(-30);
   await saveSession(store, canonical, updated);
   const delivery = await deliver(env, canonical, reply, fetchImpl);
+  if (wecomReplyCtx) {
+    const replyTs = String(Math.floor(now / 1000));
+    const innerXml = `<xml><ToUserName><![CDATA[${chCdataEscape(wecomReplyCtx.toUser)}]]></ToUserName><FromUserName><![CDATA[${chCdataEscape(wecomReplyCtx.fromUser)}]]></FromUserName><CreateTime>${replyTs}</CreateTime><MsgType><![CDATA[text]]></MsgType><Content><![CDATA[${chCdataEscape(truncate(reply, 2048))}]]></Content></xml>`;
+    const encrypted = await wecomEncryptMessage(innerXml, wecomReplyCtx.aesKey, wecomReplyCtx.corpId);
+    const sig = await chSha1Hex([wecomReplyCtx.token, replyTs, wecomReplyCtx.nonce, encrypted]);
+    const outXml = `<xml><Encrypt><![CDATA[${encrypted}]]></Encrypt><MsgSignature><![CDATA[${sig}]]></MsgSignature><TimeStamp>${replyTs}</TimeStamp><Nonce><![CDATA[${chCdataEscape(wecomReplyCtx.nonce)}]]></Nonce></xml>`;
+    return {
+      status: 200,
+      contentType: 'application/xml; charset=utf-8',
+      rawBody: outXml,
+      body: { ok: true, channel, reply, encrypted }
+    };
+  }
+  if (channel === 'twilio') {
+    const accept = (headers.get('accept') || '').toLowerCase();
+    const fmt = (searchParams?.get('format') || '').toLowerCase();
+    const wantsTwiml = fmt === 'twiml' || accept.includes('xml') || (formParams !== null && !accept.includes('application/json'));
+    if (wantsTwiml) {
+      const twiml = delivery.delivered
+        ? '<?xml version="1.0" encoding="UTF-8"?><Response></Response>'
+        : `<?xml version="1.0" encoding="UTF-8"?><Response><Message>${chXmlEscape(truncate(reply, 1600))}</Message></Response>`;
+      return {
+        status: 200,
+        contentType: 'text/xml; charset=utf-8',
+        rawBody: twiml,
+        body: { ok: true, channel, peer: canonical.peer.id, reply, delivered: delivery.delivered, mode: delivery.mode }
+      };
+    }
+  }
   if (channel === 'kakaotalk') {
     return ok({
       version: '2.0',

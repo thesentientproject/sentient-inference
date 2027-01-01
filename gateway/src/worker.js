@@ -40,7 +40,7 @@ import {
   runRetentionSweep
 } from './store/d1.js';
 import { buildEgressView, parseProxyUrl, resolveEgressSettings } from './core/egress-policy.js';
-import { buildChannelsView, handleChannelMessage } from './core/channels.js';
+import { buildChannelsView, handleChannelMessage, verifyWecomGetHandshake } from './core/channels.js';
 import { SEARCH_PROVIDER_REGISTRY, buildSearchConfigView, runSearchWithFailover, resolveSearchConfig } from './core/websearch.js';
 import {
   compatEstimatePayloadTokens,
@@ -1232,7 +1232,7 @@ async function handleAdmin(request, env, store, url, path, method) {
       '- On Cloudflare Workers, SEARXNG_URL and custom provider base URLs require https:// (http:// only works locally or with ALLOW_INSECURE_CUSTOM=1).',
       '- Web search failover runs automatically in default priority order: exa -> firecrawl -> tavily -> brave -> serper -> searxng -> duckduckgo -> wikipedia (skipping disabled or unconfigured providers).',
       '- Signal requires a local signal-cli daemon (self-hosted Node/Docker only, not Cloudflare Workers). Custom HTTP/SOCKS5 proxies and local Cloudflare WARP (socks5://127.0.0.1:40000) are self-hosted only (not Cloudflare Workers).',
-      '- Native channel webhook signatures verified per latest official docs: Slack v0:{timestamp}:{rawBody} HMAC-SHA256 + url_verification, Discord Ed25519 (DISCORD_PUBLIC_KEY, type 1 PING / type 4 reply), Twilio X-Twilio-Signature HMAC-SHA1 (TWILIO_AUTH_TOKEN, form-urlencoded or JSON bodySHA256), Teams Authorization: HMAC (TEAMS_SECURITY_TOKEN, Base64-decoded HMAC-SHA256, type:"message" reply), LINE x-line-signature Base64 HMAC-SHA256, WhatsApp X-Hub-Signature-256 + Graph API v27.0 (WHATSAPP_GRAPH_VERSION override).',
+      '- Native channel webhook signatures verified per latest official docs: Slack v0:{timestamp}:{rawBody} HMAC-SHA256 + url_verification, Discord Ed25519 (DISCORD_PUBLIC_KEY, type 1 PING / type 4 reply), Twilio X-Twilio-Signature HMAC-SHA1 (TWILIO_AUTH_TOKEN, form-urlencoded TwiML XML or JSON bodySHA256), Teams Authorization: HMAC (TEAMS_SECURITY_TOKEN, Base64-decoded HMAC-SHA256, type:"message" reply), LINE x-line-signature Base64 HMAC-SHA256, WhatsApp X-Hub-Signature-256 + Graph API v27.0 (WHATSAPP_GRAPH_VERSION override), WeChat Work (WeCom) native GET echostr + POST XML AES-256-CBC (32-byte PKCS#7) + SHA-1 msg_signature, KakaoTalk ?token= URL secret or x-channel-secret custom header.',
       '- Automated IP rotation for quota evasion is NOT supported; use key stacking and multi-provider failover.',
       '- Unattended channels run read-only for safety.',
       `LIVE GATEWAY STATE: mode=${ov.mode}, version=${ov.version}, baseUrl=${ov.baseUrl}, providers=${ov.providers.enabled}/${ov.providers.total}, visibleModels=${ov.models.visible} (${ov.models.visibleFree} free, ${ov.models.visiblePaid} paid), activeKeys=${ov.keyStates.active}/${ov.keyStates.total}, paidEnabled=${ov.routing.enablePaid}, autoFallback=${ov.routing.autoFallback}.`,
@@ -1242,7 +1242,7 @@ async function handleAdmin(request, env, store, url, path, method) {
         const envs = [c.secretEnv, c.tokenEnv, ...(c.extraEnv || [])].filter(Boolean).join(', ');
         return `${c.id}(${c.ready ? 'ready' : 'not configured'}, path=${c.webhookPath}, envs=[${envs}])`;
       }).join('; ')}.`,
-      `REAL ENDPOINTS: POST /v1/chat/completions, POST /v1/completions, POST /v1/responses, POST /v1/messages, POST /v1/messages/count_tokens, GET /v1/models, GET /v1beta/models, POST /v1beta/models/{model}:generateContent, POST /v1beta/models/{model}:streamGenerateContent?alt=sse, POST /v1beta/models/{model}:countTokens, GET /api/version, GET /api/tags, POST /api/chat, POST /api/generate, POST /v1/agent, POST /v1/agent/approve, GET /v1/agent/runs/{id}/events (SSE Last-Event-ID), POST /v1/agent/runs/{id}/cancel, POST /v1/devices/pair/init, POST /v1/devices/pair/claim, POST /v1/devices/{id}/revoke, POST /v1/channels/{channel}, GET/PUT /v1/admin/providers, DELETE /v1/admin/providers/{id}, GET /v1/admin/local-models, POST /v1/admin/local-models/discover, GET/PUT /v1/admin/search, POST /v1/admin/search/test (body: {"query":"...","provider":"exa","maxResults":3}), GET/PUT /v1/admin/channels, GET/PUT /v1/admin/egress, POST /v1/admin/retention/sweep.`
+      `REAL ENDPOINTS: POST /v1/chat/completions, POST /v1/completions, POST /v1/responses (supports previous_response_id), POST /v1/embeddings, POST /v1/messages, POST /v1/messages/count_tokens, GET /v1/models, GET /v1beta/models, POST /v1beta/models/{model}:generateContent, POST /v1beta/models/{model}:streamGenerateContent?alt=sse, POST /v1beta/models/{model}:countTokens, GET /api/version, GET /api/tags, POST /api/chat, POST /api/generate, POST /v1/agent, POST /v1/agent/approve, GET /v1/agent/runs/{id}/events (SSE Last-Event-ID), POST /v1/agent/runs/{id}/cancel, POST /v1/devices/pair/init, POST /v1/devices/pair/claim, POST /v1/devices/{id}/revoke, GET /v1/channels/whatsapp, GET /v1/channels/wechat, POST /v1/channels/{channel}, GET/PUT /v1/admin/providers, DELETE /v1/admin/providers/{id}, GET /v1/admin/local-models, POST /v1/admin/local-models/discover, GET/PUT /v1/admin/search, POST /v1/admin/search/test (body: {"query":"...","provider":"exa","maxResults":3}), GET/PUT /v1/admin/channels, GET/PUT /v1/admin/egress, POST /v1/admin/retention/sweep.`
     ].join('\n');
     const cleanMsgs = body.messages
       .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
@@ -1644,6 +1644,7 @@ async function handleRequest(request, env, url, path, method) {
   }
 
   // OpenAI Responses API (Codex CLI / OpenAI Agents SDK / modern SDKs)
+  // Supports stateful previous_response_id when KV/memoryKv is available.
   if (method === 'POST' && path === '/v1/responses') {
     const auth = await checkAgentAuth(request, env, store, { minRole: 'agent_restricted' });
     if (!auth.authorized) return auth.response;
@@ -1652,16 +1653,108 @@ async function handleRequest(request, env, url, path, method) {
     const body = await readJson(request);
     if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
     const oaiBody = compatResponsesToOpenAIRequest(body);
+    const respKv = store?.memoryKv || env?.GATEWAY_KV || null;
+    if (body.previous_response_id && respKv?.get) {
+      try {
+        const priorRaw = await respKv.get(`compat:resp:${String(body.previous_response_id).slice(0, 80)}`);
+        if (priorRaw) {
+          const prior = JSON.parse(priorRaw);
+          if (Array.isArray(prior?.messages) && prior.messages.length) {
+            oaiBody.messages = [...prior.messages, ...oaiBody.messages].slice(-30);
+          }
+        }
+      } catch {}
+    }
     const res = await routeChat({ env, store, body: oaiBody, clientFormat: 'openai', presentedToken, allowedGroups: auth.allowedGroups });
     if (!res.ok) return res;
     if (oaiBody.stream) return compatOpenAIStreamToResponsesStream(res, oaiBody.model);
     const json = await res.json().catch(() => ({}));
+    const outPayload = compatOpenAIToResponsesJson(json, oaiBody.model);
+    if (respKv?.put && outPayload?.id) {
+      const assistantText = json?.choices?.[0]?.message?.content;
+      const savedMsgs = [
+        ...(Array.isArray(oaiBody.messages) ? oaiBody.messages : []),
+        ...(typeof assistantText === 'string' ? [{ role: 'assistant', content: assistantText }] : [])
+      ].slice(-30);
+      try {
+        const serialized = JSON.stringify({ model: oaiBody.model, messages: savedMsgs });
+        if (serialized.length <= 65536) {
+          await respKv.put(`compat:resp:${outPayload.id}`, serialized, { expirationTtl: 86400 });
+        }
+      } catch {}
+    }
     const respHeaders = new Headers();
     for (const h of ['x-sentient-provider', 'x-sentient-model', 'x-sentient-tier', 'x-sentient-swapped-from']) {
       const v = res.headers.get(h);
       if (v) respHeaders.set(h, v);
     }
-    return jsonResponse(compatOpenAIToResponsesJson(json, oaiBody.model), 200, Object.fromEntries(respHeaders.entries()));
+    return jsonResponse(outPayload, 200, Object.fromEntries(respHeaders.entries()));
+  }
+
+  // OpenAI-compatible Embeddings proxy (/v1/embeddings)
+  // Forwards to an explicit provider/model or the first configured embeddings-capable provider.
+  if (method === 'POST' && path === '/v1/embeddings') {
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'agent_restricted' });
+    if (!auth.authorized) return auth.response;
+    const body = await readJson(request);
+    if (!body || typeof body !== 'object' || body.input === undefined) {
+      return errorResponse(400, 'Body must include "input" string or array', 'bad_request');
+    }
+    const config = getRuntimeConfig(env, store);
+    const rawModel = String(body.model || '').trim();
+    let explicitProv = null;
+    let modelName = rawModel;
+    if (rawModel.includes('/')) {
+      const idx = rawModel.indexOf('/');
+      const prefix = rawModel.slice(0, idx);
+      if (config.providers.some(p => p.id === prefix)) {
+        explicitProv = prefix;
+        modelName = rawModel.slice(idx + 1);
+      }
+    }
+    const EMBED_DEFAULTS = [
+      { id: 'cloudflare', model: '@cf/baai/bge-base-en-v1.5' },
+      { id: 'openrouter', model: 'openai/text-embedding-3-small' },
+      { id: 'nvidia', model: 'nvidia/nv-embedqa-e5-v5' },
+      { id: 'mistral', model: 'mistral-embed' },
+      { id: 'together', model: 'BAAI/bge-base-en-v1.5' },
+      { id: 'siliconflow', model: 'BAAI/bge-m3' },
+      { id: 'huggingface', model: 'sentence-transformers/all-MiniLM-L6-v2' }
+    ];
+    const candidates = explicitProv
+      ? [{ id: explicitProv, model: modelName }]
+      : EMBED_DEFAULTS.map(d => ({ id: d.id, model: rawModel && rawModel !== 'auto' ? rawModel : d.model }));
+    for (const cand of candidates) {
+      const prov = config.providers.find(p => p.id === cand.id && p.enabled !== false && (!p.missingConfig || p.missingConfig.length === 0));
+      if (!prov || prov.protocol !== 'openai') continue;
+      const grp = prov.groups.find(g => g.keys && g.keys.length > 0 && (!auth.allowedGroups || auth.allowedGroups.includes(g.name)));
+      if (!grp && !prov.keyless) continue;
+      const key = grp?.keys?.[0]?.secret || null;
+      const base = String(prov.baseUrl || '').replace(/\/+$/, '');
+      if (!base) continue;
+      const upRes = await fetch(`${base}/embeddings`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(key ? { Authorization: `Bearer ${key}` } : {}),
+          ...(prov.headers || {})
+        },
+        body: JSON.stringify({
+          model: cand.model,
+          input: body.input,
+          ...(body.encoding_format ? { encoding_format: body.encoding_format } : {}),
+          ...(body.dimensions ? { dimensions: body.dimensions } : {})
+        })
+      }).catch(() => null);
+      if (upRes && upRes.ok) {
+        const j = await upRes.json().catch(() => null);
+        if (j) return jsonResponse(j, 200, { 'x-sentient-provider': prov.id, 'x-sentient-model': cand.model });
+      }
+      if (explicitProv && upRes) {
+        return new Response(upRes.body, { status: upRes.status, headers: { 'Content-Type': upRes.headers.get('content-type') || 'application/json' } });
+      }
+    }
+    return errorResponse(501, 'No configured embeddings-capable provider succeeded. Configure CLOUDFLARE_ACCOUNT_ID+CLOUDFLARE_KEYS, OPENROUTER_KEYS, MISTRAL_KEYS, NVIDIA_KEYS, TOGETHER_KEYS, SILICONFLOW_KEYS, or HUGGINGFACE_KEYS.', 'embeddings_unavailable');
   }
 
   // OpenAI Legacy Text Completions (Continue / Tabby / IDE autocomplete clients)
@@ -1784,6 +1877,11 @@ async function handleRequest(request, env, url, path, method) {
     return unauthorized();
   }
 
+  if (method === 'GET' && path === '/v1/channels/wechat') {
+    const out = await verifyWecomGetHandshake({ searchParams: url.searchParams, env });
+    return new Response(out.rawBody, { status: out.status, headers: { 'Content-Type': out.contentType } });
+  }
+
   if (method === 'POST' && path.startsWith('/v1/channels/')) {
     const channel = decodeURIComponent(path.slice('/v1/channels/'.length));
     const raw = await request.text();
@@ -1793,6 +1891,8 @@ async function handleRequest(request, env, url, path, method) {
     if (ct.includes('application/x-www-form-urlencoded')) {
       formParams = Object.fromEntries(new URLSearchParams(raw).entries());
       body = formParams;
+    } else if (ct.includes('xml') || (channel === 'wechat' && raw.trim().startsWith('<'))) {
+      body = { rawXml: raw };
     } else {
       try { body = JSON.parse(raw); } catch { return errorResponse(400, 'Invalid JSON body', 'bad_request'); }
     }
@@ -1804,11 +1904,15 @@ async function handleRequest(request, env, url, path, method) {
       rawBody: raw,
       requestUrl: url.toString(),
       formParams,
+      searchParams: url.searchParams,
       env,
       store,
       fetchImpl: fetch,
       now: Date.now()
     });
+    if (result.rawBody !== undefined) {
+      return new Response(result.rawBody, { status: result.status, headers: { 'Content-Type': result.contentType || 'text/plain; charset=utf-8' } });
+    }
     return jsonResponse(result.body, result.status);
   }
 
