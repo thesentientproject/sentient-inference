@@ -207,15 +207,15 @@ async function runOneSearchProvider(providerId, query, cfg, { maxResults = 5, fe
     case 'firecrawl': {
       const apiKey = cfg.keys.firecrawl;
       if (!apiKey) return { ok: false, error: 'missing_key', skipped: true };
-      const res = await fetchImpl('https://api.firecrawl.dev/v1/search', {
+      const res = await fetchImpl('https://api.firecrawl.dev/v2/search', {
         ...common,
         method: 'POST',
         headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query, limit })
+        body: JSON.stringify({ query, sources: ['web'], limit })
       });
       if (!res.ok) return { ok: false, error: `firecrawl HTTP ${res.status}` };
       const j = await res.json().catch(() => ({}));
-      const list = Array.isArray(j.data) ? j.data : [];
+      const list = Array.isArray(j.data?.web) ? j.data.web : (Array.isArray(j.data) ? j.data : []);
       const results = list.slice(0, limit).map(r => ({
         title: String(r.title || r.url || '').slice(0, 300),
         url: String(r.url || ''),
@@ -230,8 +230,8 @@ async function runOneSearchProvider(providerId, query, cfg, { maxResults = 5, fe
       const res = await fetchImpl('https://api.tavily.com/search', {
         ...common,
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ api_key: apiKey, query, max_results: limit })
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query, max_results: limit })
       });
       if (!res.ok) return { ok: false, error: `tavily HTTP ${res.status}` };
       const j = await res.json().catch(() => ({}));
@@ -295,10 +295,26 @@ async function runOneSearchProvider(providerId, query, cfg, { maxResults = 5, fe
       }));
       return results.length ? { ok: true, query, source: 'searxng', results } : { ok: false, error: 'empty_results' };
     }
-    case 'duckduckgo':
-    case 'wikipedia': {
+    case 'duckduckgo': {
       const r = await fallbackKeylessSearch(query, { maxResults: limit, fetchImpl, signal });
-      return r.ok ? { ...r, query } : { ok: false, error: r.error || 'fallback_failed' };
+      return r.ok ? { ...r, query } : { ok: false, error: r.error || 'duckduckgo_failed' };
+    }
+    case 'wikipedia': {
+      const url = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&srlimit=${limit}`;
+      const res = await fetchImpl(url, {
+        ...common,
+        headers: { Accept: 'application/json', 'User-Agent': 'SentientInference/3.0 (+https://github.com/thesentientproject/sentient-inference)' }
+      });
+      if (!res.ok) return { ok: false, error: `wikipedia HTTP ${res.status}` };
+      const j = await res.json().catch(() => ({}));
+      const rows = Array.isArray(j?.query?.search) ? j.query.search : [];
+      const results = rows.slice(0, limit).map(r => ({
+        title: String(r.title || '').slice(0, 300),
+        url: `https://en.wikipedia.org/wiki/${encodeURIComponent(String(r.title || '').replace(/ /g, '_'))}`,
+        snippet: String(r.snippet || '').replace(/<[^>]+>/g, '').slice(0, 500),
+        source: 'wikipedia'
+      }));
+      return results.length ? { ok: true, query, source: 'wikipedia', results } : { ok: false, error: 'empty_results' };
     }
     default:
       return { ok: false, error: `Unknown search provider: ${providerId}` };

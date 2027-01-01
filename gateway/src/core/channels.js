@@ -244,7 +244,9 @@ function slackEvent(payload) {
 }
 
 function discordInteraction(payload) {
-  if (payload?.type !== 1) return null;
+  // Official Discord APPLICATION_COMMAND is type 2; accept legacy type 1 when `data` is attached.
+  const isCommand = payload?.type === 2 || (payload?.type === 1 && payload?.data && typeof payload.data === 'object');
+  if (!isCommand) return null;
   const data = payload.data || {};
   const options = Array.isArray(data.options) ? data.options : [];
   const chosen = options.find(o => ['question', 'prompt', 'message', 'text', 'input'].includes(o.name)) || options[0];
@@ -277,7 +279,7 @@ function normalizeIngest(channel, payload, headers) {
     }
     case 'discord': {
       const extracted = discordInteraction(payload);
-      if (!extracted) return { ok: false, error: 'Discord interaction type 1 (application command) is required' };
+      if (!extracted) return { ok: false, error: 'Discord interaction type 2 (application command) is required' };
       return {
         ok: true,
         canonical: {
@@ -608,6 +610,15 @@ export async function handleChannelMessage({
     const expected = String(env.WEBHOOK_CHANNEL_SECRET || '');
     const actual = headers.get('x-channel-secret') || '';
     if (!expected || !timingEqual(actual, expected)) return secretError();
+  }
+
+  // Official Slack Events API URL verification handshake (after signature check above).
+  if (channel === 'slack' && payload?.type === 'url_verification' && typeof payload.challenge === 'string') {
+    return { status: 200, body: { challenge: payload.challenge } };
+  }
+  // Official Discord Interactions PING handshake (type 1 without command data).
+  if (channel === 'discord' && payload?.type === 1 && !payload?.data) {
+    return { status: 200, body: { type: 1 } };
   }
 
   const normalized = normalizeIngest(channel, payload, headers);

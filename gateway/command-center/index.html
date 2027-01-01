@@ -1929,6 +1929,7 @@
           <div class="row between">
             <a class="sub" href="${esc(p.docsUrl)}" target="_blank" rel="noopener noreferrer">Official Docs ↗</a>
             <div class="row" style="gap:6px">
+              ${p.keyEnv && p.hasSecret ? `<button class="btn danger small" type="button" data-action="clear-search-key" data-spid="${esc(p.id)}" data-label="${esc(p.label)}">Clear</button>` : ''}
               ${p.supportsSearch ? `<button class="btn secondary small" type="button" data-action="test-search" data-spid="${esc(p.id)}">Test</button>` : ''}
               <button class="btn small" type="button" data-action="save-search-provider" data-spid="${esc(p.id)}">Save</button>
             </div>
@@ -1958,6 +1959,10 @@
           <div class="chip-row" style="gap:5px">
             ${ch.secretEnv ? `<span class="env-pill ${ch.secretConfigured ? 'ok' : 'miss'}">${ch.secretConfigured ? '✓' : '○'} ${esc(ch.secretEnv)}</span>` : ''}
             ${ch.tokenEnv ? `<span class="env-pill ${ch.tokenConfigured ? 'ok' : 'miss'}">${ch.tokenConfigured ? '✓' : '○'} ${esc(ch.tokenEnv)}</span>` : ''}
+            ${(ch.extraEnv || []).map(evName => {
+              const ok = Boolean(ch.extraConfigured?.[evName]);
+              return `<span class="env-pill ${ok ? 'ok' : 'miss'}">${ok ? '✓' : '○'} ${esc(evName)}</span>`;
+            }).join('')}
             ${Object.entries(ch.extraConfigured || {}).map(([name, ok]) => `<span class="env-pill ${ok ? 'ok' : 'miss'}">${ok ? '✓' : '○'} ${esc(name)}</span>`).join('')}
           </div>
           <p class="sub" style="margin:0">${esc(ch.steps)}</p>
@@ -3137,6 +3142,16 @@
         }
       });
       notice('Search policy saved');
+      return;
+    }
+    if (action === 'clear-search-key') {
+      const pid = el.dataset.spid;
+      const lbl = el.dataset.label || pid;
+      if (!(await uiConfirm(`Clear saved credential / URL override for ${lbl}?`, { title: 'Clear search credential', confirmText: 'Clear' }))) return;
+      const body = pid === 'searxng' ? { searxngUrl: '' } : { keys: { [pid]: '' } };
+      await api('/v1/admin/search', { method: 'PUT', body });
+      notice(`Cleared override for ${lbl}`);
+      await loaders.integrations();
       return;
     }
     if (action === 'save-search-provider') {

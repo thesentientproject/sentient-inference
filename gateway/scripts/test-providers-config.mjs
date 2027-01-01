@@ -10,6 +10,8 @@ import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
 import { PROVIDERS_SEED } from '../src/core/providers-seed.js';
 import { buildProviderRequest } from '../src/core/adapters.js';
+import { handleChannelMessage } from '../src/core/channels.js';
+import { runSearchWithFailover } from '../src/core/websearch.js';
 
 let passed = 0;
 async function test(name, fn) {
@@ -96,6 +98,63 @@ await test('Cohere buildProviderRequest strips stream_options', async () => {
   );
   assert.equal(built.payload.stream_options, undefined);
   assert.equal(built.url, 'https://api.cohere.com/compatibility/v1/chat/completions');
+});
+
+await test('Firecrawl uses /v2/search, Tavily uses Bearer header, Wikipedia uses MediaWiki API directly', async () => {
+  const seen = [];
+  const mockFetch = async (url, init = {}) => {
+    seen.push({ url: String(url), headers: init.headers || {}, body: init.body ? JSON.parse(init.body) : null });
+    if (String(url).includes('firecrawl.dev')) {
+      return new Response(JSON.stringify({ success: true, data: { web: [{ title: 'FC', url: 'https://fc.test', description: 'desc' }] } }), { status: 200 });
+    }
+    if (String(url).includes('tavily.com')) {
+      return new Response(JSON.stringify({ results: [{ title: 'TV', url: 'https://tv.test', content: 'snip' }] }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ query: { search: [{ title: 'Test Page', snippet: '<b>hello</b>' }] } }), { status: 200 });
+  };
+  const r1 = await runSearchWithFailover('q', { env: { FIRECRAWL_API_KEY: 'fc_123' }, provider: 'firecrawl', fetchImpl: mockFetch });
+  assert.equal(r1.ok, true);
+  assert.ok(seen[0].url.includes('/v2/search'));
+  assert.deepEqual(seen[0].body.sources, ['web']);
+
+  const r2 = await runSearchWithFailover('q', { env: { TAVILY_API_KEY: 'tvly_123' }, provider: 'tavily', fetchImpl: mockFetch });
+  assert.equal(r2.ok, true);
+  assert.equal(seen[1].headers.Authorization, 'Bearer tvly_123');
+  assert.equal(seen[1].body.api_key, undefined);
+
+  const r3 = await runSearchWithFailover('q', { env: {}, provider: 'wikipedia', fetchImpl: mockFetch });
+  assert.equal(r3.ok, true);
+  assert.equal(r3.source, 'wikipedia');
+  assert.ok(seen[2].url.includes('en.wikipedia.org/w/api.php'));
+  assert.equal(r3.results[0].snippet, 'hello');
+});
+
+await test('Slack url_verification handshake and Discord type 1 PING return official responses', async () => {
+  const ts = String(Math.floor(Date.now() / 1000));
+  const slackBody = JSON.stringify({ type: 'url_verification', challenge: 'chk_abc123' });
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode('sl_sec'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${ts}:${slackBody}`)));
+  const sig = 'v0=' + [...mac].map(b => b.toString(16).padStart(2, '0')).join('');
+  const sRes = await handleChannelMessage({
+    channel: 'slack',
+    payload: JSON.parse(slackBody),
+    rawBody: slackBody,
+    headers: new Headers({ 'x-slack-request-timestamp': ts, 'x-slack-signature': sig }),
+    env: { SLACK_SIGNING_SECRET: 'sl_sec' },
+    store: { state: { overrides: {} } }
+  });
+  assert.equal(sRes.status, 200);
+  assert.equal(sRes.body.challenge, 'chk_abc123');
+
+  const dRes = await handleChannelMessage({
+    channel: 'discord',
+    payload: { type: 1 },
+    headers: new Headers({ 'x-channel-secret': 'd_sec' }),
+    env: { DISCORD_CHANNEL_SECRET: 'd_sec' },
+    store: { state: { overrides: {} } }
+  });
+  assert.equal(dRes.status, 200);
+  assert.equal(dRes.body.type, 1);
 });
 
 console.log(`\n${passed}/${passed} provider config tests passed`);
