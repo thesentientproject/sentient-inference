@@ -157,4 +157,34 @@ await test('Slack url_verification handshake and Discord type 1 PING return offi
   assert.equal(dRes.body.type, 1);
 });
 
+await test('Reasoning-heavy models auto-floor max_tokens < 512 to 512 without affecting chat models', async () => {
+  const reasoning = buildProviderRequest(
+    { id: 'nvidia', protocol: 'openai', baseUrl: 'https://integrate.api.nvidia.com/v1' },
+    { secret: 'nvapi_test' },
+    { body: { messages: [{ role: 'user', content: 'hi' }], max_tokens: 30 }, modelId: 'nvidia/nemotron-3.5-lightning-30b-a3b', stream: false }
+  );
+  assert.equal(reasoning.payload.max_tokens, 512);
+
+  const reasoningMc = buildProviderRequest(
+    { id: 'openrouter', protocol: 'openai', baseUrl: 'https://openrouter.ai/api/v1' },
+    { secret: 'sk_or_test' },
+    { body: { messages: [{ role: 'user', content: 'hi' }], max_completion_tokens: 40 }, modelId: 'nvidia/nemotron-3.5-lightning:free', stream: false }
+  );
+  assert.equal(reasoningMc.payload.max_completion_tokens, 512);
+
+  const normal = buildProviderRequest(
+    { id: 'groq', protocol: 'openai', baseUrl: 'https://api.groq.com/openai/v1' },
+    { secret: 'gsk_test' },
+    { body: { messages: [{ role: 'user', content: 'hi' }], max_tokens: 30 }, modelId: 'allam-2-7b', stream: false }
+  );
+  assert.equal(normal.payload.max_tokens, 30);
+
+  const big = buildProviderRequest(
+    { id: 'nvidia', protocol: 'openai', baseUrl: 'https://integrate.api.nvidia.com/v1' },
+    { secret: 'nvapi_test' },
+    { body: { messages: [{ role: 'user', content: 'hi' }], max_tokens: 2048 }, modelId: 'nvidia/nemotron-3.5-lightning-30b-a3b', stream: false }
+  );
+  assert.equal(big.payload.max_tokens, 2048);
+});
+
 console.log(`\n${passed}/${passed} provider config tests passed`);

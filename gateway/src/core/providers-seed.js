@@ -206,7 +206,8 @@ export const PROVIDERS_SEED = [
           "enabled": true
         }
       ]
-    }
+    },
+    "statusNote": "Nemotron 3.5 models consume heavy reasoning tokens before emitting content; gateway auto-raises max_tokens < 512 to 512 to avoid empty replies."
   },
   {
     "id": "mistral",
@@ -464,7 +465,8 @@ export const PROVIDERS_SEED = [
           "enabled": true
         }
       ]
-    }
+    },
+    "statusNote": "Free-tier models are IP rate-limited and restricted to the OpenCode client; external API calls often require a paid balance or OpenCode Go plan (may return 403/429)."
   },
   {
     "id": "kilo",

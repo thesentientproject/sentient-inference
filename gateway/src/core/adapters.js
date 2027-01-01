@@ -740,6 +740,19 @@ function sanitizeOpenAIRequestPayload(body, modelId, stream) {
   delete payload._canonicalMessages;
   delete payload._canonicalOptions;
 
+  // Reasoning-heavy models (e.g. Nemotron 3.5, DeepSeek R1, QwQ) spend 100+ tokens on
+  // hidden reasoning before emitting content; enforce a 512-token floor when a caller
+  // sends a tight cap so they don't return empty content:null with finish_reason:"length".
+  const isReasoningModel = /(?:nemotron-3\.5|deepseek-r1|\bqwq\b|\bo[134](?:-|\b)|reasoning|thinking)/i.test(String(modelId || ''));
+  if (isReasoningModel) {
+    if (typeof payload.max_tokens === 'number' && payload.max_tokens > 0 && payload.max_tokens < 512) {
+      payload.max_tokens = 512;
+    }
+    if (typeof payload.max_completion_tokens === 'number' && payload.max_completion_tokens > 0 && payload.max_completion_tokens < 512) {
+      payload.max_completion_tokens = 512;
+    }
+  }
+
   if (Array.isArray(body?.tools) && body.tools.length) {
     payload.tools = body.tools.map(tool => {
       const fn = tool?.function || tool;
