@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -35,6 +36,63 @@ fun ActivityScreen(vm: AppViewModel) {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        item {
+            SectionCard(
+                title = "Offline Approval Outbox",
+                subtitle = "Idempotent queue (client_mutation_id). Expired 410 items clear automatically."
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "${vm.offlineOutbox.size} queued",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.weight(1f))
+                    OutlinedButton(
+                        onClick = { vm.clearOutbox() },
+                        enabled = vm.offlineOutbox.isNotEmpty()
+                    ) { Text("Clear") }
+                    Spacer(Modifier.size(8.dp))
+                    Button(
+                        onClick = { vm.flushOutbox() },
+                        enabled = vm.offlineOutbox.isNotEmpty()
+                    ) { Text("Flush") }
+                }
+            }
+        }
+
+        if (vm.activeRunId.isNotBlank() || vm.runEvents.isNotEmpty()) {
+            item {
+                SectionCard(
+                    title = "Run Event Replay",
+                    subtitle = "Run: ${vm.activeRunId.ifBlank { "none" }} · Last-Event-ID: ${vm.lastEventSeq}"
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "${vm.runEvents.size} event(s)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.weight(1f))
+                        OutlinedButton(onClick = { vm.refreshRunEvents() }) { Text("Sync") }
+                        Spacer(Modifier.size(8.dp))
+                        OutlinedButton(onClick = { vm.cancelActiveRun() }) { Text("Cancel Run") }
+                    }
+                    if (vm.runEvents.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        vm.runEvents.takeLast(12).forEach { ev ->
+                            Text(
+                                text = "#${ev.seq} [${ev.type}] ${ev.tool} ${ev.summary}".trim(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             SectionCard(
                 title = "Activity",

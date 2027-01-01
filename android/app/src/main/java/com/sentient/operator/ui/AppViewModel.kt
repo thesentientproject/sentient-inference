@@ -12,13 +12,18 @@ import com.sentient.operator.data.ChatMessage
 import com.sentient.operator.data.ConnectionState
 import com.sentient.operator.data.LogEntry
 import com.sentient.operator.data.MemoryFact
+import com.sentient.operator.data.PairedDeviceInfo
+import com.sentient.operator.data.PendingApproval
 import com.sentient.operator.data.Personality
 import com.sentient.operator.data.PickedImage
 import com.sentient.operator.data.Protocol
 import com.sentient.operator.data.ProviderCatalog
 import com.sentient.operator.data.ProviderConfig
+import com.sentient.operator.data.QueuedAction
+import com.sentient.operator.data.RunEventItem
 import com.sentient.operator.data.Store
 import com.sentient.operator.data.ToolTrace
+import com.sentient.operator.network.ApprovalOutcome
 import com.sentient.operator.network.ChatClient
 import com.sentient.operator.network.ResolvedProvider
 import java.util.UUID
@@ -39,6 +44,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var memory by mutableStateOf(store.loadMemory())
         private set
     var logs by mutableStateOf(store.loadLogs())
+        private set
+    var offlineOutbox by mutableStateOf(store.loadOutbox())
+        private set
+    var pendingApproval by mutableStateOf<PendingApproval?>(null)
+        private set
+    var approvalBusy by mutableStateOf(false)
+        private set
+    var activeRunId by mutableStateOf("")
+        private set
+    var runEvents by mutableStateOf<List<RunEventItem>>(emptyList())
+        private set
+    var lastEventSeq by mutableStateOf(0L)
+        private set
+    var isPairing by mutableStateOf(false)
         private set
     var models by mutableStateOf<List<String>>(emptyList())
         private set
@@ -178,12 +197,179 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 connection = ConnectionState(checked = true, ok = true, message = message)
                 snackbar = message
                 log("ok", "connection: $message")
+                if (offlineOutbox.isNotEmpty()) flushOutbox(silent = true)
             } catch (error: Exception) {
                 val message = error.message ?: "Connection failed"
                 connection = ConnectionState(checked = true, ok = false, message = message)
                 snackbar = message
                 log("bad", "connection: $message")
             }
+        }
+    }
+
+    // --------------------------------------------------- v2.1 control spine
+
+    fun pairDevice(gatewayUrl: String, challengeId: String, code: String, label: String) {
+        if (isPairing) return
+        val cleanUrl = gatewayUrl.trim().trimEnd('/')
+        if (cleanUrl.isBlank() || challengeId.isBlank() || code.isBlank()) {
+            snackbar = "Gateway URL, challenge ID, and code are required"
+            return
+        }
+        viewModelScope.launch {
+            isPairing = true
+            try {
+                val res = client.claimPairing(cleanUrl, challengeId, code, label)
+                update {
+                    it.copy(
+                        gatewayUrl = cleanUrl,
+                        token = res.token,
+                        activeProviderId = "sentient-gateway",
+                        pairedDevice = res.device
+                    )
+                }
+                snackbar = "Paired as ${res.device.role} (${res.device.workspaceId})"
+                log("ok", "paired device ${res.device.deviceId} (${res.device.role})")
+                refreshModels(silent = true)
+                testConnection()
+            } catch (error: Exception) {
+                val msg = error.message ?: "Pairing failed"
+                snackbar = msg
+                log("bad", "pairing: $msg")
+            } finally {
+                isPairing = false
+            }
+        }
+    }
+
+    fun unpairDevice() {
+        update { it.copy(token = "", pairedDevice = null) }
+        connection = ConnectionState()
+        snackbar = "Device unpaired locally"
+        log("warn", "device unpaired locally")
+    }
+
+    fun resolvePendingApproval(decision: String) {
+        val approval = pendingApproval ?: return
+        if (approvalBusy) return
+        val mutId = approval.clientMutationId.ifBlank { "mut_${UUID.randomUUID().toString().replace("-", "").take(16)}" }
+        viewModelScope.launch {
+            approvalBusy = true
+            try {
+                when (val outcome = client.submitApproval(resolvedProvider(), approval.approvalId, decision, mutId)) {
+                    is ApprovalOutcome.Resumed -> {
+                        pendingApproval = null
+                        val reply = outcome.result.reply.ifBlank { "Decision '$decision' applied." }
+                        replaceLastAssistant(reply, error = false, toolTrace = outcome.result.toolTrace)
+                        store.saveMessages(messages)
+                        snackbar = if (decision == "approve") "Approved & resumed" else "Action denied"
+                        log("ok", "approval ${approval.approvalId}: $decision")
+                        if (approval.runId.isNotBlank()) refreshRunEvents(approval.runId)
+                    }
+                    is ApprovalOutcome.Expired -> {
+                        pendingApproval = null
+                        snackbar = outcome.message
+                        log("warn", "approval expired (410): ${approval.approvalId}")
+                    }
+                    is ApprovalOutcome.Failed -> {
+                        if (outcome.networkError) {
+                            enqueueApproval(approval, decision, mutId)
+                            pendingApproval = null
+                            snackbar = "Offline — queued '$decision' in outbox"
+                            log("warn", "offline outbox queued: ${approval.tool} ($decision)")
+                        } else {
+                            snackbar = outcome.message
+                            log("bad", "approval failed: ${outcome.message}")
+                        }
+                    }
+                }
+            } finally {
+                approvalBusy = false
+            }
+        }
+    }
+
+    fun dismissPendingApproval() {
+        pendingApproval = null
+    }
+
+    private fun enqueueApproval(approval: PendingApproval, decision: String, mutId: String) {
+        if (offlineOutbox.any { it.clientMutationId == mutId }) return
+        val next = offlineOutbox + QueuedAction(
+            id = "q_${UUID.randomUUID().toString().take(8)}",
+            approvalId = approval.approvalId,
+            runId = approval.runId,
+            tool = approval.tool,
+            decision = decision,
+            clientMutationId = mutId,
+            expiresAt = approval.expiresAt
+        )
+        offlineOutbox = next
+        store.saveOutbox(next)
+    }
+
+    fun flushOutbox(silent: Boolean = false) {
+        if (offlineOutbox.isEmpty()) return
+        viewModelScope.launch {
+            val remaining = mutableListOf<QueuedAction>()
+            var sent = 0
+            var expired = 0
+            for (item in offlineOutbox) {
+                when (val outcome = client.submitApproval(resolvedProvider(), item.approvalId, item.decision, item.clientMutationId)) {
+                    is ApprovalOutcome.Resumed -> {
+                        sent++
+                        log("ok", "outbox flushed: ${item.tool} (${item.decision})")
+                    }
+                    is ApprovalOutcome.Expired -> {
+                        expired++
+                        log("warn", "outbox expired (410): ${item.approvalId}")
+                    }
+                    is ApprovalOutcome.Failed -> {
+                        if (outcome.networkError) remaining.add(item)
+                        else log("bad", "outbox dropped: ${outcome.message}")
+                    }
+                }
+            }
+            offlineOutbox = remaining
+            store.saveOutbox(remaining)
+            if (!silent) {
+                snackbar = "Outbox: $sent sent, $expired expired, ${remaining.size} pending"
+            }
+        }
+    }
+
+    fun clearOutbox() {
+        offlineOutbox = emptyList()
+        store.saveOutbox(emptyList())
+        log("warn", "offline outbox cleared")
+    }
+
+    fun refreshRunEvents(runId: String = activeRunId) {
+        if (runId.isBlank() || activeProvider().protocol != Protocol.GATEWAY) return
+        viewModelScope.launch {
+            runCatching { client.fetchRunEvents(resolvedProvider(), runId, lastEventSeq) }
+                .onSuccess { events ->
+                    if (events.isNotEmpty()) {
+                        val merged = (runEvents + events).distinctBy { it.seq }.sortedBy { it.seq }.takeLast(100)
+                        runEvents = merged
+                        lastEventSeq = merged.maxOfOrNull { it.seq } ?: lastEventSeq
+                    }
+                }
+                .onFailure { error ->
+                    log("warn", "events replay: ${error.message}")
+                }
+        }
+    }
+
+    fun cancelActiveRun() {
+        val runId = activeRunId
+        stop()
+        if (runId.isBlank() || activeProvider().protocol != Protocol.GATEWAY) return
+        viewModelScope.launch {
+            runCatching { client.cancelRun(resolvedProvider(), runId) }
+                .onSuccess { ok ->
+                    if (ok) log("warn", "cancelled run $runId")
+                }
         }
     }
 
@@ -237,9 +423,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         useMcps = selectedMcps.toList(),
                         maxSteps = 5
                     )
-                    answer = result.reply.ifBlank { "(no answer)" }
-                    replaceLastAssistant(answer, error = false, toolTrace = result.toolTrace)
-                    log("ok", "agent done via ${provider.name}:${result.model} (${result.steps} steps)")
+                    if (result.runId.isNotBlank() && result.runId != activeRunId) {
+                        activeRunId = result.runId
+                        runEvents = emptyList()
+                        lastEventSeq = 0L
+                    }
+                    if (result.pendingApproval != null) {
+                        pendingApproval = result.pendingApproval
+                        answer = "Paused awaiting approval for `${result.pendingApproval.tool}`."
+                        replaceLastAssistant(answer, error = false)
+                        log("warn", "approval required: ${result.pendingApproval.tool} (${result.pendingApproval.approvalId})")
+                    } else {
+                        answer = result.reply.ifBlank { "(no answer)" }
+                        replaceLastAssistant(answer, error = false, toolTrace = result.toolTrace)
+                        log("ok", "agent done via ${provider.name}:${result.model} (${result.steps} steps)")
+                        if (result.runId.isNotBlank()) refreshRunEvents(result.runId)
+                    }
                 } else {
                     client.stream(
                         resolved = resolved,

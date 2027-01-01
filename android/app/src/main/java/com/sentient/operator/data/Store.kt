@@ -19,7 +19,7 @@ class Store(context: Context) {
         val defaults = AppSettings()
         return AppSettings(
             gatewayUrl = prefs.getString(KEY_GATEWAY, defaults.gatewayUrl) ?: defaults.gatewayUrl,
-            token = prefs.getString(KEY_TOKEN, "") ?: "",
+            token = SecureStore.decrypt(prefs.getString(KEY_TOKEN, "")),
             activeProviderId = prefs.getString(KEY_ACTIVE_PROVIDER, defaults.activeProviderId)
                 ?: defaults.activeProviderId,
             modelByProvider = readModelMap(),
@@ -38,14 +38,15 @@ class Store(context: Context) {
             agentMcps = readStringList(prefs.getString(KEY_AGENT_MCPS, "[]")),
             themeId = runCatching {
                 AppThemeId.valueOf(prefs.getString(KEY_THEME, AppThemeId.AURORA.name)!!)
-            }.getOrDefault(AppThemeId.AURORA)
+            }.getOrDefault(AppThemeId.AURORA),
+            pairedDevice = loadPairedDevice()
         )
     }
 
     fun saveSettings(settings: AppSettings) {
         prefs.edit()
             .putString(KEY_GATEWAY, settings.gatewayUrl)
-            .putString(KEY_TOKEN, settings.token)
+            .putString(KEY_TOKEN, SecureStore.encrypt(settings.token))
             .putString(KEY_ACTIVE_PROVIDER, settings.activeProviderId)
             .putString(KEY_MODEL_MAP, modelMapJson(settings.modelByProvider))
             .putFloat(KEY_TEMPERATURE, settings.temperature)
@@ -60,7 +61,79 @@ class Store(context: Context) {
             .putString(KEY_AGENT_MCPS, JSONArray(settings.agentMcps).toString())
             .putString(KEY_THEME, settings.themeId.name)
             .apply()
+        savePairedDevice(settings.pairedDevice)
         saveProviders(settings.providers)
+    }
+
+    private fun loadPairedDevice(): PairedDeviceInfo? {
+        val raw = prefs.getString(KEY_PAIRED_DEVICE, null) ?: return null
+        return runCatching {
+            val j = JSONObject(raw)
+            val id = j.optString("deviceId")
+            if (id.isBlank()) null else PairedDeviceInfo(
+                deviceId = id,
+                label = j.optString("label", "Android Device"),
+                role = j.optString("role", "member"),
+                workspaceId = j.optString("workspaceId", "default"),
+                pairedAt = j.optLong("pairedAt", 0L)
+            )
+        }.getOrNull()
+    }
+
+    private fun savePairedDevice(device: PairedDeviceInfo?) {
+        if (device == null) {
+            prefs.edit().remove(KEY_PAIRED_DEVICE).apply()
+            return
+        }
+        val j = JSONObject()
+            .put("deviceId", device.deviceId)
+            .put("label", device.label)
+            .put("role", device.role)
+            .put("workspaceId", device.workspaceId)
+            .put("pairedAt", device.pairedAt)
+        prefs.edit().putString(KEY_PAIRED_DEVICE, j.toString()).apply()
+    }
+
+    // --------------------------------------------------------- offline outbox
+
+    fun loadOutbox(): List<QueuedAction> {
+        val raw = prefs.getString(KEY_OUTBOX, null) ?: return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            (0 until array.length()).mapNotNull { i ->
+                val j = array.optJSONObject(i) ?: return@mapNotNull null
+                val id = j.optString("id")
+                val approvalId = j.optString("approvalId")
+                if (id.isBlank() || approvalId.isBlank()) null else QueuedAction(
+                    id = id,
+                    approvalId = approvalId,
+                    runId = j.optString("runId"),
+                    tool = j.optString("tool"),
+                    decision = j.optString("decision", "deny"),
+                    clientMutationId = j.optString("clientMutationId"),
+                    createdAt = j.optLong("createdAt", 0L),
+                    expiresAt = j.optLong("expiresAt", 0L)
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveOutbox(items: List<QueuedAction>) {
+        val array = JSONArray()
+        items.takeLast(50).forEach { q ->
+            array.put(
+                JSONObject()
+                    .put("id", q.id)
+                    .put("approvalId", q.approvalId)
+                    .put("runId", q.runId)
+                    .put("tool", q.tool)
+                    .put("decision", q.decision)
+                    .put("clientMutationId", q.clientMutationId)
+                    .put("createdAt", q.createdAt)
+                    .put("expiresAt", q.expiresAt)
+            )
+        }
+        prefs.edit().putString(KEY_OUTBOX, array.toString()).apply()
     }
 
     // --------------------------------------------------------------- providers
@@ -246,7 +319,7 @@ class Store(context: Context) {
         put("protocol", provider.protocol.name)
         put("baseUrl", provider.baseUrl)
         put("defaultModel", provider.defaultModel)
-        put("apiKey", provider.apiKey)
+        put("apiKey", SecureStore.encrypt(provider.apiKey))
         put("chatPath", provider.chatPath)
         put("modelsPath", provider.modelsPath)
         put("builtin", provider.builtin)
@@ -276,7 +349,7 @@ class Store(context: Context) {
             }.getOrDefault(Protocol.OPENAI),
             baseUrl = json.optString("baseUrl"),
             defaultModel = json.optString("defaultModel"),
-            apiKey = json.optString("apiKey"),
+            apiKey = SecureStore.decrypt(json.optString("apiKey")),
             chatPath = json.optString("chatPath", "/v1/chat/completions"),
             modelsPath = json.optString("modelsPath", "/v1/models"),
             builtin = json.optBoolean("builtin", false),
@@ -312,5 +385,7 @@ class Store(context: Context) {
         const val KEY_MESSAGES = "messages"
         const val KEY_MEMORY = "memory"
         const val KEY_LOGS = "logs"
+        const val KEY_PAIRED_DEVICE = "paired_device"
+        const val KEY_OUTBOX = "offline_outbox"
     }
 }

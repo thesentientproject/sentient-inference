@@ -30,13 +30,19 @@ import com.sentient.operator.data.Protocol
 import com.sentient.operator.ui.AppViewModel
 import com.sentient.operator.ui.components.LabeledField
 import com.sentient.operator.ui.components.SectionCard
+import org.json.JSONObject
 
 @Composable
 fun ConnectionScreen(vm: AppViewModel) {
     var url by remember { mutableStateOf(vm.settings.gatewayUrl) }
     var token by remember { mutableStateOf(vm.settings.token) }
+    var pairPayload by remember { mutableStateOf("") }
+    var pairChallengeId by remember { mutableStateOf("") }
+    var pairCode by remember { mutableStateOf("") }
+    var pairLabel by remember { mutableStateOf("Android Companion") }
     val provider = vm.activeProvider()
     val isGateway = provider.protocol == Protocol.GATEWAY
+    val paired = vm.settings.pairedDevice
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -63,7 +69,7 @@ fun ConnectionScreen(vm: AppViewModel) {
                     label = "Gateway token",
                     placeholder = "Bearer token",
                     password = true,
-                    supportingText = "Stored in this app's private preferences, never uploaded."
+                    supportingText = "Encrypted at rest via Android Keystore AES-256-GCM."
                 )
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -144,10 +150,88 @@ fun ConnectionScreen(vm: AppViewModel) {
 
         item {
             SectionCard(
+                title = "Pair This Device (Ed25519)",
+                subtitle = "Claim a scoped device token from Command Center → Settings & Control → Device Pairing."
+            ) {
+                if (paired != null) {
+                    Text(
+                        text = "Paired: ${paired.label} (${paired.role} · ws: ${paired.workspaceId})",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Device ID: ${paired.deviceId}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(onClick = { vm.unpairDevice() }) {
+                        Text("Unpair device")
+                    }
+                } else {
+                    LabeledField(
+                        value = pairPayload,
+                        onValueChange = { raw ->
+                            pairPayload = raw
+                            runCatching {
+                                val j = JSONObject(raw.trim())
+                                j.optString("gateway_url").takeIf { it.isNotBlank() }?.let { url = it }
+                                j.optString("challenge_id").takeIf { it.isNotBlank() }?.let { pairChallengeId = it }
+                                j.optString("code").takeIf { it.isNotBlank() }?.let { pairCode = it }
+                            }
+                        },
+                        label = "Paste QR JSON payload (optional)",
+                        placeholder = "{\"challenge_id\":\"...\",\"code\":\"...\"}",
+                        supportingText = "Auto-fills URL, challenge ID, and pairing code."
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LabeledField(
+                        value = pairChallengeId,
+                        onValueChange = { pairChallengeId = it },
+                        label = "Challenge ID",
+                        placeholder = "pair_..."
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LabeledField(
+                        value = pairCode,
+                        onValueChange = { pairCode = it },
+                        label = "Pairing Code",
+                        placeholder = "6-character code"
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LabeledField(
+                        value = pairLabel,
+                        onValueChange = { pairLabel = it },
+                        label = "Device Label",
+                        placeholder = "Android Companion"
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = { vm.pairDevice(url, pairChallengeId, pairCode, pairLabel) },
+                        enabled = !vm.isPairing && pairChallengeId.isNotBlank() && pairCode.isNotBlank()
+                    ) {
+                        if (vm.isPairing) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text("Pair Device")
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            SectionCard(
                 title = "Endpoints used by this app",
-                subtitle = "OpenAI-compatible surface"
+                subtitle = "OpenAI-compatible & v2.1 control plane"
             ) {
                 EndpointLine("POST", "/v1/chat/completions")
+                EndpointLine("POST", "/v1/agent/run")
+                EndpointLine("POST", "/v1/agent/approve")
+                EndpointLine("GET", "/v1/agent/runs/{id}/events")
+                EndpointLine("POST", "/v1/devices/pair/claim")
                 EndpointLine("GET", "/v1/models")
                 EndpointLine("GET", "/v1/status")
             }

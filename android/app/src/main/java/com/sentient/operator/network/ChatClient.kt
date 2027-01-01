@@ -1,13 +1,22 @@
 package com.sentient.operator.network
 
+import android.util.Base64
 import com.sentient.operator.data.AgentOption
 import com.sentient.operator.data.ChatMessage
+import com.sentient.operator.data.PairedDeviceInfo
+import com.sentient.operator.data.PendingApproval
 import com.sentient.operator.data.Protocol
 import com.sentient.operator.data.ProviderConfig
+import com.sentient.operator.data.RunEventItem
 import com.sentient.operator.data.ToolTrace
 import java.io.IOException
 import java.net.URLEncoder
+import java.security.SecureRandom
+import java.util.UUID
 import java.util.concurrent.TimeUnit
+import org.bouncycastle.crypto.generators.Ed25519KeyPairGenerator
+import org.bouncycastle.crypto.params.Ed25519KeyGenerationParameters
+import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -33,8 +42,21 @@ data class AgentRunResult(
     val reply: String = "",
     val model: String = "",
     val steps: Int = 0,
-    val toolTrace: List<ToolTrace> = emptyList()
+    val runId: String = "",
+    val toolTrace: List<ToolTrace> = emptyList(),
+    val pendingApproval: PendingApproval? = null
 )
+
+data class PairClaimResult(
+    val token: String,
+    val device: PairedDeviceInfo
+)
+
+sealed class ApprovalOutcome {
+    data class Resumed(val result: AgentRunResult) : ApprovalOutcome()
+    data class Expired(val message: String) : ApprovalOutcome()
+    data class Failed(val message: String, val networkError: Boolean) : ApprovalOutcome()
+}
 
 data class AgentOptions(
     val skills: List<AgentOption> = emptyList(),
@@ -116,7 +138,10 @@ class ChatClient {
             }
             Protocol.GEMINI -> {
                 val base = resolved.baseUrl.trimEnd('/').removeSuffix("/v1beta")
-                url = "$base/v1beta/models?key=" + encode(resolved.apiKey)
+                url = "$base/v1beta/models"
+                if (resolved.apiKey.isNotBlank()) {
+                    builder.header("x-goog-api-key", resolved.apiKey)
+                }
             }
         }
         builder.url(url)
@@ -220,18 +245,174 @@ class ChatClient {
 
         http.newCall(builder.build()).execute().use { response ->
             val raw = response.body?.string().orEmpty()
+            val json = runCatching { JSONObject(raw) }.getOrNull()
+            if (response.code == 409 && json != null) {
+                val err = json.optJSONObject("error")
+                val approvalObj = json.optJSONObject("approval") ?: err?.optJSONObject("approval") ?: json
+                val approvalId = approvalObj.optString("approval_id")
+                    .ifBlank { approvalObj.optString("id") }
+                    .ifBlank { err?.optString("approval_id").orEmpty() }
+                if (approvalId.isNotBlank()) {
+                    val approval = PendingApproval(
+                        approvalId = approvalId,
+                        runId = approvalObj.optString("run_id").ifBlank { json.optString("run_id") },
+                        tool = approvalObj.optString("tool").ifBlank { err?.optString("tool").orEmpty() },
+                        risk = approvalObj.optString("risk", "consequential"),
+                        argsPreview = approvalObj.optString("args_preview").ifBlank { approvalObj.optString("args") },
+                        reason = approvalObj.optString("reason").ifBlank { err?.optString("message").orEmpty() },
+                        expiresAt = approvalObj.optLong("expires_at", 0L),
+                        clientMutationId = "mut_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+                    )
+                    return@withContext AgentRunResult(
+                        runId = approval.runId,
+                        pendingApproval = approval
+                    )
+                }
+            }
             if (!response.isSuccessful) {
                 throw IOException("Agent HTTP ${response.code}: ${raw.take(600)}")
             }
-            val json = runCatching { JSONObject(raw) }.getOrNull()
-                ?: throw IOException("Agent returned invalid JSON")
+            val okJson = json ?: throw IOException("Agent returned invalid JSON")
             AgentRunResult(
-                reply = json.optString("reply").orEmpty(),
-                model = json.optString("model").orEmpty(),
-                steps = json.optInt("steps", 0),
-                toolTrace = parseToolTrace(json.optJSONArray("toolTrace"))
+                reply = okJson.optString("reply").orEmpty(),
+                model = okJson.optString("model").orEmpty(),
+                steps = okJson.optInt("steps", 0),
+                runId = okJson.optString("run_id").orEmpty(),
+                toolTrace = parseToolTrace(okJson.optJSONArray("toolTrace"))
             )
         }
+    }
+
+    // --------------------------------------------------- v2.1 control spine
+
+    suspend fun claimPairing(
+        gatewayUrl: String,
+        challengeId: String,
+        code: String,
+        label: String
+    ): PairClaimResult = withContext(Dispatchers.IO) {
+        val kpg = Ed25519KeyPairGenerator()
+        kpg.init(Ed25519KeyGenerationParameters(SecureRandom()))
+        val kp = kpg.generateKeyPair()
+        val pub = kp.public as Ed25519PublicKeyParameters
+        val pubB64 = Base64.encodeToString(pub.encoded, Base64.NO_WRAP)
+
+        val url = joinUrl(gatewayUrl.trim().trimEnd('/'), "/v1/devices/pair/claim")
+        val payload = JSONObject()
+            .put("challenge_id", challengeId.trim())
+            .put("code", code.trim())
+            .put("label", label.trim().ifBlank { "Android Companion" })
+            .put("pubkey_ed25519", pubB64)
+            .put("platform", "android")
+
+        val req = Request.Builder()
+            .url(url)
+            .post(payload.toString().toRequestBody(jsonMedia))
+            .header("Accept", "application/json")
+            .build()
+
+        http.newCall(req).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            val json = runCatching { JSONObject(raw) }.getOrNull()
+            if (!response.isSuccessful || json == null) {
+                val msg = json?.optJSONObject("error")?.optString("message")
+                    ?.takeIf { it.isNotBlank() } ?: raw.take(300)
+                throw IOException("Pairing failed (HTTP ${response.code}): $msg")
+            }
+            val token = json.optString("token")
+            if (token.isBlank()) throw IOException("Pairing succeeded without device token")
+            val dev = json.optJSONObject("device")
+            PairClaimResult(
+                token = token,
+                device = PairedDeviceInfo(
+                    deviceId = dev?.optString("id").orEmpty().ifBlank { "dev_android" },
+                    label = dev?.optString("label").orEmpty().ifBlank { label.ifBlank { "Android Companion" } },
+                    role = json.optString("role").ifBlank { dev?.optString("role").orEmpty().ifBlank { "member" } },
+                    workspaceId = json.optString("workspace_id").ifBlank { dev?.optString("workspace_id").orEmpty().ifBlank { "default" } }
+                )
+            )
+        }
+    }
+
+    suspend fun submitApproval(
+        resolved: ResolvedProvider,
+        approvalId: String,
+        decision: String,
+        clientMutationId: String
+    ): ApprovalOutcome = withContext(Dispatchers.IO) {
+        val url = joinUrl(resolved.baseUrl.trim().trimEnd('/'), "/v1/agent/approve")
+        val body = JSONObject()
+            .put("approval_id", approvalId)
+            .put("decision", decision)
+            .put("client_mutation_id", clientMutationId)
+        val builder = Request.Builder()
+            .url(url)
+            .post(body.toString().toRequestBody(jsonMedia))
+            .header("Accept", "application/json")
+        withAuth(builder, resolved)
+        try {
+            http.newCall(builder.build()).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw) }.getOrNull()
+                if (response.code == 410) {
+                    val msg = json?.optJSONObject("error")?.optString("message")
+                        ?.takeIf { it.isNotBlank() } ?: "Approval request expired (410)"
+                    return@withContext ApprovalOutcome.Expired(msg)
+                }
+                if (!response.isSuccessful) {
+                    val msg = json?.optJSONObject("error")?.optString("message")
+                        ?.takeIf { it.isNotBlank() } ?: "HTTP ${response.code}: ${raw.take(240)}"
+                    return@withContext ApprovalOutcome.Failed(msg, networkError = false)
+                }
+                val content = json?.optString("reply")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: json?.optJSONArray("choices")?.optJSONObject(0)
+                        ?.optJSONObject("message")?.optString("content").orEmpty()
+                ApprovalOutcome.Resumed(
+                    AgentRunResult(
+                        reply = content,
+                        model = json?.optString("model").orEmpty(),
+                        steps = json?.optInt("steps", 0) ?: 0,
+                        runId = json?.optString("run_id").orEmpty(),
+                        toolTrace = parseToolTrace(json?.optJSONArray("toolTrace"))
+                    )
+                )
+            }
+        } catch (io: IOException) {
+            ApprovalOutcome.Failed(io.message ?: "Offline", networkError = true)
+        }
+    }
+
+    suspend fun fetchRunEvents(
+        resolved: ResolvedProvider,
+        runId: String,
+        lastEventId: Long = 0L
+    ): List<RunEventItem> = withContext(Dispatchers.IO) {
+        val url = joinUrl(resolved.baseUrl.trim().trimEnd('/'), "/v1/agent/runs/${encode(runId)}/events")
+        val builder = Request.Builder().url(url).get().header("Accept", "application/json")
+        if (lastEventId > 0L) builder.header("Last-Event-ID", lastEventId.toString())
+        withAuth(builder, resolved)
+        http.newCall(builder.build()).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw IOException("Events HTTP ${response.code}: ${raw.take(240)}")
+            val arr = runCatching { JSONObject(raw).optJSONArray("events") }.getOrNull() ?: return@withContext emptyList()
+            (0 until arr.length()).mapNotNull { i ->
+                val e = arr.optJSONObject(i) ?: return@mapNotNull null
+                RunEventItem(
+                    seq = e.optLong("event_seq", e.optLong("seq", i.toLong() + 1L)),
+                    type = e.optString("event_type", e.optString("type", "event")),
+                    tool = e.optString("tool"),
+                    summary = e.optString("summary", e.optString("message", e.optString("status")))
+                )
+            }
+        }
+    }
+
+    suspend fun cancelRun(resolved: ResolvedProvider, runId: String): Boolean = withContext(Dispatchers.IO) {
+        val url = joinUrl(resolved.baseUrl.trim().trimEnd('/'), "/v1/agent/runs/${encode(runId)}/cancel")
+        val builder = Request.Builder().url(url).post("{}".toRequestBody(jsonMedia))
+        withAuth(builder, resolved)
+        http.newCall(builder.build()).execute().use { response -> response.isSuccessful }
     }
 
     private fun parseToolTrace(arr: org.json.JSONArray?): List<ToolTrace> {
@@ -300,13 +481,11 @@ class ChatClient {
             Protocol.GEMINI -> {
                 val model = resolved.model.removePrefix("models/").ifBlank { "gemini-2.5-flash" }
                 val base = baseUrl.removeSuffix("/v1beta")
-                val key = encode(resolved.apiKey)
-                val suffix = if (stream) {
-                    ":streamGenerateContent?alt=sse&key=$key"
-                } else {
-                    ":generateContent?key=$key"
-                }
+                val suffix = if (stream) ":streamGenerateContent?alt=sse" else ":generateContent"
                 builder.url("$base/v1beta/models/$model$suffix")
+                if (resolved.apiKey.isNotBlank()) {
+                    builder.header("x-goog-api-key", resolved.apiKey)
+                }
 
                 val contents = JSONArray()
                 messages.filter { it.role != "system" }.forEach { message ->

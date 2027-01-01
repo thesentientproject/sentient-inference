@@ -93,7 +93,37 @@ object ProviderCatalog {
             name = "Ollama (local)",
             protocol = Protocol.OPENAI,
             baseUrl = "http://127.0.0.1:11434/v1",
-            defaultModel = "llama3.1",
+            defaultModel = "llama3.2",
+            chatPath = "/chat/completions",
+            modelsPath = "/models",
+            builtin = true
+        ),
+        ProviderConfig(
+            id = "lmstudio",
+            name = "LM Studio (local)",
+            protocol = Protocol.OPENAI,
+            baseUrl = "http://127.0.0.1:1234/v1",
+            defaultModel = "local-model",
+            chatPath = "/chat/completions",
+            modelsPath = "/models",
+            builtin = true
+        ),
+        ProviderConfig(
+            id = "llamacpp",
+            name = "llama.cpp Server (local)",
+            protocol = Protocol.OPENAI,
+            baseUrl = "http://127.0.0.1:8080/v1",
+            defaultModel = "default",
+            chatPath = "/chat/completions",
+            modelsPath = "/models",
+            builtin = true
+        ),
+        ProviderConfig(
+            id = "vllm",
+            name = "vLLM (self-hosted)",
+            protocol = Protocol.OPENAI,
+            baseUrl = "http://127.0.0.1:8000/v1",
+            defaultModel = "default",
             chatPath = "/chat/completions",
             modelsPath = "/models",
             builtin = true

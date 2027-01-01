@@ -39,6 +39,44 @@ data class ToolTrace(
     val ok: Boolean = true
 )
 
+data class PairedDeviceInfo(
+    val deviceId: String,
+    val label: String,
+    val role: String,
+    val workspaceId: String,
+    val pairedAt: Long = System.currentTimeMillis()
+)
+
+data class PendingApproval(
+    val approvalId: String,
+    val runId: String,
+    val tool: String,
+    val risk: String = "consequential",
+    val argsPreview: String = "",
+    val reason: String = "",
+    val expiresAt: Long = 0L,
+    val clientMutationId: String = ""
+)
+
+data class QueuedAction(
+    val id: String,
+    val approvalId: String,
+    val runId: String,
+    val tool: String,
+    val decision: String,
+    val clientMutationId: String,
+    val createdAt: Long = System.currentTimeMillis(),
+    val expiresAt: Long = 0L
+)
+
+data class RunEventItem(
+    val seq: Long,
+    val type: String,
+    val tool: String = "",
+    val summary: String = "",
+    val at: Long = System.currentTimeMillis()
+)
+
 data class AgentOption(
     val id: String,
     val name: String
@@ -111,7 +149,8 @@ data class AppSettings(
     val agentic: Boolean = false,
     val agentSkill: String = "",
     val agentMcps: List<String> = emptyList(),
-    val themeId: AppThemeId = AppThemeId.AURORA
+    val themeId: AppThemeId = AppThemeId.AURORA,
+    val pairedDevice: PairedDeviceInfo? = null
 )
 
 data class PickedImage(
