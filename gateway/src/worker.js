@@ -42,6 +42,23 @@ import {
 import { buildEgressView, parseProxyUrl, resolveEgressSettings } from './core/egress-policy.js';
 import { buildChannelsView, handleChannelMessage } from './core/channels.js';
 import { SEARCH_PROVIDER_REGISTRY, buildSearchConfigView, runSearchWithFailover, resolveSearchConfig } from './core/websearch.js';
+import {
+  compatEstimatePayloadTokens,
+  compatResponsesToOpenAIRequest,
+  compatOpenAIToResponsesJson,
+  compatOpenAIStreamToResponsesStream,
+  compatCompletionsToOpenAIRequest,
+  compatOpenAIToCompletionsJson,
+  compatOpenAIStreamToCompletionsStream,
+  compatListGeminiModels,
+  compatGeminiToOpenAIRequest,
+  compatOpenAIToGeminiJson,
+  compatOpenAIStreamToGeminiStream,
+  compatListOllamaTags,
+  compatOllamaToOpenAIRequest,
+  compatOpenAIToOllamaJson,
+  compatOpenAIStreamToOllamaStream
+} from './core/compat.js';
 import { checkForUpdate } from './core/update-check.js';
 import { availableKeys, getGroupRuntime, groupQuotaRemaining, keySummary, resetRuntimeState } from './core/keys.js';
 import { clearGroupKeys, isLocalMode, saveEnvSecret, saveGroupKeys, clearEnvSecret } from './core/keystore.js';
@@ -1101,7 +1118,7 @@ async function handleAdmin(request, env, store, url, path, method) {
         const envs = [c.secretEnv, c.tokenEnv, ...(c.extraEnv || [])].filter(Boolean).join(', ');
         return `${c.id}(${c.ready ? 'ready' : 'not configured'}, path=${c.webhookPath}, envs=[${envs}])`;
       }).join('; ')}.`,
-      `REAL ENDPOINTS: POST /v1/chat/completions, POST /v1/messages, GET /v1/models, POST /v1/agent, POST /v1/agent/approve, GET /v1/agent/runs/{id}/events (SSE Last-Event-ID), POST /v1/agent/runs/{id}/cancel, POST /v1/devices/pair/init, POST /v1/devices/pair/claim, POST /v1/devices/{id}/revoke, POST /v1/channels/{channel}, GET/PUT /v1/admin/search, POST /v1/admin/search/test (body: {"query":"...","provider":"exa","maxResults":3}), GET/PUT /v1/admin/channels, GET/PUT /v1/admin/egress, POST /v1/admin/retention/sweep.`
+      `REAL ENDPOINTS: POST /v1/chat/completions, POST /v1/completions, POST /v1/responses, POST /v1/messages, POST /v1/messages/count_tokens, GET /v1/models, GET /v1beta/models, POST /v1beta/models/{model}:generateContent, POST /v1beta/models/{model}:streamGenerateContent?alt=sse, POST /v1beta/models/{model}:countTokens, GET /api/version, GET /api/tags, POST /api/chat, POST /api/generate, POST /v1/agent, POST /v1/agent/approve, GET /v1/agent/runs/{id}/events (SSE Last-Event-ID), POST /v1/agent/runs/{id}/cancel, POST /v1/devices/pair/init, POST /v1/devices/pair/claim, POST /v1/devices/{id}/revoke, POST /v1/channels/{channel}, GET/PUT /v1/admin/search, POST /v1/admin/search/test (body: {"query":"...","provider":"exa","maxResults":3}), GET/PUT /v1/admin/channels, GET/PUT /v1/admin/egress, POST /v1/admin/retention/sweep.`
     ].join('\n');
     const cleanMsgs = body.messages
       .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
@@ -1304,6 +1321,7 @@ async function handleRequest(request, env, url, path, method) {
   }
   if (path === '/openapi.json' && method === 'GET') return jsonResponse(OPENAPI_SPEC);
   if (path === '/health' && method === 'GET') return jsonResponse(publicHealth(env));
+  if (path === '/api/version' && method === 'GET') return jsonResponse({ version: '0.5.7' });
 
   if (path === '/auth/token' && method === 'POST') {
     const body = await readJson(request) || {};
@@ -1490,6 +1508,145 @@ async function handleRequest(request, env, url, path, method) {
       return result;
     }
     return routeChat({ env, store, body, clientFormat: 'openai', presentedToken, allowedGroups: auth.allowedGroups });
+  }
+
+  // Anthropic Token Count API (Claude Code / Anthropic SDKs)
+  if (method === 'POST' && path === '/v1/messages/count_tokens') {
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'viewer' });
+    if (!auth.authorized) return auth.response;
+    const body = await readJson(request);
+    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    return jsonResponse({ input_tokens: compatEstimatePayloadTokens(body) });
+  }
+
+  // OpenAI Responses API (Codex CLI / OpenAI Agents SDK / modern SDKs)
+  if (method === 'POST' && path === '/v1/responses') {
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'agent_restricted' });
+    if (!auth.authorized) return auth.response;
+    const paidHeader = (request.headers.get('x-paid-token') || '').trim();
+    const presentedToken = paidHeader || extractBearerToken(request);
+    const body = await readJson(request);
+    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    const oaiBody = compatResponsesToOpenAIRequest(body);
+    const res = await routeChat({ env, store, body: oaiBody, clientFormat: 'openai', presentedToken, allowedGroups: auth.allowedGroups });
+    if (!res.ok) return res;
+    if (oaiBody.stream) return compatOpenAIStreamToResponsesStream(res, oaiBody.model);
+    const json = await res.json().catch(() => ({}));
+    const respHeaders = new Headers();
+    for (const h of ['x-sentient-provider', 'x-sentient-model', 'x-sentient-tier', 'x-sentient-swapped-from']) {
+      const v = res.headers.get(h);
+      if (v) respHeaders.set(h, v);
+    }
+    return jsonResponse(compatOpenAIToResponsesJson(json, oaiBody.model), 200, Object.fromEntries(respHeaders.entries()));
+  }
+
+  // OpenAI Legacy Text Completions (Continue / Tabby / IDE autocomplete clients)
+  if (method === 'POST' && path === '/v1/completions') {
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'agent_restricted' });
+    if (!auth.authorized) return auth.response;
+    const paidHeader = (request.headers.get('x-paid-token') || '').trim();
+    const presentedToken = paidHeader || extractBearerToken(request);
+    const body = await readJson(request);
+    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    const oaiBody = compatCompletionsToOpenAIRequest(body);
+    const res = await routeChat({ env, store, body: oaiBody, clientFormat: 'openai', presentedToken, allowedGroups: auth.allowedGroups });
+    if (!res.ok) return res;
+    if (oaiBody.stream) return compatOpenAIStreamToCompletionsStream(res, oaiBody.model);
+    const json = await res.json().catch(() => ({}));
+    const respHeaders = new Headers();
+    for (const h of ['x-sentient-provider', 'x-sentient-model', 'x-sentient-tier', 'x-sentient-swapped-from']) {
+      const v = res.headers.get(h);
+      if (v) respHeaders.set(h, v);
+    }
+    return jsonResponse(compatOpenAIToCompletionsJson(json, oaiBody.model), 200, Object.fromEntries(respHeaders.entries()));
+  }
+
+  // Google Gemini v1beta REST API (Gemini CLI / Google GenAI SDKs)
+  if (method === 'GET' && path === '/v1beta/models') {
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'viewer' });
+    if (!auth.authorized) return auth.response;
+    return jsonResponse(compatListGeminiModels(listVisibleModels(env, store)));
+  }
+
+  if (path.startsWith('/v1beta/models/')) {
+    const rest = path.slice('/v1beta/models/'.length);
+    const colonIdx = rest.lastIndexOf(':');
+    if (method === 'GET' && colonIdx === -1) {
+      const auth = await checkAgentAuth(request, env, store, { minRole: 'viewer' });
+      if (!auth.authorized) return auth.response;
+      let modelId;
+      try { modelId = decodeURIComponent(rest); } catch { return errorResponse(400, 'Invalid model id', 'invalid_model_id'); }
+      const list = compatListGeminiModels(listVisibleModels(env, store)).models;
+      const found = list.find(m => m.baseModelId === modelId || m.name === `models/${modelId}`);
+      if (!found) return errorResponse(404, `Model not found: ${modelId}`, 'model_not_found');
+      return jsonResponse(found);
+    }
+    if (method === 'POST' && colonIdx !== -1) {
+      let modelId;
+      try { modelId = decodeURIComponent(rest.slice(0, colonIdx)); } catch { return errorResponse(400, 'Invalid model id', 'invalid_model_id'); }
+      const gemAction = rest.slice(colonIdx + 1);
+      if (gemAction === 'countTokens') {
+        const auth = await checkAgentAuth(request, env, store, { minRole: 'viewer' });
+        if (!auth.authorized) return auth.response;
+        const body = await readJson(request);
+        if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+        return jsonResponse({ totalTokens: compatEstimatePayloadTokens(body) });
+      }
+      if (gemAction === 'generateContent' || gemAction === 'streamGenerateContent') {
+        const auth = await checkAgentAuth(request, env, store, { minRole: 'agent_restricted' });
+        if (!auth.authorized) return auth.response;
+        const paidHeader = (request.headers.get('x-paid-token') || '').trim();
+        const presentedToken = paidHeader || extractBearerToken(request);
+        const body = await readJson(request);
+        if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+        const isStream = gemAction === 'streamGenerateContent';
+        const oaiBody = compatGeminiToOpenAIRequest(body, modelId || 'auto');
+        oaiBody.stream = isStream;
+        const res = await routeChat({ env, store, body: oaiBody, clientFormat: 'openai', presentedToken, allowedGroups: auth.allowedGroups });
+        if (!res.ok) return res;
+        if (isStream) {
+          const altSse = (url.searchParams.get('alt') || '').toLowerCase() === 'sse';
+          return compatOpenAIStreamToGeminiStream(res, altSse);
+        }
+        const json = await res.json().catch(() => ({}));
+        const respHeaders = new Headers();
+        for (const h of ['x-sentient-provider', 'x-sentient-model', 'x-sentient-tier', 'x-sentient-swapped-from']) {
+          const v = res.headers.get(h);
+          if (v) respHeaders.set(h, v);
+        }
+        return jsonResponse(compatOpenAIToGeminiJson(json), 200, Object.fromEntries(respHeaders.entries()));
+      }
+      return errorResponse(404, `Unknown Gemini action: ${gemAction}`, 'not_found');
+    }
+  }
+
+  // Ollama Native REST API (Continue / Zed / JetBrains AI / OpenWebUI / VS Code Copilot BYOK)
+  if (method === 'GET' && path === '/api/tags') {
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'viewer' });
+    if (!auth.authorized) return auth.response;
+    return jsonResponse(compatListOllamaTags(listVisibleModels(env, store)));
+  }
+
+  if (method === 'POST' && (path === '/api/chat' || path === '/api/generate')) {
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'agent_restricted' });
+    if (!auth.authorized) return auth.response;
+    const paidHeader = (request.headers.get('x-paid-token') || '').trim();
+    const presentedToken = paidHeader || extractBearerToken(request);
+    const body = await readJson(request);
+    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    const isGenerate = path === '/api/generate';
+    const startedAtMs = Date.now();
+    const oaiBody = compatOllamaToOpenAIRequest(body, isGenerate);
+    const res = await routeChat({ env, store, body: oaiBody, clientFormat: 'openai', presentedToken, allowedGroups: auth.allowedGroups });
+    if (!res.ok) return res;
+    if (oaiBody.stream) return compatOpenAIStreamToOllamaStream(res, oaiBody.model, isGenerate, startedAtMs);
+    const json = await res.json().catch(() => ({}));
+    const respHeaders = new Headers();
+    for (const h of ['x-sentient-provider', 'x-sentient-model', 'x-sentient-tier', 'x-sentient-swapped-from']) {
+      const v = res.headers.get(h);
+      if (v) respHeaders.set(h, v);
+    }
+    return jsonResponse(compatOpenAIToOllamaJson(json, oaiBody.model, isGenerate, startedAtMs), 200, Object.fromEntries(respHeaders.entries()));
   }
 
   if (method === 'GET' && path === '/v1/channels/whatsapp') {

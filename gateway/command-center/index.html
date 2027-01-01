@@ -2801,6 +2801,57 @@
         <div class="card">
           <div class="card-head">
             <div>
+              <h2>Universal AI Client Quick-Connect</h2>
+              <p class="sub" style="margin:2px 0 0">Drop-in documented endpoints compatible with AI agents, IDEs, CLIs, bots, and SDKs. All protocols share your live failover, key stacking, RBAC, and quotas.</p>
+            </div>
+            ${badge('5 Protocols', 'info')}
+          </div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Protocol / Clients</th><th>Endpoint / Base URL</th><th>Auth Header</th><th></th></tr></thead>
+            <tbody>
+              <tr>
+                <td><strong>OpenAI Chat &amp; SDKs</strong><div class="sub">Cursor, Cline, Roo Code, Aider, OpenWebUI, LangChain, CrewAI</div></td>
+                <td class="mono">${esc(s.baseUrl)}/v1</td>
+                <td class="mono">Authorization: Bearer</td>
+                <td><button class="btn secondary small" type="button" data-action="copy-text" data-copy="${esc(s.baseUrl + '/v1')}">Copy</button></td>
+              </tr>
+              <tr>
+                <td><strong>OpenAI Responses API</strong><div class="sub">Codex CLI, OpenAI Agents SDK, modern OpenAI SDKs</div></td>
+                <td class="mono">${esc(s.baseUrl)}/v1/responses</td>
+                <td class="mono">Authorization: Bearer</td>
+                <td><button class="btn secondary small" type="button" data-action="copy-text" data-copy="${esc(s.baseUrl + '/v1/responses')}">Copy</button></td>
+              </tr>
+              <tr>
+                <td><strong>OpenAI Completions</strong><div class="sub">Legacy autocomplete plugins, Tabby, Vim clients</div></td>
+                <td class="mono">${esc(s.baseUrl)}/v1/completions</td>
+                <td class="mono">Authorization: Bearer</td>
+                <td><button class="btn secondary small" type="button" data-action="copy-text" data-copy="${esc(s.baseUrl + '/v1/completions')}">Copy</button></td>
+              </tr>
+              <tr>
+                <td><strong>Anthropic Messages</strong><div class="sub">Claude Code (<code>ANTHROPIC_BASE_URL</code>), Anthropic SDKs, <code>count_tokens</code></div></td>
+                <td class="mono">${esc(s.baseUrl)}</td>
+                <td class="mono">x-api-key</td>
+                <td><button class="btn secondary small" type="button" data-action="copy-text" data-copy="${esc(s.baseUrl)}">Copy</button></td>
+              </tr>
+              <tr>
+                <td><strong>Google Gemini v1beta</strong><div class="sub">Gemini CLI, Google GenAI SDKs (<code>:generateContent</code>, <code>?alt=sse</code>, <code>:countTokens</code>)</div></td>
+                <td class="mono">${esc(s.baseUrl)}/v1beta</td>
+                <td class="mono">x-goog-api-key</td>
+                <td><button class="btn secondary small" type="button" data-action="copy-text" data-copy="${esc(s.baseUrl + '/v1beta')}">Copy</button></td>
+              </tr>
+              <tr>
+                <td><strong>Ollama Native REST</strong><div class="sub">Continue, Zed, JetBrains AI, VS Code Copilot BYOK (NDJSON)</div></td>
+                <td class="mono">${esc(s.baseUrl)}/api/chat</td>
+                <td class="mono">Authorization: Bearer</td>
+                <td><button class="btn secondary small" type="button" data-action="copy-text" data-copy="${esc(s.baseUrl)}">Copy</button></td>
+              </tr>
+            </tbody>
+          </table></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
               <h2>Runtime & Security Diagnostics</h2>
               <p class="sub" style="margin:2px 0 0">Environment-level settings (read-only on Cloudflare Workers; manage secrets in dashboard or wrangler).</p>
             </div>

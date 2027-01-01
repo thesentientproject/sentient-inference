@@ -21,7 +21,8 @@ export function extractBearerToken(request) {
   const auth = request.headers.get('authorization') || '';
   const bearer = auth.toLowerCase().startsWith('bearer ') ? auth.slice(7).trim() : '';
   const xApiKey = (request.headers.get('x-api-key') || '').trim();
-  return (bearer || xApiKey).replace(/^["']|["']$/g, '');
+  const xGoogKey = (request.headers.get('x-goog-api-key') || '').trim();
+  return (bearer || xApiKey || xGoogKey).replace(/^["']|["']$/g, '');
 }
 
 export function jsonResponse(data, status = 200, headers = {}) {
@@ -49,7 +50,26 @@ export function corsHeaders(request, env = null, { admin = false } = {}) {
   return {
     ...(origin ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {}),
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-API-Key, X-Paid-Token, X-Workspace-Id, Last-Event-ID'
+    'Access-Control-Allow-Headers': [
+      'Content-Type',
+      'Authorization',
+      'X-API-Key',
+      'X-Goog-Api-Key',
+      'X-Paid-Token',
+      'X-Workspace-Id',
+      'Last-Event-ID',
+      'anthropic-version',
+      'anthropic-beta',
+      'openai-beta',
+      'openai-organization',
+      'openai-project',
+      'x-stainless-lang',
+      'x-stainless-package-version',
+      'x-stainless-os',
+      'x-stainless-arch',
+      'x-stainless-runtime',
+      'x-stainless-runtime-version'
+    ].join(', ')
   };
 }
 

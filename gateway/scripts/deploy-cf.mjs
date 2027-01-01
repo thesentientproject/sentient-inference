@@ -117,6 +117,7 @@ async function main() {
     'core/config.js',
     'core/canonical.js',
     'core/adapters.js',
+    'core/compat.js',
     'core/catalog.js',
     'core/router.js',
     'core/keystore.js',
