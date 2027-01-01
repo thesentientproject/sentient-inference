@@ -100,14 +100,53 @@ function normalizeProvider(seedProvider, env, store, { custom = false } = {}) {
   const override = store.state.overrides.providers?.[id] || {};
   const baseUrlEnv = seedProvider.baseUrlEnv || null;
   const envBaseUrl = baseUrlEnv ? readEnvString(env, baseUrlEnv) : '';
-  const baseUrl = String(override.baseUrl || envBaseUrl || seedProvider.baseUrl || '').trim();
+  const baseUrlTemplate = String(override.baseUrl || envBaseUrl || seedProvider.baseUrl || '').trim();
+  const rawExtraEnvs = Array.isArray(seedProvider.extraEnvs) ? seedProvider.extraEnvs : [];
+  let resolvedBaseUrl = baseUrlTemplate;
+  const extraEnvs = [];
+  const missingConfig = [];
+  for (const item of rawExtraEnvs) {
+    if (!item?.env) continue;
+    const hasOverride = Object.prototype.hasOwnProperty.call(store.keyOverrides || {}, item.env);
+    const val = effectiveEnvValue(env, store, item.env);
+    const configured = Boolean(val);
+    if (item.replaces && configured) {
+      resolvedBaseUrl = resolvedBaseUrl.split(item.replaces).join(encodeURIComponent(val));
+    }
+    if (item.required && !configured) {
+      missingConfig.push(item.env);
+    }
+    extraEnvs.push({
+      env: item.env,
+      label: item.label || item.env,
+      placeholder: item.placeholder || '',
+      required: Boolean(item.required),
+      replaces: item.replaces || null,
+      docsUrl: item.docsUrl || null,
+      configured,
+      source: hasOverride ? 'override' : (readEnvString(env, item.env) ? 'env' : 'none'),
+      value: val
+    });
+  }
+  // Catch any unreplaced placeholder tokens (e.g. {ACCOUNT_ID}) not already reported via extraEnvs.
+  const replacedByExtra = new Set(rawExtraEnvs.filter(e => e?.required && e?.replaces).map(e => e.replaces));
+  const unresolvedMatch = resolvedBaseUrl.match(/\{([A-Z0-9_]+)\}/g);
+  if (unresolvedMatch) {
+    for (const tok of unresolvedMatch) {
+      if (!replacedByExtra.has(tok) && !missingConfig.includes(tok)) missingConfig.push(tok);
+    }
+  }
   const protocol = String(override.protocol || seedProvider.protocol || 'openai').trim();
   const provider = {
     id,
     label: String(override.label || seedProvider.label || id),
     protocol,
-    baseUrl,
+    baseUrl: resolvedBaseUrl,
+    baseUrlTemplate,
     baseUrlEnv,
+    extraEnvs,
+    missingConfig,
+    statusNote: seedProvider.statusNote || null,
     timeoutMs: Number(override.timeoutMs || seedProvider.timeoutMs || 60000),
     enabled: override.enabled === undefined ? seedProvider.enabled !== false : Boolean(override.enabled),
     custom,

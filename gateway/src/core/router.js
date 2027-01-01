@@ -29,6 +29,9 @@ import { saveState } from './state.js';
 
 function hiddenReasonForModel(provider, model, config, store, now) {
   if (!provider.enabled) return 'provider_disabled';
+  if (Array.isArray(provider.missingConfig) && provider.missingConfig.length > 0) {
+    return `missing_config:${provider.missingConfig.join(',')}`;
+  }
   if (model.enabled === false) return 'disabled';
   if (!['free', 'paid'].includes(model.tier)) return 'unclassified';
   if (model.tier === 'paid' && !config.routing.enablePaid) return 'paid_disabled';

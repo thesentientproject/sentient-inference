@@ -798,6 +798,8 @@ export function buildProviderRequest(provider, key, { body, modelId, stream }) {
     };
   }
   const payload = sanitizeOpenAIRequestPayload(body, modelId, stream);
+  // Cohere's OpenAI-compatibility layer rejects stream_options on strict validation.
+  if (provider.id === 'cohere') delete payload.stream_options;
   return {
     url: `${base}/chat/completions`,
     headers,

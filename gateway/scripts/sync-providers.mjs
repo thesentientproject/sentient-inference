@@ -39,6 +39,11 @@ function buildEnvExample() {
       wroteKey = true;
     }
     if (!wroteKey && !groups.length) lines.push(`# ${provider.id}: no credential groups declared`);
+    for (const extra of (Array.isArray(provider.extraEnvs) ? provider.extraEnvs : [])) {
+      if (!extra?.env) continue;
+      lines.push(`# ${extra.label || extra.env}${extra.required ? ' (required)' : ' (optional)'}`);
+      lines.push(`${extra.env}=`);
+    }
     if (provider.baseUrlEnv) lines.push(`# Base URL override: ${provider.baseUrlEnv}=${provider.baseUrl || ''}`);
   }
   return `# ──────────────────────────────────────────────────────────────────

@@ -249,6 +249,7 @@
       "protocol": "openai",
       "baseUrl": "https://models.github.ai/inference",
       "baseUrlEnv": "GITHUB_BASE_URL",
+      "statusNote": "GitHub announced retirement of GitHub Models for July 30, 2026; verify live availability before relying on it.",
       "timeoutMs": 60000,
       "enabled": false,
       "groups": [
@@ -1119,6 +1120,7 @@
       "protocol": "openai",
       "baseUrl": "https://api.llm.kiwi/v1",
       "baseUrlEnv": "LLMKIWI_BASE_URL",
+      "statusNote": "Endpoint timed out during live audit; check api.llm.kiwi status.",
       "timeoutMs": 60000,
       "enabled": true,
       "groups": [
@@ -1648,15 +1650,30 @@
     },
     {
       "id": "cloudflare",
-      "label": "Cloudflare (AI Gateway / Workers AI)",
+      "label": "Cloudflare Workers AI",
       "protocol": "openai",
       "baseUrl": "https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}/ai/v1",
       "baseUrlEnv": "CLOUDFLARE_BASE_URL",
+      "statusNote": "Requires CLOUDFLARE_ACCOUNT_ID. For optional AI Gateway routing, set Base URL to https://gateway.ai.cloudflare.com/v1/{ACCOUNT_ID}/{GATEWAY_ID}/workers-ai/v1.",
+      "extraEnvs": [
+        {
+          "env": "CLOUDFLARE_ACCOUNT_ID",
+          "label": "Cloudflare Account ID",
+          "placeholder": "32-char hex Account ID",
+          "required": true,
+          "replaces": "{ACCOUNT_ID}",
+          "docsUrl": "https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/"
+        },
+        {
+          "env": "CLOUDFLARE_GATEWAY_ID",
+          "label": "AI Gateway ID (optional)",
+          "placeholder": "Only for gateway.ai.cloudflare.com",
+          "required": false,
+          "replaces": "{GATEWAY_ID}"
+        }
+      ],
       "timeoutMs": 60000,
       "enabled": true,
-      "headers": {
-        "cf-aig-gateway-id": "default"
-      },
       "groups": [
         {
           "name": "free",

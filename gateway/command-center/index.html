@@ -661,37 +661,94 @@
 
   .group-box {
     min-width: 0;
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-strong);
+    border-radius: 13px;
+    padding: 14px;
+    background: rgba(8, 13, 24, 0.68);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    display: grid;
+    gap: 12px;
+  }
+  .group-box-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .extra-env-box {
+    min-width: 0;
+    border: 1px solid rgba(56, 189, 248, 0.25);
     border-radius: 12px;
-    padding: 12px;
-    background: rgba(6, 10, 19, 0.56);
+    padding: 12px 14px;
+    background: rgba(56, 189, 248, 0.055);
     display: grid;
     gap: 10px;
   }
+  .extra-env-box.missing {
+    border-color: var(--warn-border);
+    background: rgba(251, 191, 36, 0.065);
+  }
+  .extra-env-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .extra-env-row input { flex: 1 1 200px; min-width: 0; }
+  .provider-note {
+    font-size: 12px;
+    color: var(--text-soft);
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 8px 11px;
+    line-height: 1.45;
+  }
   .fields-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
-    gap: 10px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+    gap: 10px 12px;
     min-width: 0;
   }
   .key-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
-    gap: 10px;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 275px), 1fr));
+    gap: 12px;
     min-width: 0;
   }
   .key-chip {
     min-width: 0;
-    padding: 11px;
-    border-radius: 10px;
-    background: rgba(15, 23, 38, 0.65);
+    padding: 13px;
+    border-radius: 12px;
+    background: rgba(11, 17, 30, 0.74);
+    border: 1px solid var(--border-strong);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    transition: border-color 140ms ease, background 140ms ease;
+  }
+  .key-chip:hover { border-color: rgba(56, 189, 248, 0.28); background: rgba(14, 22, 38, 0.8); }
+  .key-chip-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+  .key-chip-head .mono { font-weight: 600; color: var(--text); white-space: nowrap; }
+  .key-chip-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+  .key-stats { display: flex; flex-wrap: wrap; gap: 6px; }
+  .key-stat-pill {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.045);
     border: 1px solid var(--border);
-    display: grid;
-    gap: 6px;
+    color: var(--text-soft);
   }
   .key-meta-line { font-size: 11.5px; color: var(--text-soft); word-break: break-word; }
-  .key-label-row { display: flex; gap: 6px; align-items: center; min-width: 0; }
-  .key-label-row input { flex: 1; min-width: 0; padding: 6px 8px; font-size: 12px; }
+  .key-label-row { display: flex; gap: 6px; align-items: center; min-width: 0; margin-top: auto; }
+  .key-label-row input { flex: 1; min-width: 0; padding: 7px 9px; font-size: 12px; }
 
   /* Tables */
   .table-wrap { overflow-x: auto; border-radius: 10px; }
@@ -2123,13 +2180,30 @@
               ${p.custom ? badge('Custom') : ''}
             </div>
             <div class="summary-right">
+              ${(p.missingConfig || []).length ? badge(`Needs ${p.missingConfig.join(', ')}`, 'warn', true) : ''}
               ${badge(hasKeys ? (totalKeys ? `${totalKeys} key(s)` : 'Keyless') : 'No keys', hasKeys ? 'ok' : 'warn')}
               <span class="sub">${esc((p.groups || []).length)} group(s)</span>
             </div>
           </summary>
           <div class="card-body">
+            ${p.statusNote ? `<div class="provider-note">${esc(p.statusNote)}</div>` : ''}
+            ${(p.extraEnvs || []).length ? `
+              <div class="extra-env-box ${(p.missingConfig || []).length ? 'missing' : ''}">
+                <div class="row between">
+                  <strong style="font-size:12.5px">Required / Extra Provider Configuration</strong>
+                  ${(p.missingConfig || []).length ? badge('Incomplete', 'warn', true) : badge('Ready', 'ok', true)}
+                </div>
+                ${(p.extraEnvs || []).map(ev => `
+                  <div style="display:grid;gap:4px">
+                    <label style="margin:0">${esc(ev.label || ev.env)} <span class="mono sub">${esc(ev.env)}</span> ${ev.required ? '<span style="color:var(--warn)">*</span>' : ''} ${ev.docsUrl ? `<a href="${esc(ev.docsUrl)}" target="_blank" rel="noopener noreferrer" class="sub">Docs ↗</a>` : ''}</label>
+                    <div class="extra-env-row">
+                      <input type="text" data-prov-env-input="${esc(p.id + ':' + ev.env)}" value="${esc(ev.value || '')}" placeholder="${esc(ev.placeholder || ev.env)}" autocomplete="off" />
+                      <button class="btn small" type="button" data-action="save-provider-env" data-provider-id="${esc(p.id)}" data-env-name="${esc(ev.env)}">Save</button>
+                    </div>
+                  </div>`).join('')}
+              </div>` : ''}
             <div class="fields-grid">
-              <div class="span-2"><label>Base URL</label><input type="text" data-field="baseUrl" value="${esc(p.baseUrl)}" /></div>
+              <div class="span-2"><label>Base URL ${p.baseUrlTemplate && p.baseUrlTemplate !== p.baseUrl ? `<span class="sub mono">(resolved from ${esc(p.baseUrlTemplate)})</span>` : ''}</label><input type="text" data-field="baseUrl" value="${esc(p.baseUrlTemplate || p.baseUrl)}" /></div>
               <div><label>Timeout (ms)</label><input type="number" min="1000" data-field="timeoutMs" value="${esc(p.timeoutMs)}" /></div>
             </div>
             <div class="switch-row">
@@ -2145,13 +2219,13 @@
             </div>
             ${(p.groups || []).map(g => `
               <div class="group-box" data-group-box data-provider="${esc(p.id)}" data-group="${esc(g.name)}">
-                <div class="row between">
+                <div class="group-box-head">
                   <div class="row" style="gap:8px">
                     <strong>${esc(g.name)}</strong>
                     ${g.keyless ? badge('Keyless', 'ok') : badge(g.keySource || 'env', g.keyCount ? 'info' : '')}
                     <span class="sub mono">${esc(g.env || 'no env')}</span>
                   </div>
-                  <span class="sub num">${esc(g.availableKeys)} ready / ${esc(g.keyCount)} keys</span>
+                  <span class="key-stat-pill">${esc(g.availableKeys)} ready / ${esc(g.keyCount)} keys</span>
                 </div>
                 <div class="fields-grid">
                   <div><label>Env Variable</label><input type="text" data-field="env" value="${esc(g.env || '')}" ${g.keyless ? 'disabled' : ''} /></div>
@@ -2402,9 +2476,14 @@
             </div>
           </td>
           <td class="sub num">RPM ${esc(k.usage?.rpm ?? 0)} · Err ${esc(k.errors ?? 0)}</td>
-          <td>${k.supportsFetch
-            ? `<button class="btn secondary small" type="button" data-action="fetch-key-info" data-provider-id="${esc(k.provider)}" data-group="${esc(k.group)}" data-fp="${esc(k.fingerprint)}">Fetch</button>`
-            : '<span class="sub">No API</span>'}</td>
+          <td style="white-space:nowrap">
+            <div class="row" style="gap:6px">
+              ${k.supportsFetch
+                ? `<button class="btn secondary small" type="button" data-action="fetch-key-info" data-provider-id="${esc(k.provider)}" data-group="${esc(k.group)}" data-fp="${esc(k.fingerprint)}">Fetch</button>`
+                : ''}
+              <button class="btn danger small" type="button" data-action="delete-key" data-provider-id="${esc(k.provider)}" data-group="${esc(k.group)}" data-index="${esc(k.index)}" data-fp="${esc(k.fingerprint)}" data-masked="${esc(k.masked)}">Delete</button>
+            </div>
+          </td>
         </tr>`;
       }).join('');
 
@@ -2425,17 +2504,44 @@
               <span class="sub mono">${esc(g.env || 'keyless')}</span>
             </div>
             <div class="summary-right">
+              ${(g.missingConfig || []).length ? badge(`Needs ${g.missingConfig.join(', ')}`, 'warn', true) : ''}
               ${g.keyless ? badge('Keyless', 'ok', true) : badge(count ? `${count} key(s) · ${g.keySource || 'env'}` : 'Not configured', count ? 'ok' : 'warn', true)}
             </div>
           </summary>
           <div class="card-body">
+            ${g.statusNote ? `<div class="provider-note">${esc(g.statusNote)}</div>` : ''}
+            ${(g.extraEnvs || []).length ? `
+              <div class="extra-env-box ${(g.missingConfig || []).length ? 'missing' : ''}">
+                <div class="row between">
+                  <strong style="font-size:12.5px">Required / Extra Provider Configuration</strong>
+                  ${(g.missingConfig || []).length ? badge('Incomplete', 'warn', true) : badge('Ready', 'ok', true)}
+                </div>
+                ${(g.extraEnvs || []).map(ev => `
+                  <div style="display:grid;gap:4px">
+                    <label style="margin:0">${esc(ev.label || ev.env)} <span class="mono sub">${esc(ev.env)}</span> ${ev.required ? '<span style="color:var(--warn)">*</span>' : ''} ${ev.docsUrl ? `<a href="${esc(ev.docsUrl)}" target="_blank" rel="noopener noreferrer" class="sub">Docs ↗</a>` : ''}</label>
+                    <div class="extra-env-row">
+                      <input type="text" data-prov-env-input="${esc(g.provider + ':' + ev.env)}" value="${esc(ev.value || '')}" placeholder="${esc(ev.placeholder || ev.env)}" autocomplete="off" />
+                      <button class="btn small" type="button" data-action="save-provider-env" data-provider-id="${esc(g.provider)}" data-env-name="${esc(ev.env)}">Save</button>
+                    </div>
+                  </div>`).join('')}
+              </div>` : ''}
             ${g.keyless ? '<p class="sub" style="margin:0">This group does not require an API key.</p>' : `
               ${g.supportsFetch && count ? `<div class="row between"><span class="sub">Provider supports key metadata lookup.</span><button class="btn secondary small" type="button" data-action="fetch-key-info" data-provider-id="${esc(g.provider)}" data-group="${esc(g.group)}">Fetch Account Info</button></div>` : ''}
               <div class="key-grid">
                 ${(g.keys || []).map(k => `
                   <div class="key-chip">
-                    <div class="row between">${keyStateBadge(k.state)}<span class="mono">${esc(k.masked)}</span></div>
-                    <div class="sub num">RPM ${esc(k.usage?.rpm ?? 0)} · TPM ${esc(k.usage?.tpm ?? 0)} · Errors ${esc(k.errors ?? 0)}</div>
+                    <div class="key-chip-head">
+                      ${keyStateBadge(k.state)}
+                      <div class="key-chip-actions">
+                        <span class="mono">${esc(k.masked)}</span>
+                        <button class="btn danger small" style="padding:3px 8px;font-size:11px" type="button" data-action="delete-key" data-provider-id="${esc(g.provider)}" data-group="${esc(g.group)}" data-index="${esc(k.index)}" data-fp="${esc(k.fingerprint)}" data-masked="${esc(k.masked)}" title="Delete this key">Delete</button>
+                      </div>
+                    </div>
+                    <div class="key-stats">
+                      <span class="key-stat-pill">RPM ${esc(k.usage?.rpm ?? 0)}</span>
+                      <span class="key-stat-pill">TPM ${esc(k.usage?.tpm ?? 0)}</span>
+                      <span class="key-stat-pill">Err ${esc(k.errors ?? 0)}</span>
+                    </div>
                     ${(k.email || k.account || k.detail || k.metaNote) ? `<div class="row" style="gap:5px">${fmtMeta(k)}</div>` : ''}
                     <div class="key-label-row">
                       <input type="text" data-fp-input="${esc(k.fingerprint)}" value="${esc(k.label || '')}" placeholder="Label / email note" />
@@ -2450,7 +2556,7 @@
                 <textarea data-field="keys" placeholder="sk-... or gsk_... (supports unlimited stacked keys)"></textarea>
               </div>
               <div class="row between">
-                <button class="btn danger small" type="button" data-action="clear-keys">Clear Override Keys</button>
+                <button class="btn danger small" type="button" data-action="clear-keys">Clear All Keys</button>
                 <button class="btn small" type="button" data-action="save-keys">${icon('keys')} Save API Keys</button>
               </div>`}
           </div>
@@ -3147,6 +3253,31 @@
       });
       store.expandProviderId = box.dataset.provider;
       notice(`Saved ${res.count} key(s) for ${box.dataset.provider} (${res.mode})`);
+      await loaders.keys();
+      return;
+    }
+    if (action === 'save-provider-env') {
+      const pid = el.dataset.providerId;
+      const envName = el.dataset.envName;
+      const inp = content().querySelector(`[data-prov-env-input="${pid}:${envName}"]`);
+      const value = inp ? inp.value.trim() : '';
+      await api('/v1/admin/providers/env', { method: 'PUT', body: { provider: pid, env: envName, value } });
+      store.expandProviderId = pid;
+      notice(value ? `Saved ${envName} for ${pid}` : `Cleared ${envName} for ${pid}`);
+      await selectTab(store.tab);
+      return;
+    }
+    if (action === 'delete-key') {
+      const pid = el.dataset.providerId;
+      const grp = el.dataset.group;
+      const idx = el.dataset.index;
+      const fp = el.dataset.fp || '';
+      const masked = el.dataset.masked || `#${idx}`;
+      if (!(await uiConfirm(`Delete key ${masked} from ${pid} · ${grp}? All other stacked keys in this group will remain active.`, { title: 'Delete API key', confirmText: 'Delete Key' }))) return;
+      const qs = fp ? `?fingerprint=${encodeURIComponent(fp)}` : '';
+      const res = await api(`/v1/admin/keys/${encodeURIComponent(pid)}/${encodeURIComponent(grp)}/${encodeURIComponent(idx)}${qs}`, { method: 'DELETE' });
+      store.expandProviderId = pid;
+      notice(`Deleted ${masked} · ${res.remainingCount} key(s) remaining`);
       await loaders.keys();
       return;
     }

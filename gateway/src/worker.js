@@ -172,10 +172,15 @@ function providerView(provider, env, store, now) {
     label: provider.label,
     protocol: provider.protocol,
     baseUrl: provider.baseUrl,
+    baseUrlTemplate: provider.baseUrlTemplate || provider.baseUrl,
     baseUrlEnv: provider.baseUrlEnv,
+    extraEnvs: provider.extraEnvs || [],
+    missingConfig: provider.missingConfig || [],
+    statusNote: provider.statusNote || null,
     timeoutMs: provider.timeoutMs,
     enabled: provider.enabled,
     custom: provider.custom,
+    local: Boolean(provider.local),
     headerNames: Object.keys(provider.headers || {}),
     groups: provider.groups.map(group => {
       const runtime = getGroupRuntime(store, group, now);
@@ -311,6 +316,9 @@ async function keyGroupsView(env, store, config) {
         keyless: group.keyless,
         keySource: group.keySource,
         allowedTiers: group.allowedTiers,
+        extraEnvs: provider.extraEnvs || [],
+        missingConfig: provider.missingConfig || [],
+        statusNote: provider.statusNote || null,
         supportsFetch,
         keys
       });
@@ -774,6 +782,55 @@ async function handleAdmin(request, env, store, url, path, method) {
     } catch (err) {
       return errorResponse(400, err.message || 'Invalid keys', 'invalid_keys');
     }
+  }
+
+  if (method === 'PUT' && path === '/v1/admin/providers/env') {
+    const body = await readJson(request);
+    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    const pid = String(body.provider || body.id || '').trim();
+    const envName = String(body.env || '').trim();
+    const value = String(body.value ?? '').trim();
+    const provider = config.providerById.get(pid);
+    if (!provider) return errorResponse(404, `Provider not found: ${pid}`, 'provider_not_found');
+    const declared = (provider.extraEnvs || []).find(e => e.env === envName);
+    if (!declared) {
+      return errorResponse(400, `Env var ${envName || '(empty)'} is not declared for provider ${pid}`, 'invalid_provider_env');
+    }
+    try {
+      const saved = await saveEnvSecret(env, store, envName, value);
+      const nextCfg = getRuntimeConfig(env, store);
+      const updated = nextCfg.providerById.get(pid);
+      return jsonResponse({ ok: true, ...saved, provider: providerView(updated, env, store, Date.now()) });
+    } catch (err) {
+      return errorResponse(400, err.message || 'Invalid value', 'invalid_value');
+    }
+  }
+
+  if (method === 'DELETE' && segs[1] === 'v1' && segs[2] === 'admin' && segs[3] === 'keys' && segs.length === 7) {
+    const provider = config.providerById.get(segs[4]);
+    const group = provider?.groups.find(g => g.name === segs[5]);
+    if (!group) return errorResponse(404, 'Credential group not found', 'group_not_found');
+    if (!group.env) return errorResponse(400, 'Keyless group has no keys to delete', 'keyless_group');
+    const targetFp = (url.searchParams.get('fingerprint') || '').trim();
+    const rawIdx = segs[6];
+    const parsedIdx = /^\d+$/.test(rawIdx) ? Number(rawIdx) : -1;
+    const remaining = [];
+    let removed = null;
+    for (let i = 0; i < group.keys.length; i++) {
+      const k = group.keys[i];
+      const fp = await keyFingerprint(k.secret);
+      const matches = targetFp ? fp === targetFp : i === parsedIdx;
+      if (!removed && matches) {
+        removed = { index: i, fingerprint: fp, masked: keySummary(store.state, k).masked };
+        if (store.state.keyMeta?.[fp]) delete store.state.keyMeta[fp];
+      } else {
+        remaining.push(k.secret);
+      }
+    }
+    if (!removed) return errorResponse(404, 'Key not found in credential group', 'key_not_found');
+    const saved = await saveGroupKeys(env, store, { envName: group.env, keys: remaining });
+    await saveState(env, { immediate: true });
+    return jsonResponse({ ok: true, removed, remainingCount: remaining.length, ...saved });
   }
 
   if (method === 'DELETE' && segs[1] === 'v1' && segs[2] === 'admin' && segs[3] === 'keys' && segs.length === 6) {
