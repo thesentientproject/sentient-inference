@@ -24,6 +24,7 @@ import {
   transformProviderStream
 } from './adapters.js';
 import { collectRuntimeSecrets, errorResponse, jsonResponse, constantTimeEqual, redactSecrets } from './http.js';
+import { resolveEgressSettings, shouldUseEgressProxy } from './egress-policy.js';
 import { saveState } from './state.js';
 
 function hiddenReasonForModel(provider, model, config, store, now) {
@@ -257,10 +258,14 @@ async function attemptCandidate(candidate, { env, store, body, clientFormat, fet
       if (!key) break;
       tried.add(key.id);
       const built = buildProviderRequest(provider, key, { body: sendBody, modelId: candidate.model.id, stream });
+      const egressCfg = resolveEgressSettings(env, store);
+      const effectiveFetch = (typeof env?.__EGRESS_FETCH === 'function' && shouldUseEgressProxy(egressCfg, provider.id, built.url))
+        ? (u, i) => env.__EGRESS_FETCH(egressCfg.proxyUrl, u, i)
+        : fetchImpl;
       let res;
       const startedAt = Date.now();
       try {
-        res = await fetchWithTimeout(fetchImpl, built.url, {
+        res = await fetchWithTimeout(effectiveFetch, built.url, {
           method: 'POST',
           headers: built.headers,
           body: JSON.stringify(built.payload)

@@ -39,6 +39,7 @@ import {
   pruneArtifacts,
   runRetentionSweep
 } from './store/d1.js';
+import { buildEgressView, parseProxyUrl, resolveEgressSettings } from './core/egress-policy.js';
 import { handleChannelMessage } from './core/channels.js';
 import { checkForUpdate } from './core/update-check.js';
 import { availableKeys, getGroupRuntime, groupQuotaRemaining, keySummary, resetRuntimeState } from './core/keys.js';
@@ -729,6 +730,70 @@ async function handleAdmin(request, env, store, url, path, method) {
       maxItemsPerWorkspace: Number(body.max_items_per_workspace ?? body.maxItemsPerWorkspace) || 500
     });
     return jsonResponse(pruned, pruned.ok ? 200 : 503);
+  }
+
+  if (method === 'GET' && path === '/v1/admin/egress') {
+    return jsonResponse({ ok: true, ...buildEgressView(env, store) });
+  }
+
+  if (method === 'PUT' && path === '/v1/admin/egress') {
+    const supported = isLocalMode(env) || typeof env?.__EGRESS_FETCH === 'function';
+    if (!supported) {
+      return errorResponse(
+        400,
+        'Custom outbound egress proxies are not supported on Cloudflare Workers. Use the self-hosted Node, Docker, or Termux runtime.',
+        'egress_unsupported_on_workers'
+      );
+    }
+    const body = await readJson(request);
+    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    const prev = resolveEgressSettings(env, store);
+    let nextProxyUrl = prev.proxyUrl;
+    if (body.proxyUrl !== undefined && body.proxyUrl !== '__KEEP__') {
+      const candidate = String(body.proxyUrl ?? '').trim();
+      const parsed = parseProxyUrl(candidate);
+      if (!parsed.ok) return errorResponse(400, parsed.error, parsed.code);
+      nextProxyUrl = candidate;
+    }
+    const nextEnabled = body.enabled !== undefined ? Boolean(body.enabled) : prev.enabled;
+    if (nextEnabled && !nextProxyUrl) {
+      return errorResponse(400, 'Enter a valid proxy URL before enabling custom outbound egress', 'missing_proxy_url');
+    }
+    const nextBypassLocal = body.bypassLocal !== undefined ? Boolean(body.bypassLocal) : prev.bypassLocal;
+    const nextProviders = body.providers !== undefined
+      ? (Array.isArray(body.providers) ? body.providers : String(body.providers || '').split(','))
+          .map(p => String(p || '').trim())
+          .filter(Boolean)
+      : prev.providers;
+    store.state.overrides.egress = {
+      enabled: nextEnabled,
+      proxyUrl: nextProxyUrl,
+      bypassLocal: nextBypassLocal,
+      providers: [...new Set(nextProviders)]
+    };
+    await saveState(env, { immediate: true });
+    return jsonResponse({ ok: true, ...buildEgressView(env, store) });
+  }
+
+  if (method === 'POST' && path === '/v1/admin/egress/test') {
+    if (typeof env?.__EGRESS_PROBE !== 'function') {
+      return errorResponse(
+        400,
+        'Proxy connectivity testing is only available on the self-hosted Node, Docker, or Termux runtime.',
+        'egress_unsupported_on_workers'
+      );
+    }
+    const body = await readJson(request) || {};
+    const prev = resolveEgressSettings(env, store);
+    const candidate = (body.proxyUrl !== undefined && body.proxyUrl !== '' && body.proxyUrl !== '__KEEP__')
+      ? String(body.proxyUrl).trim()
+      : prev.proxyUrl;
+    const parsed = parseProxyUrl(candidate);
+    if (!parsed.ok || parsed.empty) {
+      return errorResponse(400, parsed.error || 'Enter a proxy URL to test', parsed.code || 'missing_proxy_url');
+    }
+    const result = await env.__EGRESS_PROBE(candidate, { timeoutMs: Math.min(15_000, Math.max(1000, Number(body.timeoutMs) || 5000)) });
+    return jsonResponse(result, result.ok ? 200 : 502);
   }
 
   return errorResponse(404, 'Unknown admin endpoint', 'not_found');

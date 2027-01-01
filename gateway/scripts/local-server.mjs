@@ -11,6 +11,7 @@ import worker from '../src/worker.js';
 import { loadSecrets, buildWorkerEnv, loadDotEnvFile, updateDotEnvFile, collectProviderEnvNames } from './env-helper.mjs';
 import { createLocalKV } from './local-kv.mjs';
 import { createLocalToolRuntime } from '../src/core/agent-local-runtime.js';
+import { fetchViaEgressProxy, probeEgressProxy } from '../src/core/egress.js';
 import { registerNodeUpdater } from './node-updater.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -59,6 +60,11 @@ const RUNTIME_ENV_KEYS = new Set([
 ]);
 for (const [key, value] of Object.entries(process.env)) {
   if ((key.startsWith('AGENT_') || RUNTIME_ENV_KEYS.has(key)) && value !== undefined) env[key] = value;
+}
+env.__EGRESS_FETCH = fetchViaEgressProxy;
+env.__EGRESS_PROBE = probeEgressProxy;
+for (const key of ['EGRESS_PROXY_URL', 'HTTPS_PROXY', 'https_proxy']) {
+  if (process.env[key] && !env[key]) env[key] = process.env[key];
 }
 env.__AGENT_RUNTIME = createLocalToolRuntime({
   workspaceDir: env.AGENT_WORKSPACE,

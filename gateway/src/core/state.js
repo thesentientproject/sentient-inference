@@ -23,7 +23,8 @@ export function emptyState() {
       providers: {},
       groups: {},
       routing: {},
-      catalog: {}
+      catalog: {},
+      egress: {}
     },
     customProviders: {},
     catalog: {},
@@ -47,7 +48,8 @@ export function normalizeState(raw) {
       providers: { ...(raw.overrides?.providers || {}) },
       groups: { ...(raw.overrides?.groups || {}) },
       routing: { ...(raw.overrides?.routing || {}) },
-      catalog: { ...(raw.overrides?.catalog || {}) }
+      catalog: { ...(raw.overrides?.catalog || {}) },
+      egress: { ...(raw.overrides?.egress || {}) }
     },
     customProviders: { ...(raw.customProviders || {}) },
     catalog: { ...(raw.catalog || {}) },
