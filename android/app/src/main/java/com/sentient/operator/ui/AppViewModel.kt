@@ -65,6 +65,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var agentic by mutableStateOf(settings.agentic)
         private set
+        private set
     var agentSkills by mutableStateOf<List<AgentOption>>(emptyList())
         private set
     var agentMcps by mutableStateOf<List<AgentOption>>(emptyList())
