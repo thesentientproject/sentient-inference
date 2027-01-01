@@ -940,25 +940,96 @@
     color: var(--muted);
     flex-wrap: wrap;
   }
-  .msg-bubble pre {
-    margin: 8px 0;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: rgba(4, 7, 14, 0.85);
-    border: 1px solid var(--border);
+  .msg-bubble h2, .msg-bubble h3, .msg-bubble h4 {
+    margin: 14px 0 6px;
+    font-weight: 680;
+    letter-spacing: -0.015em;
+    color: var(--text);
+    line-height: 1.3;
+  }
+  .msg-bubble h2:first-child, .msg-bubble h3:first-child, .msg-bubble h4:first-child { margin-top: 0; }
+  .msg-bubble h2 { font-size: 16.5px; }
+  .msg-bubble h3 { font-size: 14.5px; color: #e2e8f0; }
+  .msg-bubble h4 { font-size: 13.5px; color: #cbd5e1; }
+  .msg-bubble hr { border: 0; border-top: 1px solid var(--border-strong); margin: 12px 0; }
+  .msg-bubble blockquote {
+    margin: 9px 0;
+    padding: 8px 12px;
+    border-left: 3px solid var(--primary);
+    border-radius: 0 9px 9px 0;
+    background: rgba(56, 189, 248, 0.07);
+    color: var(--text-soft);
+    font-size: 13px;
+  }
+  .msg-bubble em { font-style: italic; color: #e2e8f0; }
+  .msg-bubble strong { font-weight: 650; color: var(--text); }
+  .msg-bubble p { margin: 5px 0; }
+  .msg-bubble ul, .msg-bubble ol { margin: 6px 0; padding-left: 20px; }
+  .msg-bubble li { margin: 3px 0; }
+  .msg-bubble .md-table-wrap {
+    margin: 10px 0;
     overflow-x: auto;
     max-width: 100%;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: rgba(5, 9, 18, 0.55);
+  }
+  .msg-bubble table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .msg-bubble th, .msg-bubble td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+  .msg-bubble th { background: rgba(255, 255, 255, 0.04); color: var(--text-soft); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap; }
+  .msg-bubble tr:last-child td { border-bottom: 0; }
+  .msg-bubble a { color: #7dd3fc; text-decoration: underline; text-decoration-color: rgba(125, 211, 252, 0.35); text-underline-offset: 2px; }
+  .msg-bubble a:hover { color: #bae6fd; text-decoration-color: #bae6fd; }
+  .code-block {
+    margin: 9px 0;
+    border-radius: 11px;
+    border: 1px solid var(--border-strong);
+    background: rgba(4, 7, 14, 0.9);
+    overflow: hidden;
+    max-width: 100%;
+  }
+  .code-block-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 10px;
+    background: rgba(255, 255, 255, 0.035);
+    border-bottom: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--muted);
+    font-family: var(--mono);
+  }
+  .code-block-copy {
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-family: var(--sans);
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-soft);
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--border);
+    transition: background 140ms ease, color 140ms ease;
+  }
+  .code-block-copy:hover { background: rgba(56, 189, 248, 0.16); color: var(--text); border-color: rgba(56, 189, 248, 0.35); }
+  .msg-bubble .code-block pre {
+    margin: 0;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    overflow-x: auto;
     font-size: 12px;
-    line-height: 1.45;
+    line-height: 1.5;
   }
   .msg-bubble code {
     padding: 1px 5px;
     border-radius: 5px;
-    background: rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.085);
     font-size: 12px;
+    color: #bae6fd;
+    word-break: break-word;
   }
-  .msg-bubble pre code { padding: 0; background: none; }
-  .msg-bubble ul { margin: 6px 0; padding-left: 18px; }
+  .msg-bubble .code-block code { padding: 0; background: none; color: #dbeafe; }
   .composer-dock {
     flex: none;
     width: 100%;
@@ -1388,31 +1459,143 @@
     if (bu) bu.textContent = store.baseUrl;
   }
 
-  function renderMdSafe(text) {
-    const raw = String(text ?? '');
-    const blocks = [];
-    const tokenized = raw.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
-      const idx = blocks.length;
-      blocks.push(`<pre><code>${esc(code.trimEnd())}</code></pre>`);
-      return `\x00BLK${idx}\x00`;
+  function renderInlineMd(escaped) {
+    // Protect inline code spans first so * / _ / links inside code are untouched.
+    const spans = [];
+    let s = escaped.replace(/`([^`\n]+)`/g, (_, c) => {
+      const idx = spans.length;
+      spans.push(`<code>${c}</code>`);
+      return `\x00COD${idx}\x00`;
     });
-    let safe = esc(tokenized);
-    safe = safe.replace(/`([^`\n]+)`/g, (_, c) => `<code>${c}</code>`);
-    safe = safe.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
-    const lines = safe.split('\n');
+    // Safe markdown links (http/https only; disallow javascript:/data:).
+    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    // Bold + italic + strikethrough (avoid _italic_ so snake_case env vars stay intact)
+    s = s.replace(/\*\*\*([^*\n]+)\*\*\*/g, '<strong><em>$1</em></strong>');
+    s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
+    s = s.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, '$1<em>$2</em>');
+    s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+    return s.replace(/\x00COD(\d+)\x00/g, (_, i) => spans[Number(i)] || '');
+  }
+
+  function renderMdSafe(text) {
+    const raw = String(text ?? '').replace(/\r\n/g, '\n');
+    const blocks = [];
+    const tokenized = raw.replace(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+      const idx = blocks.length;
+      const safeLang = esc(lang || 'text');
+      const safeCode = esc(code.replace(/\n+$/, ''));
+      blocks.push(
+        `<div class="code-block"><div class="code-block-head"><span>${safeLang}</span><button type="button" class="code-block-copy" data-action="copy-code">Copy</button></div><pre><code>${safeCode}</code></pre></div>`
+      );
+      return `\n\x00BLK${idx}\x00\n`;
+    });
+
+    const lines = esc(tokenized).split('\n');
     const out = [];
-    let inList = false;
-    for (const line of lines) {
-      if (/^\s*[-*•]\s+/.test(line)) {
-        if (!inList) { out.push('<ul>'); inList = true; }
-        out.push(`<li>${line.replace(/^\s*[-*•]\s+/, '')}</li>`);
-      } else {
-        if (inList) { out.push('</ul>'); inList = false; }
-        out.push(line ? `<p style="margin:4px 0">${line}</p>` : '<div style="height:6px"></div>');
+    let i = 0;
+
+    const isTableSep = (line) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(line);
+    const parseTableRow = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+
+    while (i < lines.length) {
+      const line = lines[i];
+      const trimmed = line.trim();
+
+      if (!trimmed) { i += 1; continue; }
+
+      // Fenced code block token
+      const blkMatch = /^\x00BLK(\d+)\x00$/.exec(trimmed);
+      if (blkMatch) {
+        out.push(blocks[Number(blkMatch[1])] || '');
+        i += 1;
+        continue;
       }
+
+      // Horizontal rule
+      if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
+        out.push('<hr />');
+        i += 1;
+        continue;
+      }
+
+      // Headings (# .. ######)
+      const hMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed);
+      if (hMatch) {
+        const level = Math.min(4, Math.max(2, hMatch[1].length + 1));
+        out.push(`<h${level}>${renderInlineMd(hMatch[2])}</h${level}>`);
+        i += 1;
+        continue;
+      }
+
+      // GFM Table
+      if (line.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+        const headCells = parseTableRow(line);
+        i += 2;
+        const bodyRows = [];
+        while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+          bodyRows.push(parseTableRow(lines[i]));
+          i += 1;
+        }
+        const thead = `<thead><tr>${headCells.map(c => `<th>${renderInlineMd(c)}</th>`).join('')}</tr></thead>`;
+        const tbody = `<tbody>${bodyRows.map(row => `<tr>${headCells.map((_, idx) => `<td>${renderInlineMd(row[idx] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody>`;
+        out.push(`<div class="md-table-wrap"><table>${thead}${tbody}</table></div>`);
+        continue;
+      }
+
+      // Blockquote (escaped '&gt;')
+      if (/^\s*&gt;\s?/.test(line)) {
+        const quoteLines = [];
+        while (i < lines.length && /^\s*&gt;\s?/.test(lines[i])) {
+          quoteLines.push(lines[i].replace(/^\s*&gt;\s?/, ''));
+          i += 1;
+        }
+        out.push(`<blockquote>${quoteLines.map(renderInlineMd).join('<br>')}</blockquote>`);
+        continue;
+      }
+
+      // Unordered list
+      if (/^\s*[-*•]\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+          items.push(`<li>${renderInlineMd(lines[i].replace(/^\s*[-*•]\s+/, ''))}</li>`);
+          i += 1;
+        }
+        out.push(`<ul>${items.join('')}</ul>`);
+        continue;
+      }
+
+      // Ordered list
+      if (/^\s*\d+\.\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+          items.push(`<li>${renderInlineMd(lines[i].replace(/^\s*\d+\.\s+/, ''))}</li>`);
+          i += 1;
+        }
+        out.push(`<ol>${items.join('')}</ol>`);
+        continue;
+      }
+
+      // Paragraph (consume consecutive plain lines)
+      const pLines = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() &&
+        !/^\x00BLK\d+\x00$/.test(lines[i].trim()) &&
+        !/^(#{1,6})\s+/.test(lines[i].trim()) &&
+        !/^(?:---+|\*\*\*+|___+)$/.test(lines[i].trim()) &&
+        !/^\s*&gt;\s?/.test(lines[i]) &&
+        !/^\s*[-*•]\s+/.test(lines[i]) &&
+        !/^\s*\d+\.\s+/.test(lines[i]) &&
+        !(lines[i].includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1]))
+      ) {
+        pLines.push(renderInlineMd(lines[i].trim()));
+        i += 1;
+      }
+      if (pLines.length) out.push(`<p>${pLines.join('<br>')}</p>`);
     }
-    if (inList) out.push('</ul>');
-    return out.join('').replace(/\x00BLK(\d+)\x00/g, (_, i) => blocks[Number(i)] || '');
+
+    return out.join('');
   }
 
   function applyChannelFilter() {
@@ -2571,6 +2754,16 @@
     if (action === 'logout') { logout(); return; }
     if (action === 'copy-base') { copyText(store.baseUrl, 'Base URL copied'); return; }
     if (action === 'copy-text') { copyText(el.dataset.copy || '', 'Copied to clipboard'); return; }
+    if (action === 'copy-code') {
+      const codeEl = el.closest('.code-block')?.querySelector('pre code');
+      if (codeEl) {
+        copyText(codeEl.textContent || '', 'Code copied');
+        const prev = el.textContent;
+        el.textContent = 'Copied';
+        setTimeout(() => { if (el.isConnected) el.textContent = prev; }, 1400);
+      }
+      return;
+    }
     if (action === 'copy-msg') {
       const m = store.chatMessages[Number(el.dataset.idx)];
       if (m) copyText(m.content, 'Message copied');

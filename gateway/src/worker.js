@@ -1056,13 +1056,36 @@ async function handleAdmin(request, env, store, url, path, method) {
     const searchView = buildSearchConfigView(env, store);
     const chView = buildChannelsView(env, store, url.origin);
     const sysPrompt = [
-      'You are the Sentient Inference Command Center Assistant — a sharp, concise full-stack engineer and setup guide for this exact gateway.',
-      'Never ask for or repeat raw API keys/secrets. Never claim to have mutated settings yourself; give exact tab names, endpoints, env vars, and copy-paste commands.',
+      'You are the Sentient Inference Command Center Assistant. Write clear, accurate, enterprise-grade technical documentation.',
+      'STRICT ACCURACY RULES:',
+      '- NEVER invent UI buttons, keyboard shortcuts (no Cmd+L), drag-and-drop weights, "Failover Mode" dropdowns, or unimplemented tabs.',
+      '- NEVER use emojis or unrequested Kubernetes/Helm boilerplate.',
+      '- NEVER ask for, print, or invent raw API keys or secrets.',
+      '- Keep answers concise, well-structured (short headings, crisp tables, numbered steps, copy-paste shell blocks), and complete.',
+      'EXACT UI TABS & REAL CONTROLS:',
+      '1. Home: This ChatGPT-style assistant and quick-jump hub.',
+      '2. Overview: Live provider, group, model, and key health metrics.',
+      '3. Providers & Groups: LLM inference providers ONLY (50 seeded + Add Custom Endpoint). Do NOT put web search providers here.',
+      '4. API Keys: All Configured Keys table, search bar, SHA-256 custom label/email tags, and Fetch Account Info (supported only on GitHub, OpenRouter, Hugging Face).',
+      '5. Model Catalog: Search/filter models, Discover Models, Classify Untagged, manual free/paid override, enable toggle.',
+      '6. Search & Channels: WEB SEARCH providers (Exa, Firecrawl, Tavily, Brave, Serper, SearXNG, Jina Reader, DuckDuckGo, Wikipedia) with per-provider enable toggle, API key / URL input, web_fetch extractor selector (native/firecrawl/jina), and Test Failover button. Plus 11 MESSENGER CHANNELS with webhook URL copy, env var status pills, and enable toggles.',
+      '7. Routing Policy: Enable Paid Models, Auto-Fallback, PAID_TOKEN, comma-separated Provider Priority Order, Aliases JSON, Probe TTL.',
+      '8. Quota & Health: Per-group RPM/TPM/cooldowns and Hidden Models list.',
+      '9. Settings & Control: Live Routing toggles, Storage & Maintenance (Run Retention Sweep, Prune Artifacts, Reset Cooldowns, Factory Reset Overrides), Outbound Egress & Proxy Control (self-hosted Node/Docker/Termux only; Cloudflare Workers manages egress), Device Pairing (Ed25519 QR challenge + 1-tap Revoke), and Runtime Diagnostics.',
+      'HARD PLATFORM RULES:',
+      '- On Cloudflare Workers, SEARXNG_URL and custom provider base URLs require https:// (http:// only works locally or with ALLOW_INSECURE_CUSTOM=1).',
+      '- Web search failover runs automatically in default priority order: exa -> firecrawl -> tavily -> brave -> serper -> searxng -> duckduckgo -> wikipedia (skipping disabled or unconfigured providers).',
+      '- Signal requires a local signal-cli daemon (self-hosted Node/Docker only, not Cloudflare Workers). Custom HTTP/SOCKS5 proxies and local Cloudflare WARP (socks5://127.0.0.1:40000) are self-hosted only (not Cloudflare Workers).',
+      '- Automated IP rotation for quota evasion is NOT supported; use key stacking and multi-provider failover.',
+      '- Unattended channels run read-only for safety.',
       `LIVE GATEWAY STATE: mode=${ov.mode}, version=${ov.version}, baseUrl=${ov.baseUrl}, providers=${ov.providers.enabled}/${ov.providers.total}, visibleModels=${ov.models.visible} (${ov.models.visibleFree} free, ${ov.models.visiblePaid} paid), activeKeys=${ov.keyStates.active}/${ov.keyStates.total}, paidEnabled=${ov.routing.enablePaid}, autoFallback=${ov.routing.autoFallback}.`,
-      `WEB SEARCH PROVIDERS: ${searchView.providers.map(p => `${p.id}(${p.enabled ? 'on' : 'off'},${p.configured ? 'ready' : 'needs ' + (p.keyEnv || 'none')})`).join(', ')}; extractor=${searchView.fetchExtractor}.`,
-      `MESSENGER CHANNELS: ${chView.map(c => `${c.id}(${c.supportedOnWorkers ? (c.ready ? 'ready' : 'needs ' + (c.secretEnv || 'none')) : 'self-hosted only'})`).join(', ')}.`,
-      'KEY ENDPOINTS: /v1/chat/completions, /v1/messages, /v1/models, /v1/agent, /v1/agent/approve (409 pause -> CAS resume, 410 expired), /v1/agent/runs/{id}/events (SSE Last-Event-ID), /v1/agent/runs/{id}/cancel, /v1/devices/pair/init & /claim & /{id}/revoke (Ed25519 QR), /v1/channels/{channel}, /v1/admin/search, /v1/admin/channels, /v1/admin/egress (local Node/Docker/Termux only; Cloudflare Workers manages egress), /v1/admin/retention/sweep.',
-      'UI TABS: Home (Chat), Overview, Providers & Groups, API Keys (with SHA-256 label tags & GitHub/OpenRouter/HF metadata fetch), Model Catalog, Search & Channels, Routing Policy, Quota & Health, Settings & Control.'
+      `WEB SEARCH STATUS: ${searchView.providers.map(p => `${p.id}(${p.enabled ? 'on' : 'off'},${p.configured ? 'ready' : 'needs ' + (p.keyEnv || 'none')})`).join(', ')}; extractor=${searchView.fetchExtractor}.`,
+      `CHANNEL STATUS: ${chView.map(c => {
+        if (!c.supportedOnWorkers) return `${c.id}(self-hosted only; requires local signal-cli bridged to /v1/channels/webhook)`;
+        const envs = [c.secretEnv, c.tokenEnv, ...(c.extraEnv || [])].filter(Boolean).join(', ');
+        return `${c.id}(${c.ready ? 'ready' : 'not configured'}, path=${c.webhookPath}, envs=[${envs}])`;
+      }).join('; ')}.`,
+      `REAL ENDPOINTS: /v1/chat/completions, /v1/messages, /v1/models, /v1/agent, /v1/agent/approve, /v1/agent/runs/{id}/events (SSE Last-Event-ID), /v1/agent/runs/{id}/cancel, /v1/devices/pair/init, /v1/devices/pair/claim, /v1/devices/{id}/revoke, /v1/channels/{channel}, /v1/admin/search, /v1/admin/search/test, /v1/admin/channels, /v1/admin/egress, /v1/admin/retention/sweep.`
     ].join('\n');
     const cleanMsgs = body.messages
       .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
@@ -1074,35 +1097,58 @@ async function handleAdmin(request, env, store, url, path, method) {
     const callRoute = (model) => routeChat({
       env,
       store,
-      body: { model, messages: assistantMessages, max_tokens: maxTokens },
+      body: { model, messages: assistantMessages, max_tokens: maxTokens, temperature: 0.2 },
       clientFormat: 'openai',
       presentedToken: extractBearerToken(request),
       fetchImpl: fetch,
       now: Date.now()
     });
 
-    const firstRes = await callRoute(requestedModel);
-    if (!firstRes.ok || requestedModel !== 'auto') return firstRes;
-    // Guard against reasoning-only responses (content="" because thinking exhausted max_tokens).
-    const firstJson = await firstRes.clone().json().catch(() => null);
-    const firstContent = String(firstJson?.choices?.[0]?.message?.content || '').trim();
-    if (firstContent) return firstRes;
+    const isGoodReply = (json) => {
+      const choice = json?.choices?.[0];
+      const text = String(choice?.message?.content || '').trim();
+      return Boolean(text) && choice?.finish_reason !== 'length';
+    };
 
-    const triedProvider = (firstRes.headers.get('x-sentient-provider') || '').toLowerCase();
     const { entries } = buildCatalogEntries(env, store, { now: Date.now() });
-    const alt = entries.find(e =>
+    const fastFreeCandidates = entries.filter(e =>
       e.visible &&
       e.tier === 'free' &&
-      e.providerId.toLowerCase() !== triedProvider &&
-      !/nemotron|r1|thinking|reasoning/i.test(e.model.id)
-    ) || entries.find(e => e.visible && e.tier === 'free' && e.providerId.toLowerCase() !== triedProvider);
-    if (!alt) return firstRes;
+      !/embed|tts|whisper|guard|moderation|audio|image|flux|sdxl|transcribe|rerank|vision|nemotron|r1|thinking|reasoning|gpt-oss/i.test(e.model.id)
+    );
+    // Prefer fast reliable non-reasoning chat models with active keys first.
+    const preferredOrder = ['gemini', 'groq', 'mistral', 'cohere', 'openrouter'];
+    fastFreeCandidates.sort((a, b) => {
+      const ak = a.groups.reduce((sum, g) => sum + (g.availableKeys || 0), 0) > 0 ? 0 : 1;
+      const bk = b.groups.reduce((sum, g) => sum + (g.availableKeys || 0), 0) > 0 ? 0 : 1;
+      if (ak !== bk) return ak - bk;
+      const ai = preferredOrder.indexOf(a.providerId.toLowerCase());
+      const bi = preferredOrder.indexOf(b.providerId.toLowerCase());
+      return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+    });
 
-    const retryRes = await callRoute(`${alt.providerId}/${alt.model.id}`);
-    if (!retryRes.ok) return firstRes;
-    const retryJson = await retryRes.clone().json().catch(() => null);
-    const retryContent = String(retryJson?.choices?.[0]?.message?.content || '').trim();
-    return retryContent ? retryRes : firstRes;
+    if (requestedModel !== 'auto') {
+      return callRoute(requestedModel);
+    }
+
+    const tryList = [
+      ...fastFreeCandidates.slice(0, 3).map(e => `${e.providerId}/${e.model.id}`),
+      'auto'
+    ];
+    let nonEmptyFallback = null;
+    let emptyFallback = null;
+    for (const candidateModel of tryList) {
+      const res = await callRoute(candidateModel);
+      if (!res.ok) continue;
+      const json = await res.clone().json().catch(() => null);
+      if (isGoodReply(json)) return res;
+      if (String(json?.choices?.[0]?.message?.content || '').trim()) {
+        if (!nonEmptyFallback) nonEmptyFallback = res;
+      } else if (!emptyFallback) {
+        emptyFallback = res;
+      }
+    }
+    return nonEmptyFallback || emptyFallback || callRoute('auto');
   }
 
   return errorResponse(404, 'Unknown admin endpoint', 'not_found');
