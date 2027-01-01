@@ -180,18 +180,123 @@ function providerView(provider, env, store, now) {
   };
 }
 
-function keyGroupsView(env, store, config) {
-  return config.providers.flatMap(provider => provider.groups.map(group => ({
-    provider: provider.id,
-    providerLabel: provider.label,
-    group: group.name,
-    id: group.id,
-    env: group.env,
-    keyless: group.keyless,
-    keySource: group.keySource,
-    allowedTiers: group.allowedTiers,
-    keys: group.keys.map(key => keySummary(store.state, key))
-  })));
+const KEY_META_FETCH_PROVIDERS = new Set(['github', 'openrouter', 'huggingface']);
+
+async function keyFingerprint(secret) {
+  const bytes = new TextEncoder().encode(String(secret || ''));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  const arr = new Uint8Array(digest);
+  let hex = '';
+  for (let i = 0; i < 12; i++) hex += arr[i].toString(16).padStart(2, '0');
+  return `kf_${hex}`;
+}
+
+async function fetchProviderKeyMetadata(providerId, secret, fetchImpl = fetch) {
+  const pid = String(providerId || '').toLowerCase();
+  const headers = { Authorization: `Bearer ${secret}`, Accept: 'application/json' };
+  const fetchedAt = new Date().toISOString();
+
+  if (pid === 'github') {
+    const res = await fetchImpl('https://api.github.com/user', {
+      headers: { ...headers, 'User-Agent': 'sentient-inference' }
+    });
+    if (!res.ok) return { ok: false, supported: true, error: `HTTP ${res.status}`, fetchedAt };
+    const j = await res.json().catch(() => ({}));
+    return {
+      ok: true,
+      supported: true,
+      account: j.login || j.name || null,
+      email: j.email || null,
+      detail: j.name && j.login && j.name !== j.login ? j.name : null,
+      metaNote: j.email ? null : 'Email not exposed (private or missing user:email scope)',
+      fetchedAt
+    };
+  }
+
+  if (pid === 'huggingface') {
+    const res = await fetchImpl('https://huggingface.co/api/whoami-v2', { headers });
+    if (!res.ok) return { ok: false, supported: true, error: `HTTP ${res.status}`, fetchedAt };
+    const j = await res.json().catch(() => ({}));
+    return {
+      ok: true,
+      supported: true,
+      account: j.name || j.fullname || null,
+      email: j.email || null,
+      detail: j.fullname && j.name && j.fullname !== j.name ? j.fullname : null,
+      metaNote: j.email ? null : 'Email not exposed by token scope',
+      fetchedAt
+    };
+  }
+
+  if (pid === 'openrouter') {
+    const res = await fetchImpl('https://openrouter.ai/api/v1/auth/key', { headers });
+    if (!res.ok) return { ok: false, supported: true, error: `HTTP ${res.status}`, fetchedAt };
+    const j = await res.json().catch(() => ({}));
+    const d = j.data || j;
+    const parts = [];
+    if (d.is_free_tier === true) parts.push('free tier');
+    if (typeof d.usage === 'number') parts.push(`used $${d.usage.toFixed(4)}`);
+    if (typeof d.limit === 'number') parts.push(`limit $${d.limit.toFixed(2)}`);
+    return {
+      ok: true,
+      supported: true,
+      account: d.label || null,
+      email: null,
+      detail: parts.join(' · ') || null,
+      metaNote: 'Email not exposed by OpenRouter API',
+      fetchedAt
+    };
+  }
+
+  return {
+    ok: false,
+    supported: false,
+    account: null,
+    email: null,
+    detail: null,
+    metaNote: 'Email/account metadata not exposed by provider API',
+    fetchedAt
+  };
+}
+
+async function keyGroupsView(env, store, config) {
+  const metaMap = store.state.keyMeta || {};
+  const out = [];
+  for (const provider of config.providers) {
+    const supportsFetch = KEY_META_FETCH_PROVIDERS.has(String(provider.id || '').toLowerCase());
+    for (const group of provider.groups) {
+      const keys = [];
+      for (const key of group.keys) {
+        const base = keySummary(store.state, key);
+        const fingerprint = await keyFingerprint(key.secret);
+        const meta = metaMap[fingerprint] || {};
+        keys.push({
+          ...base,
+          fingerprint,
+          label: meta.label || '',
+          email: meta.email || null,
+          account: meta.account || null,
+          detail: meta.detail || null,
+          metaNote: meta.metaNote || null,
+          fetchedAt: meta.fetchedAt || null,
+          supportsFetch
+        });
+      }
+      out.push({
+        provider: provider.id,
+        providerLabel: provider.label,
+        group: group.name,
+        id: group.id,
+        env: group.env,
+        keyless: group.keyless,
+        keySource: group.keySource,
+        allowedTiers: group.allowedTiers,
+        supportsFetch,
+        keys
+      });
+    }
+  }
+  return out;
 }
 
 function routingView(config) {
@@ -489,8 +594,72 @@ async function handleAdmin(request, env, store, url, path, method) {
     return jsonResponse({
       ok: true,
       mode: isLocalMode(env) ? 'local' : 'cloudflare',
-      groups: keyGroupsView(env, store, config)
+      groups: await keyGroupsView(env, store, config)
     });
+  }
+
+  if (method === 'PUT' && path === '/v1/admin/keys/meta') {
+    const body = await readJson(request);
+    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    const fp = String(body.fingerprint || '').trim();
+    if (!/^kf_[0-9a-f]{24}$/.test(fp)) {
+      return errorResponse(400, 'Invalid key fingerprint', 'invalid_fingerprint');
+    }
+    const label = String(body.label ?? '').trim().slice(0, 120);
+    if (!store.state.keyMeta) store.state.keyMeta = {};
+    const prev = store.state.keyMeta[fp] || {};
+    store.state.keyMeta[fp] = { ...prev, label, updatedAt: new Date().toISOString() };
+    await saveState(env, { immediate: true });
+    return jsonResponse({ ok: true, fingerprint: fp, meta: store.state.keyMeta[fp] });
+  }
+
+  if (method === 'POST' && path === '/v1/admin/keys/fetch-info') {
+    const body = await readJson(request) || {};
+    const filterProvider = body.provider ? String(body.provider).trim().toLowerCase() : null;
+    const filterGroup = body.group ? String(body.group).trim() : null;
+    const filterFp = body.fingerprint ? String(body.fingerprint).trim() : null;
+    if (!store.state.keyMeta) store.state.keyMeta = {};
+
+    const results = [];
+    for (const provider of config.providers) {
+      if (filterProvider && provider.id.toLowerCase() !== filterProvider) continue;
+      if (!filterProvider && !KEY_META_FETCH_PROVIDERS.has(provider.id.toLowerCase())) continue;
+      for (const group of provider.groups) {
+        if (filterGroup && group.name !== filterGroup) continue;
+        for (const key of group.keys) {
+          const fp = await keyFingerprint(key.secret);
+          if (filterFp && fp !== filterFp) continue;
+          let info;
+          try {
+            info = await fetchProviderKeyMetadata(provider.id, key.secret, fetch);
+          } catch (err) {
+            info = { ok: false, supported: KEY_META_FETCH_PROVIDERS.has(provider.id.toLowerCase()), error: err?.message || String(err), fetchedAt: new Date().toISOString() };
+          }
+          const prev = store.state.keyMeta[fp] || {};
+          if (info.ok) {
+            store.state.keyMeta[fp] = {
+              ...prev,
+              account: info.account ?? prev.account ?? null,
+              email: info.email ?? prev.email ?? null,
+              detail: info.detail ?? null,
+              metaNote: info.metaNote ?? null,
+              fetchedAt: info.fetchedAt
+            };
+          } else if (info.metaNote && !prev.email && !prev.account) {
+            store.state.keyMeta[fp] = { ...prev, metaNote: info.metaNote, fetchedAt: info.fetchedAt };
+          }
+          results.push({
+            provider: provider.id,
+            group: group.name,
+            fingerprint: fp,
+            masked: keySummary(store.state, key).masked,
+            ...info
+          });
+        }
+      }
+    }
+    await saveState(env, { immediate: true });
+    return jsonResponse({ ok: true, results, groups: await keyGroupsView(env, store, config) });
   }
 
   if (method === 'PUT' && path === '/v1/admin/keys') {

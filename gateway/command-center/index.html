@@ -59,12 +59,14 @@
   html, body {
     margin: 0;
     min-height: 100%;
+    overflow-x: clip;
     background: var(--bg);
     color: var(--text);
     font: 14px/1.5 var(--sans);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
+  #app { min-width: 0; overflow-x: clip; }
 
   /* Ambient Aurora Mesh Background */
   body::before {
@@ -245,9 +247,12 @@
   /* Layout */
   main {
     max-width: 1320px;
+    width: 100%;
+    min-width: 0;
     margin: 0 auto;
     padding: 18px 18px 72px;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
   .section-head {
@@ -274,6 +279,8 @@
 
   /* Cards */
   .card {
+    min-width: 0;
+    max-width: 100%;
     border-radius: var(--radius);
     padding: 16px;
     background: var(--glass);
@@ -557,9 +564,10 @@
   .summary-right { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .chev { color: var(--muted); transition: transform 180ms ease; }
   details[open] .chev { transform: rotate(90deg); color: var(--primary); }
-  .card-body { padding: 14px 16px 16px; display: grid; gap: 12px; }
+  .card-body { padding: 14px 16px 16px; display: grid; gap: 12px; min-width: 0; }
 
   .group-box {
+    min-width: 0;
     border: 1px solid var(--border);
     border-radius: 12px;
     padding: 12px;
@@ -569,20 +577,28 @@
   }
   .fields-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
     gap: 10px;
+    min-width: 0;
   }
   .key-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
     gap: 10px;
+    min-width: 0;
   }
   .key-chip {
+    min-width: 0;
     padding: 11px;
     border-radius: 10px;
     background: rgba(15, 23, 38, 0.65);
     border: 1px solid var(--border);
+    display: grid;
+    gap: 6px;
   }
+  .key-meta-line { font-size: 11.5px; color: var(--text-soft); word-break: break-word; }
+  .key-label-row { display: flex; gap: 6px; align-items: center; min-width: 0; }
+  .key-label-row input { flex: 1; min-width: 0; padding: 6px 8px; font-size: 12px; }
 
   /* Tables */
   .table-wrap { overflow-x: auto; border-radius: 10px; }
@@ -666,10 +682,15 @@
   @media (max-width: 640px) {
     .header-inner { padding: 11px 14px; }
     main { padding: 14px 12px 64px; }
-    .card { padding: 14px; }
+    .card { padding: 13px; }
+    .card-body { padding: 12px; }
+    details.card > summary { padding: 12px 13px; }
     .brand-url { max-width: calc(100vw - 90px); }
     .header-actions { width: 100%; justify-content: flex-end; }
     .match-count { margin-left: 0; width: 100%; }
+    .key-grid { grid-template-columns: minmax(0, 1fr); }
+    .fields-grid > div[style*="span 2"] { grid-column: 1 / -1 !important; }
+    .row.between > .btn { flex: 1 1 auto; }
   }
 </style>
 </head>
@@ -924,6 +945,16 @@
     if (clearBtn) clearBtn.classList.toggle('hidden', !q);
     const emptyEl = $('#key-empty-filter');
     if (emptyEl) emptyEl.classList.toggle('hidden', shown > 0);
+    // Also filter the Configured Keys summary table rows.
+    const tRows = content().querySelectorAll('[data-confkey-row]');
+    let tShown = 0;
+    tRows.forEach(tr => {
+      const matchQ = !q || (tr.dataset.search || '').includes(q);
+      tr.classList.toggle('hidden', !matchQ);
+      if (matchQ) tShown += 1;
+    });
+    const tCounter = $('#confkey-count');
+    if (tCounter) tCounter.textContent = `${tShown} / ${tRows.length}`;
   }
 
   function applyCatalogFilter() {
@@ -1200,9 +1231,53 @@
       const data = await api('/v1/admin/keys');
       store.keysMode = data.mode;
       store.keyGroups = data.groups || [];
+
+      const allConfigured = [];
+      for (const g of store.keyGroups) {
+        if (g.keyless) continue;
+        for (const k of (g.keys || [])) {
+          allConfigured.push({ ...k, provider: g.provider, providerLabel: g.providerLabel || g.provider, group: g.group, env: g.env, supportsFetch: Boolean(g.supportsFetch || k.supportsFetch) });
+        }
+      }
+
+      const fmtMeta = (k) => {
+        const parts = [];
+        if (k.email) parts.push(`<span class="badge ok">${esc(k.email)}</span>`);
+        if (k.account) parts.push(`<span class="badge info">${esc(k.account)}</span>`);
+        if (k.detail) parts.push(`<span class="sub">${esc(k.detail)}</span>`);
+        if (!k.email && !k.account && k.metaNote) parts.push(`<span class="sub">${esc(k.metaNote)}</span>`);
+        return parts.join(' ');
+      };
+
+      const configuredTableRows = allConfigured.map(k => {
+        const hay = [k.provider, k.providerLabel, k.group, k.env, k.masked, k.label, k.email, k.account, k.detail].join(' ').toLowerCase();
+        return `
+        <tr data-confkey-row data-search="${esc(hay)}">
+          <td><strong style="font-size:12.5px">${esc(k.providerLabel)}</strong><div class="sub mono">${esc(k.group)} · ${esc(k.env || '')}</div></td>
+          <td class="mono">${esc(k.masked)}</td>
+          <td>${keyStateBadge(k.state)}</td>
+          <td>
+            <div style="display:grid;gap:5px;min-width:170px">
+              <div class="row" style="gap:5px">${fmtMeta(k) || '<span class="sub">—</span>'}</div>
+              <div class="key-label-row">
+                <input type="text" data-fp-input="${esc(k.fingerprint)}" value="${esc(k.label || '')}" placeholder="Tag / email note (e.g. main@gmail.com)" />
+                <button class="btn secondary small" type="button" data-action="save-key-meta" data-fp="${esc(k.fingerprint)}">Save</button>
+              </div>
+            </div>
+          </td>
+          <td class="sub num">RPM ${esc(k.usage?.rpm ?? 0)} · Err ${esc(k.errors ?? 0)}</td>
+          <td>${k.supportsFetch
+            ? `<button class="btn secondary small" type="button" data-action="fetch-key-info" data-provider-id="${esc(k.provider)}" data-group="${esc(k.group)}" data-fp="${esc(k.fingerprint)}">Fetch</button>`
+            : '<span class="sub">No API</span>'}</td>
+        </tr>`;
+      }).join('');
+
       const rows = store.keyGroups.map(g => {
         const count = (g.keys || []).length;
-        const searchHay = [g.provider, g.providerLabel, g.group, g.env].join(' ').toLowerCase();
+        const searchHay = [
+          g.provider, g.providerLabel, g.group, g.env,
+          ...(g.keys || []).flatMap(k => [k.masked, k.label, k.email, k.account])
+        ].join(' ').toLowerCase();
         const shouldOpen = store.expandProviderId && store.expandProviderId === g.provider;
         return `
         <details class="card" data-key-group data-provider="${esc(g.provider)}" data-group="${esc(g.group)}" data-env="${esc(g.env || '')}" data-keycount="${count}" data-keyless="${g.keyless ? '1' : '0'}" data-search="${esc(searchHay)}" ${shouldOpen ? 'open' : ''}>
@@ -1219,11 +1294,17 @@
           </summary>
           <div class="card-body">
             ${g.keyless ? '<p class="sub" style="margin:0">This group does not require an API key.</p>' : `
+              ${g.supportsFetch && count ? `<div class="row between"><span class="sub">Provider supports key metadata lookup.</span><button class="btn secondary small" type="button" data-action="fetch-key-info" data-provider-id="${esc(g.provider)}" data-group="${esc(g.group)}">Fetch Account Info</button></div>` : ''}
               <div class="key-grid">
                 ${(g.keys || []).map(k => `
                   <div class="key-chip">
                     <div class="row between">${keyStateBadge(k.state)}<span class="mono">${esc(k.masked)}</span></div>
-                    <div class="sub num" style="margin-top:6px">RPM ${esc(k.usage?.rpm ?? 0)} · TPM ${esc(k.usage?.tpm ?? 0)} · Errors ${esc(k.errors ?? 0)}</div>
+                    <div class="sub num">RPM ${esc(k.usage?.rpm ?? 0)} · TPM ${esc(k.usage?.tpm ?? 0)} · Errors ${esc(k.errors ?? 0)}</div>
+                    ${(k.email || k.account || k.detail || k.metaNote) ? `<div class="row" style="gap:5px">${fmtMeta(k)}</div>` : ''}
+                    <div class="key-label-row">
+                      <input type="text" data-fp-input="${esc(k.fingerprint)}" value="${esc(k.label || '')}" placeholder="Label / email note" />
+                      <button class="btn secondary small" type="button" data-action="save-key-meta" data-fp="${esc(k.fingerprint)}">Save</button>
+                    </div>
                     ${k.reason ? `<div class="sub" style="color:var(--warn)">Reason: ${esc(k.reason)}</div>` : ''}
                     ${k.cooldownUntil ? `<div class="sub">Cooldown until ${esc(new Date(k.cooldownUntil).toLocaleString())}</div>` : ''}
                   </div>`).join('') || '<div class="sub">No keys stored yet — paste one or more keys below to stack them for failover.</div>'}
@@ -1249,12 +1330,15 @@
               ? 'Local mode writes keys directly to gateway/.env and hot-reloads.'
               : 'Cloud mode stores masked KV overrides (sentient:v1:keys); Worker secrets remain untouched. Full keys are never returned.'}</p>
           </div>
-          ${badge(data.mode === 'local' ? 'Local .env' : 'KV Overlay', 'info')}
+          <div class="row">
+            ${badge(data.mode === 'local' ? 'Local .env' : 'KV Overlay', 'info')}
+            <button class="btn small secondary" type="button" data-action="fetch-all-key-info">Fetch Supported Info</button>
+          </div>
         </div>
         <div class="search-toolbar">
           <div class="search-box">
             <span class="search-ico">${icon('search')}</span>
-            <input type="search" id="key-search" value="${esc(store.keyQuery)}" placeholder="Search provider, pool, or env variable (e.g. GEMINI_KEYS, groq, paid)…" autocomplete="off" />
+            <input type="search" id="key-search" value="${esc(store.keyQuery)}" placeholder="Search provider, key suffix, email tag, or env var…" autocomplete="off" />
             <button type="button" id="key-search-clear" class="search-clear ${store.keyQuery ? '' : 'hidden'}" aria-label="Clear search">${icon('x')}</button>
           </div>
           <div class="chip-row">
@@ -1267,6 +1351,22 @@
             <span id="key-match-count" class="match-count"></span>
           </div>
         </div>
+        ${allConfigured.length ? `
+        <div class="card" style="padding:0;overflow:hidden">
+          <div class="card-head" style="padding:14px 16px 10px;margin:0;border-bottom:1px solid var(--border)">
+            <div>
+              <h3 style="margin:0">All Configured Keys</h3>
+              <p class="sub" style="margin:2px 0 0">Auto-fetch works on GitHub, OpenRouter & Hugging Face. Other providers don't expose email via API — add your own tag below (saved by SHA-256 hash).</p>
+            </div>
+            <span id="confkey-count" class="badge info">${allConfigured.length} / ${allConfigured.length}</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Provider / Pool</th><th>Key</th><th>State</th><th>Account / Email / Label</th><th>Usage</th><th>Lookup</th></tr></thead>
+              <tbody>${configuredTableRows}</tbody>
+            </table>
+          </div>
+        </div>` : ''}
         <div id="key-empty-filter" class="card empty hidden">No credential groups match your search.</div>
         ${rows || '<div class="card empty">No credential groups configured.</div>'}`;
 
@@ -1739,6 +1839,35 @@
       await api('/v1/admin/groups', { method: 'PUT', body });
       notice('Group policy saved');
       await loaders.providers();
+      return;
+    }
+    if (action === 'save-key-meta') {
+      const fp = el.dataset.fp;
+      const row = el.closest('.key-label-row');
+      const label = row?.querySelector('input')?.value ?? '';
+      await api('/v1/admin/keys/meta', { method: 'PUT', body: { fingerprint: fp, label } });
+      notice(label ? 'Key label/email saved' : 'Key label cleared');
+      await loaders.keys();
+      return;
+    }
+    if (action === 'fetch-key-info') {
+      const pid = el.dataset.providerId || undefined;
+      const group = el.dataset.group || undefined;
+      const fp = el.dataset.fp || undefined;
+      notice('Fetching provider key metadata…');
+      const res = await api('/v1/admin/keys/fetch-info', { method: 'POST', body: { provider: pid, group, fingerprint: fp } });
+      const okCount = (res.results || []).filter(r => r.ok).length;
+      if (pid) store.expandProviderId = pid;
+      notice(`Metadata lookup complete: ${okCount}/${(res.results || []).length} succeeded`);
+      await loaders.keys();
+      return;
+    }
+    if (action === 'fetch-all-key-info') {
+      notice('Fetching metadata for GitHub, OpenRouter & Hugging Face keys…');
+      const res = await api('/v1/admin/keys/fetch-info', { method: 'POST', body: {} });
+      const okCount = (res.results || []).filter(r => r.ok).length;
+      notice(`Lookup complete: ${okCount}/${(res.results || []).length} supported key(s) updated`);
+      await loaders.keys();
       return;
     }
     if (action === 'save-keys') {

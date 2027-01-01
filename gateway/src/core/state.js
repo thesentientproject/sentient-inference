@@ -28,6 +28,7 @@ export function emptyState() {
     },
     customProviders: {},
     catalog: {},
+    keyMeta: {},
     runtime: {
       keys: {},
       groups: {}
@@ -53,6 +54,7 @@ export function normalizeState(raw) {
     },
     customProviders: { ...(raw.customProviders || {}) },
     catalog: { ...(raw.catalog || {}) },
+    keyMeta: { ...(raw.keyMeta || {}) },
     runtime: {
       keys: { ...(raw.runtime?.keys || {}) },
       groups: { ...(raw.runtime?.groups || {}) }
