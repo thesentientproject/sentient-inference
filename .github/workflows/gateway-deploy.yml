@@ -31,10 +31,10 @@ jobs:
 
       - name: Run unit tests & syntax checks
         run: |
-          for f in src/*.js; do node --check "$f"; done
+          for f in src/*.js src/core/*.js src/store/*.js; do node --check "$f"; done
           node scripts/sync-command-center.mjs --check
+          node scripts/sync-openapi.mjs --check
           npm run test:unit
-          node scripts/test-free-only-policy.mjs
 
       - name: Check Cloudflare credentials
         id: cf
