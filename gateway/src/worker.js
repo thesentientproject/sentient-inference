@@ -1115,7 +1115,7 @@ async function handleAdmin(request, env, store, url, path, method) {
     const fastFreeCandidates = entries.filter(e =>
       e.visible &&
       e.tier === 'free' &&
-      !/embed|tts|whisper|guard|moderation|audio|image|flux|sdxl|transcribe|rerank|vision|nemotron|r1|thinking|reasoning|gpt-oss|allam-2-7b/i.test(e.model.id)
+      !/embed|tts|whisper|guard|moderation|audio|image|flux|sdxl|transcribe|rerank|vision|nemotron|r1|thinking|reasoning|gpt-oss|allam-2-7b|openrouter\/free|kilo-auto\/free/i.test(e.model.id)
     );
     // Prefer fast reliable non-reasoning chat models with active keys first.
     const preferredOrder = ['groq', 'gemini', 'mistral', 'cohere', 'openrouter'];

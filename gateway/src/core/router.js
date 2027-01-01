@@ -72,7 +72,9 @@ export function buildCatalogEntries(env, store, { now = Date.now(), config = nul
   return { entries, config: runtimeConfig };
 }
 
-const SPECIALIZED_OR_REASONING_RE = /nemotron|deepseek-r1|\br1\b|thinking|reasoning|embed|tts|whisper|guard|moderation|audio|image|flux|sdxl|transcribe|rerank/i;
+// Deprioritize reasoning-only models, unpredictable free meta-routers, and non-chat endpoints
+// when selecting the default `auto` model so low max_tokens calls return real text instead of empty reasoning.
+const SPECIALIZED_OR_REASONING_RE = /nemotron|deepseek-r1|\br1\b|thinking|reasoning|gpt-oss|openrouter\/free|kilo-auto\/free|embed|tts|whisper|guard|moderation|audio|image|flux|sdxl|transcribe|rerank/i;
 
 function rankModelEntries(entries, tier) {
   const visible = entries.filter(e => e.visible && (!tier || e.tier === tier));
