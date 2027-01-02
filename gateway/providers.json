@@ -1718,6 +1718,41 @@
           }
         ]
       }
+    },
+    {
+      "id": "scaleway",
+      "label": "Scaleway Generative APIs (EU)",
+      "protocol": "openai",
+      "baseUrl": "https://api.scaleway.ai/v1",
+      "baseUrlEnv": "SCALEWAY_BASE_URL",
+      "statusNote": "EU-hosted (Paris). New accounts get a 1,000,000-token free allowance. Paste your Scaleway Secret Key in SCALEWAY_KEYS and run Discover Models to pull the live catalog.",
+      "timeoutMs": 60000,
+      "enabled": true,
+      "groups": [
+        {
+          "name": "free",
+          "env": "SCALEWAY_KEYS",
+          "allowedTiers": "free"
+        },
+        {
+          "name": "paid",
+          "env": "SCALEWAY_PAID_KEYS",
+          "allowedTiers": "paid"
+        }
+      ],
+      "catalog": {
+        "models": [
+          {
+            "id": "llama-3.3-70b-instruct",
+            "tier": "free",
+            "classification": {
+              "source": "tag",
+              "evidence": "seed"
+            },
+            "enabled": true
+          }
+        ]
+      }
     }
   ]
 }

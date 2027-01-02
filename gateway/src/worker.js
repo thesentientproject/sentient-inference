@@ -1222,7 +1222,7 @@ async function handleAdmin(request, env, store, url, path, method) {
       'EXACT UI TABS & REAL CONTROLS:',
       '1. Home: This ChatGPT-style assistant and quick-jump hub.',
       '2. Overview: Live provider, group, model, and key health metrics.',
-      '3. Providers & Groups: LLM inference providers (50 seeded + Add Custom Endpoint) AND Local Models & Self-Hosted Runners (one-click presets for Ollama, LM Studio, llama.cpp, vLLM, LocalAI, Jan, KoboldCpp, SGLang, or HTTPS Tunnel GPU with auto-discovery).',
+      '3. Providers & Groups: LLM inference providers (51 seeded + Add Custom Endpoint) AND Local Models & Self-Hosted Runners (one-click presets for Ollama, LM Studio, llama.cpp, vLLM, LocalAI, Jan, KoboldCpp, SGLang, or HTTPS Tunnel GPU with auto-discovery).',
       '4. API Keys: All Configured Keys table, search bar, SHA-256 custom label/email tags, and Fetch Account Info (supported only on GitHub, OpenRouter, Hugging Face).',
       '5. Model Catalog: Search/filter models, Discover Models, Classify Untagged, manual free/paid override, enable toggle.',
       '6. Search & Channels: WEB SEARCH providers (Exa `EXA_API_KEY`, Firecrawl `FIRECRAWL_API_KEY`, Tavily `TAVILY_API_KEY`, Brave `BRAVE_API_KEY`, Serper `SERPER_API_KEY`, SearXNG `SEARXNG_URL`, Jina Reader `JINA_API_KEY`, DuckDuckGo keyless, Wikipedia keyless) with per-provider enable toggle, API key / URL input, web_fetch extractor selector (native/firecrawl/jina), and Test Failover button. Plus ALL 11 MESSENGER CHANNELS (including the Signal self-hosted note — Messenger Channels live ONLY here, never in Settings & Control) with webhook URL copy, env var status pills, and enable toggles.',

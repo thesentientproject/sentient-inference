@@ -231,7 +231,8 @@ const SHORT_PROVIDER_TAGS = {
   ollama: 'Ollama',
   github: 'GitHub',
   freemodel: 'FreeModel',
-  xkiro: 'Xkiro'
+  xkiro: 'Xkiro',
+  scaleway: 'Scaleway'
 };
 
 function shortProviderTag(providerId, providerLabel) {

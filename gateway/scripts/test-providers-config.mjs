@@ -1,6 +1,6 @@
 /**
  * Proof-based provider configuration tests:
- *  - All 50 seeded providers have valid HTTPS URLs and valid protocols
+ *  - All 51 seeded providers have valid HTTPS URLs and valid protocols
  *  - Cloudflare Workers AI requires CLOUDFLARE_ACCOUNT_ID (no bogus cf-aig-gateway-id header)
  *  - Placeholder substitution via PUT /v1/admin/providers/env unblocks Cloudflare models
  *  - Single-key DELETE /v1/admin/keys/{provider}/{group}/{index} removes only the targeted key
@@ -25,8 +25,8 @@ async function test(name, fn) {
 const TOKEN = 'test_providers_cfg_tok_12345';
 const auth = { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' };
 
-await test('All 50 seeded providers have valid HTTPS URLs and protocols', async () => {
-  assert.equal(PROVIDERS_SEED.length, 50);
+await test('All 51 seeded providers have valid HTTPS URLs and protocols', async () => {
+  assert.equal(PROVIDERS_SEED.length, 51);
   for (const p of PROVIDERS_SEED) {
     assert.ok(['openai', 'anthropic', 'gemini'].includes(p.protocol), `Bad protocol for ${p.id}: ${p.protocol}`);
     assert.ok(/^https:\/\//.test(p.baseUrl), `Expected https:// for ${p.id}: ${p.baseUrl}`);
