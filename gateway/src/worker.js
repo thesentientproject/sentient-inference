@@ -333,6 +333,7 @@ function routingView(config) {
     providerOrder: config.routing.providerOrder,
     enablePaid: config.routing.enablePaid,
     autoFallback: config.routing.autoFallback,
+    qualifyModelIds: config.routing.qualifyModelIds,
     paidTokenSet: Boolean(config.routing.paidToken),
     probeTtlMs: config.routing.probeTtlMs
   };
@@ -930,6 +931,7 @@ async function handleAdmin(request, env, store, url, path, method) {
     }
     if (body.enablePaid !== undefined) override.enablePaid = Boolean(body.enablePaid);
     if (body.autoFallback !== undefined) override.autoFallback = Boolean(body.autoFallback);
+    if (body.qualifyModelIds !== undefined) override.qualifyModelIds = Boolean(body.qualifyModelIds);
     if (body.probeTtlMs !== undefined) {
       const num = Number(body.probeTtlMs);
       if (!Number.isFinite(num) || num < 1000) return errorResponse(400, 'probeTtlMs must be >= 1000', 'invalid_probe_ttl');
@@ -1575,7 +1577,9 @@ async function handleRequest(request, env, url, path, method) {
     if (path === '/v1/models') {
       const tier = url.searchParams.get('tier');
       if (tier && tier !== 'free' && tier !== 'paid') return errorResponse(400, 'tier must be free or paid', 'invalid_tier');
-      return jsonResponse(listVisibleModels(env, store, { tier: tier || null }));
+      const fmt = (url.searchParams.get('format') || '').toLowerCase();
+      const qualify = fmt === 'qualified' ? true : (fmt === 'bare' ? false : null);
+      return jsonResponse(listVisibleModels(env, store, { tier: tier || null, qualify }));
     }
     let modelId;
     try { modelId = decodeURIComponent(path.slice('/v1/models/'.length)); } catch { return errorResponse(400, 'Invalid model id', 'invalid_model_id'); }

@@ -241,6 +241,9 @@ export function getRuntimeConfig(env, store) {
   const autoFallback = routingOverride.autoFallback === undefined
     ? true
     : Boolean(routingOverride.autoFallback);
+  const qualifyModelIds = routingOverride.qualifyModelIds === undefined
+    ? truthy(readEnvString(env, 'QUALIFY_MODEL_IDS'))
+    : Boolean(routingOverride.qualifyModelIds);
   const aliases = { ...(routingOverride.aliases || {}) };
   const paidToken = effectiveEnvValue(env, store, 'PAID_TOKEN');
   const probeTtlRaw = routingOverride.probeTtlMs !== undefined
@@ -256,6 +259,7 @@ export function getRuntimeConfig(env, store) {
       providerOrder: order,
       enablePaid,
       autoFallback,
+      qualifyModelIds,
       paidToken,
       probeTtlMs
     }

@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
 import { PROVIDERS_SEED } from '../src/core/providers-seed.js';
 import { buildProviderRequest } from '../src/core/adapters.js';
-import { routeChat } from '../src/core/router.js';
+import { listVisibleModels, routeChat } from '../src/core/router.js';
 import { emptyState } from '../src/core/state.js';
 import { handleChannelMessage } from '../src/core/channels.js';
 import { runSearchWithFailover } from '../src/core/websearch.js';
@@ -277,6 +277,26 @@ await test('auto mode never jumps to opencode ahead of direct providers despite 
   });
   assert.equal(resExp.status, 200);
   assert.ok(seenExp[0].includes('opencode.ai'));
+});
+
+await test('qualifyModelIds prefixes /v1/models with provider/ while keeping auto bare', async () => {
+  const store = { state: emptyState(), keyOverrides: {} };
+  const env = { GROQ_KEYS: 'gsk_1', OPENROUTER_KEYS: 'or_1', ENABLE_PAID: '0' };
+
+  const bare = listVisibleModels(env, store);
+  assert.equal(bare.data[0].id, 'auto');
+  assert.ok(bare.data.some(m => m.id === 'nvidia/nemotron-3.5-lightning:free'));
+  assert.ok(bare.data.some(m => m.name && m.name.includes('[OpenRouter')));
+
+  store.state.overrides.routing.qualifyModelIds = true;
+  const qual = listVisibleModels(env, store);
+  assert.equal(qual.data[0].id, 'auto');
+  assert.ok(qual.data.some(m => m.id === 'openrouter/nvidia/nemotron-3.5-lightning:free'));
+  assert.ok(qual.data.some(m => m.id === 'groq/qwen/qwen3.8-27b'));
+
+  // Explicit bare override still works
+  const forcedBare = listVisibleModels(env, store, { qualify: false });
+  assert.ok(forcedBare.data.some(m => m.id === 'qwen/qwen3.8-27b'));
 });
 
 console.log(`\n${passed}/${passed} provider config tests passed`);

@@ -210,24 +210,29 @@ function pickBestModel(entries, tier) {
   return rankModelEntries(entries, tier)[0] || null;
 }
 
-export function listVisibleModels(env, store, { tier = null } = {}) {
-  const { entries } = buildCatalogEntries(env, store);
+export function listVisibleModels(env, store, { tier = null, qualify = null } = {}) {
+  const { entries, config } = buildCatalogEntries(env, store);
+  const shouldQualify = qualify !== null ? Boolean(qualify) : Boolean(config.routing?.qualifyModelIds);
   const byId = new Map();
   for (const entry of entries) {
     if (!entry.visible) continue;
     if (tier && entry.tier !== tier) continue;
-    const existing = byId.get(entry.model.id);
+    const outId = shouldQualify ? `${entry.providerId}/${entry.model.id}` : entry.model.id;
+    const displayLabel = entry.providerLabel || entry.providerId;
+    const existing = byId.get(outId);
     const winner = !existing || (existing.tier === 'paid' && entry.tier === 'free');
     if (winner) {
-      byId.set(entry.model.id, {
-        id: entry.model.id,
+      byId.set(outId, {
+        id: outId,
+        name: `[${displayLabel}] ${entry.model.id}`,
         object: 'model',
         created: 0,
         owned_by: entry.providerId,
+        base_model_id: entry.model.id,
         tier: entry.tier,
         context_length: entry.model.context || undefined,
         providers: [
-          ...(existing && existing.id === entry.model.id ? existing.providers.filter(p => !(p.provider === entry.providerId)) : []),
+          ...(existing ? existing.providers.filter(p => !(p.provider === entry.providerId)) : []),
           { provider: entry.providerId, id: entry.model.id, tier: entry.tier }
         ]
       });
@@ -242,6 +247,7 @@ export function listVisibleModels(env, store, { tier = null } = {}) {
     const providerIds = [...new Set(data.map(m => m.owned_by))];
     data.unshift({
       id: 'auto',
+      name: '[Auto] Best Available Model',
       object: 'model',
       created: 0,
       owned_by: 'sentient-gateway',

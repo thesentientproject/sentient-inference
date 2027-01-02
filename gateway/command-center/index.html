@@ -3008,6 +3008,13 @@
                 </div>
                 <input type="checkbox" role="switch" data-live-toggle="autoFallback" ${r.autoFallback ? 'checked' : ''} />
               </label>
+              <label class="switch-row" style="margin:0;cursor:pointer">
+                <div class="switch-meta">
+                  <div class="switch-title">Prefix Model IDs with Provider (<code>provider/model</code>)</div>
+                  <div class="switch-desc">Tag every model in <code>/v1/models</code> with its provider category (e.g. <code>openrouter/…</code>, <code>nvidia/…</code>, <code>groq/…</code>, <code>opencode/…</code>) so OpenCode shows where each belongs. Bare IDs still work in chat requests.</div>
+                </div>
+                <input type="checkbox" role="switch" data-live-toggle="qualifyModelIds" ${r.qualifyModelIds ? 'checked' : ''} />
+              </label>
               <div class="switch-row">
                 <div class="switch-meta">
                   <div class="switch-title">Probe Classification TTL</div>
@@ -3634,7 +3641,12 @@
     const val = sw.checked;
     try {
       await api('/v1/admin/routing', { method: 'PUT', body: { [key]: val } });
-      notice(`${key === 'enablePaid' ? 'Paid-tier routing' : 'Auto-fallback'} ${val ? 'enabled' : 'disabled'}`);
+      const labels = {
+        enablePaid: 'Paid-tier routing',
+        autoFallback: 'Auto-fallback',
+        qualifyModelIds: 'Provider-prefixed model IDs'
+      };
+      notice(`${labels[key] || key} ${val ? 'enabled' : 'disabled'}`);
     } catch (err) {
       sw.checked = !val;
       notice(err.message || String(err), true);
