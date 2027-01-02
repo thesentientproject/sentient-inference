@@ -14,7 +14,7 @@ import {
   readJson
 } from './core/http.js';
 import { emptyState, getD1OffloadHooks, getStore, registerD1OffloadHooks, saveKeyOverrides, saveState } from './core/state.js';
-import { PERSONA_MAX_CHARS, PERSONA_TEMPLATES, getRuntimeConfig, mergeModelOverride, resolvePersonaConfig, sanitizePersonaText } from './core/config.js';
+import { PERSONA_MAX_CHARS, PERSONA_TEMPLATES, buildRuntimeContextBlock, getRuntimeConfig, isValidTimezone, mergeModelOverride, resolveContextConfig, resolvePersonaConfig, sanitizePersonaText, shouldAutoSearch } from './core/config.js';
 import { buildCatalogEntries, getCatalogView, listVisibleModels, routeChat } from './core/router.js';
 import { classifyProviderModels, discoverProvider } from './core/catalog.js';
 import { anthropicToOpenAIRequest } from './core/adapters.js';
@@ -41,7 +41,7 @@ import {
 } from './store/d1.js';
 import { buildEgressView, parseProxyUrl, resolveEgressSettings } from './core/egress-policy.js';
 import { buildChannelsView, handleChannelMessage, verifyWecomGetHandshake } from './core/channels.js';
-import { SEARCH_PROVIDER_REGISTRY, buildSearchConfigView, runSearchWithFailover, resolveSearchConfig } from './core/websearch.js';
+import { SEARCH_PROVIDER_REGISTRY, buildSearchConfigView, formatSearchResultsUntrusted, runSearchWithFailover, resolveSearchConfig } from './core/websearch.js';
 import {
   compatEstimatePayloadTokens,
   compatResponsesToOpenAIRequest,
@@ -1216,6 +1216,32 @@ async function handleAdmin(request, env, store, url, path, method) {
     return jsonResponse({ ok: true, persona: resolvePersonaConfig(store), templates: PERSONA_TEMPLATES, maxChars: PERSONA_MAX_CHARS });
   }
 
+  // Runtime Context (Date/Time/Language), Anti-Hallucination & Auto Free Web-Search Grounding
+  if (method === 'GET' && path === '/v1/admin/context') {
+    return jsonResponse({ ok: true, context: resolveContextConfig(store) });
+  }
+
+  if (method === 'PUT' && path === '/v1/admin/context') {
+    const body = await readJson(request);
+    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    const prev = store.state.overrides.context || {};
+    const next = { ...prev };
+    for (const k of ['injectContextChat', 'injectContextChannels', 'injectContextAssistant', 'autoSearchChat', 'autoSearchAssistant', 'strictGrounding']) {
+      if (body[k] !== undefined) next[k] = Boolean(body[k]);
+    }
+    if (body.defaultTimezone !== undefined) {
+      const tz = String(body.defaultTimezone || '').trim() || 'UTC';
+      if (!isValidTimezone(tz)) return errorResponse(400, `Invalid IANA timezone: ${tz}`, 'invalid_timezone');
+      next.defaultTimezone = tz;
+    }
+    if (body.defaultLanguage !== undefined) {
+      next.defaultLanguage = String(body.defaultLanguage || '').trim().slice(0, 24);
+    }
+    store.state.overrides.context = next;
+    await saveState(env, { immediate: true });
+    return jsonResponse({ ok: true, context: resolveContextConfig(store) });
+  }
+
   if (method === 'PUT' && path === '/v1/admin/channels') {
     const body = await readJson(request);
     if (!body || typeof body !== 'object' || !body.id) {
@@ -1283,10 +1309,21 @@ async function handleAdmin(request, env, store, url, path, method) {
     const requestedModel = String(body.model || 'auto').trim() || 'auto';
     const maxTokens = Math.min(4096, Math.max(256, Number(body.max_tokens) || 2048));
     const activePersona = resolvePersonaConfig(store);
-    const sysPromptWithPersona = (activePersona.enabled && activePersona.applyToAssistant && activePersona.effectivePrompt)
-      ? `${sysPrompt}\n\nCOMPANION PERSONA (${activePersona.name}) — apply this voice and style while keeping all technical facts strictly grounded:\n${activePersona.effectivePrompt}`
-      : sysPrompt;
-    const assistantMessages = [{ role: 'system', content: sysPromptWithPersona }, ...cleanMsgs];
+    const ctxCfg = resolveContextConfig(store);
+    const lastUserMsg = [...cleanMsgs].reverse().find(m => m.role === 'user')?.content || '';
+    let searchBlock = '';
+    if (ctxCfg.autoSearchAssistant && shouldAutoSearch(lastUserMsg)) {
+      const sRes = await runSearchWithFailover(lastUserMsg, { env, store, maxResults: 4, fetchImpl: fetch }).catch(() => null);
+      if (sRes?.ok) searchBlock = formatSearchResultsUntrusted(sRes);
+    }
+    const sysSections = [sysPrompt];
+    if (ctxCfg.injectContextAssistant || searchBlock) {
+      sysSections.push(buildRuntimeContextBlock({ cfg: ctxCfg, request, now: Date.now(), searchBlock }));
+    }
+    if (activePersona.enabled && activePersona.applyToAssistant && activePersona.effectivePrompt) {
+      sysSections.push(`COMPANION PERSONA (${activePersona.name}) — apply this voice and style while keeping all technical facts strictly grounded:\n${activePersona.effectivePrompt}`);
+    }
+    const assistantMessages = [{ role: 'system', content: sysSections.join('\n\n') }, ...cleanMsgs];
     const callRoute = (model) => routeChat({
       env,
       store,
@@ -1690,7 +1727,30 @@ async function handleRequest(request, env, url, path, method) {
       if (body.stream && result.ok) return agentSse(result.data, 'openai');
       return result;
     }
-    return routeChat({ env, store, body, clientFormat: 'openai', presentedToken, allowedGroups: auth.allowedGroups });
+    let chatBody = body;
+    let groundedSource = '';
+    const hasCallerTools = Array.isArray(body.tools) && body.tools.length > 0;
+    const ctxCfg = resolveContextConfig(store);
+    if (!hasCallerTools && (ctxCfg.injectContextChat || ctxCfg.autoSearchChat) && Array.isArray(body.messages)) {
+      let searchBlock = '';
+      if (ctxCfg.autoSearchChat) {
+        const lastUser = [...body.messages].reverse().find(m => m?.role === 'user' && typeof m?.content === 'string')?.content || '';
+        if (shouldAutoSearch(lastUser)) {
+          const sRes = await runSearchWithFailover(lastUser, { env, store, maxResults: 4, fetchImpl: fetch }).catch(() => null);
+          if (sRes?.ok) {
+            searchBlock = formatSearchResultsUntrusted(sRes);
+            groundedSource = sRes.source || 'search';
+          }
+        }
+      }
+      if (ctxCfg.injectContextChat || searchBlock) {
+        const block = buildRuntimeContextBlock({ cfg: ctxCfg, request, now: Date.now(), searchBlock });
+        chatBody = { ...body, messages: [{ role: 'system', content: block }, ...body.messages] };
+      }
+    }
+    const chatRes = await routeChat({ env, store, body: chatBody, clientFormat: 'openai', presentedToken, allowedGroups: auth.allowedGroups });
+    if (groundedSource) return applyHeaders(chatRes, { 'X-Sentient-Grounded': groundedSource });
+    return chatRes;
   }
 
   // Anthropic Token Count API (Claude Code / Anthropic SDKs)

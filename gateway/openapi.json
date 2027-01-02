@@ -2250,6 +2250,48 @@
         }
       }
     },
+    "/v1/admin/context": {
+      "get": {
+        "summary": "Get runtime context & anti-hallucination grounding config",
+        "responses": {
+          "200": {
+            "description": "Current context and auto-search grounding settings"
+          }
+        }
+      },
+      "put": {
+        "summary": "Update runtime context & anti-hallucination grounding config",
+        "description": "Configures date/time/timezone/language injection, strict evidence-only rules, and auto free web-search grounding for Home Chat, Messenger Channels, and opt-in raw /v1/chat/completions.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "defaultTimezone": { "type": "string" },
+                  "defaultLanguage": { "type": "string" },
+                  "strictGrounding": { "type": "boolean" },
+                  "injectContextAssistant": { "type": "boolean" },
+                  "autoSearchAssistant": { "type": "boolean" },
+                  "injectContextChannels": { "type": "boolean" },
+                  "injectContextChat": { "type": "boolean" },
+                  "autoSearchChat": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved context settings"
+          },
+          "400": {
+            "description": "Invalid timezone or JSON"
+          }
+        }
+      }
+    },
     "/v1/persona": {
       "get": {
         "summary": "Read active companion persona and prebuilt templates",

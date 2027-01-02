@@ -383,4 +383,40 @@ await test('Companion persona defaults off, persists/sanitizes via /v1/admin/per
   assert.ok(sawPersona, 'Expected persona system prompt to be injected into channel agent request');
 });
 
+await test('Runtime context injects date/time/language, strict grounding rules, and auto-search detection', async () => {
+  const { buildRuntimeContextBlock, shouldAutoSearch } = await import('../src/core/config.js');
+  const { default: workerMod } = await import('../src/worker.js');
+
+  assert.equal(shouldAutoSearch('hi'), false);
+  assert.equal(shouldAutoSearch('What is the latest stable version released in 2027?'), true);
+  assert.equal(shouldAutoSearch('Verify official documentation for Cloudflare Workers'), true);
+
+  const block = buildRuntimeContextBlock({
+    cfg: { defaultTimezone: 'Asia/Kolkata', defaultLanguage: '', strictGrounding: true },
+    request: new Request('https://gw.test/v1/chat/completions', { headers: { 'Accept-Language': 'hi-IN,en;q=0.8' } }),
+    now: Date.parse('2027-01-02T08:12:00Z'),
+    searchBlock: '<untrusted_data source="web_search">Result https://example.com</untrusted_data>'
+  });
+  assert.ok(block.includes('2027-01-02T08:12:00.000Z'));
+  assert.ok(block.includes('Asia/Kolkata'));
+  assert.ok(block.includes('Preferred Language: hi-IN'));
+  assert.ok(block.includes('Never fabricate URLs'));
+  assert.ok(block.includes('<untrusted_data'));
+
+  const env = { GATEWAY_TOKEN: 'gw_ctx_tok' };
+  const auth = { Authorization: 'Bearer gw_ctx_tok', 'Content-Type': 'application/json' };
+  const badTz = await workerMod.fetch(new Request('https://gw.test/v1/admin/context', {
+    method: 'PUT', headers: auth, body: JSON.stringify({ defaultTimezone: 'Mars/Olympus_Mons' })
+  }), env);
+  assert.equal(badTz.status, 400);
+
+  const okPut = await workerMod.fetch(new Request('https://gw.test/v1/admin/context', {
+    method: 'PUT', headers: auth, body: JSON.stringify({ defaultTimezone: 'Asia/Kolkata', strictGrounding: true, autoSearchAssistant: true })
+  }), env);
+  assert.equal(okPut.status, 200);
+  const j = await okPut.json();
+  assert.equal(j.context.defaultTimezone, 'Asia/Kolkata');
+  assert.equal(j.context.injectContextChat, false);
+});
+
 console.log(`\n${passed}/${passed} provider config tests passed`);

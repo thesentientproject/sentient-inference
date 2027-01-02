@@ -2964,17 +2964,19 @@
     },
 
     async settings() {
-      const [settingsRes, routingRes, devicesRes, egressRes, personaRes] = await Promise.all([
+      const [settingsRes, routingRes, devicesRes, egressRes, personaRes, contextRes] = await Promise.all([
         api('/v1/admin/settings'),
         api('/v1/admin/routing'),
         api('/v1/devices').catch(() => ({ devices: [], workspace_id: 'default' })),
         api('/v1/admin/egress').catch(() => ({ supported: false, mode: store.mode, egress: {}, notice: '' })),
-        api('/v1/admin/persona').catch(() => ({ persona: {}, templates: [] }))
+        api('/v1/admin/persona').catch(() => ({ persona: {}, templates: [] })),
+        api('/v1/admin/context').catch(() => ({ context: {} }))
       ]);
       const s = settingsRes.settings || {};
       const r = routingRes.routing || {};
       const pCfg = personaRes.persona || {};
       const pTpls = personaRes.templates || [];
+      const cCfg = contextRes.context || {};
       store.personaTemplates = pTpls;
       const pDisplayPrompt = pCfg.templateId === 'custom'
         ? (pCfg.customPrompt || '')
@@ -3088,6 +3090,55 @@
               <div class="row between">
                 <button class="btn secondary small" type="button" data-action="reset-persona-tpl">Load Template Default</button>
                 <button class="btn small" type="button" data-action="save-persona">Save Persona</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card" style="display:grid;gap:12px">
+            <div class="card-head" style="margin-bottom:2px">
+              <div>
+                <h2>Runtime Context &amp; Anti-Hallucination</h2>
+                <p class="sub" style="margin:2px 0 0">Inject live date/time/language, strict citation rules, and auto free web search (DuckDuckGo/Wikipedia failover).</p>
+              </div>
+              ${badge(cCfg.strictGrounding !== false ? 'Grounded' : 'Standard', cCfg.strictGrounding !== false ? 'ok' : '', true)}
+            </div>
+            <div class="settings-stack">
+              <div class="fields-grid">
+                <div>
+                  <label>Timezone (IANA)</label>
+                  <input type="text" id="ctx-timezone" value="${esc(cCfg.defaultTimezone || 'UTC')}" placeholder="Asia/Kolkata or UTC" />
+                </div>
+                <div>
+                  <label>Default Language</label>
+                  <input type="text" id="ctx-language" value="${esc(cCfg.defaultLanguage || '')}" placeholder="auto (from Accept-Language)" />
+                </div>
+              </div>
+              <label class="switch-row" style="margin:0;cursor:pointer">
+                <div class="switch-meta"><div class="switch-title">Strict Evidence-Only Rules</div><div class="switch-desc">Instruct models not to guess URLs, versions, prices, or unverified facts.</div></div>
+                <input type="checkbox" role="switch" id="ctx-strict" ${cCfg.strictGrounding !== false ? 'checked' : ''} />
+              </label>
+              <label class="switch-row" style="margin:0;cursor:pointer">
+                <div class="switch-meta"><div class="switch-title">Date/Time/Language in Home Chat</div><div class="switch-desc">Include live timestamp and language in Command Center assistant.</div></div>
+                <input type="checkbox" role="switch" id="ctx-assistant" ${cCfg.injectContextAssistant !== false ? 'checked' : ''} />
+              </label>
+              <label class="switch-row" style="margin:0;cursor:pointer">
+                <div class="switch-meta"><div class="switch-title">Auto Free Web Search in Home Chat</div><div class="switch-desc">Run failover web search automatically on time-sensitive/factual queries.</div></div>
+                <input type="checkbox" role="switch" id="ctx-search-assistant" ${cCfg.autoSearchAssistant !== false ? 'checked' : ''} />
+              </label>
+              <label class="switch-row" style="margin:0;cursor:pointer">
+                <div class="switch-meta"><div class="switch-title">Date/Time/Language in Messenger Channels</div><div class="switch-desc">Applies to Telegram, Slack, Discord, WhatsApp, LINE, WeCom, Twilio &amp; Teams.</div></div>
+                <input type="checkbox" role="switch" id="ctx-channels" ${cCfg.injectContextChannels !== false ? 'checked' : ''} />
+              </label>
+              <label class="switch-row" style="margin:0;cursor:pointer">
+                <div class="switch-meta"><div class="switch-title">Inject Context in <code>/v1/chat/completions</code></div><div class="switch-desc">Opt-in for raw API calls without caller tools (skips OpenCode tool loops).</div></div>
+                <input type="checkbox" role="switch" id="ctx-chat" ${cCfg.injectContextChat ? 'checked' : ''} />
+              </label>
+              <label class="switch-row" style="margin:0;cursor:pointer">
+                <div class="switch-meta"><div class="switch-title">Auto Free Web Search in <code>/v1/chat/completions</code></div><div class="switch-desc">Opt-in search grounding for raw non-tool chat calls; adds <code>X-Sentient-Grounded</code>.</div></div>
+                <input type="checkbox" role="switch" id="ctx-search-chat" ${cCfg.autoSearchChat ? 'checked' : ''} />
+              </label>
+              <div class="row" style="justify-content:flex-end">
+                <button class="btn small" type="button" data-action="save-context">Save Grounding Settings</button>
               </div>
             </div>
           </div>
@@ -3625,6 +3676,24 @@
         body: { enabled, name, templateId, customPrompt, applyToAssistant, applyToChannels }
       });
       notice(`Companion persona ${enabled ? 'enabled & saved' : 'saved (disabled)'}`);
+      await loaders.settings();
+      return;
+    }
+    if (action === 'save-context') {
+      await api('/v1/admin/context', {
+        method: 'PUT',
+        body: {
+          defaultTimezone: ($('#ctx-timezone')?.value || 'UTC').trim(),
+          defaultLanguage: ($('#ctx-language')?.value || '').trim(),
+          strictGrounding: Boolean($('#ctx-strict')?.checked),
+          injectContextAssistant: Boolean($('#ctx-assistant')?.checked),
+          autoSearchAssistant: Boolean($('#ctx-search-assistant')?.checked),
+          injectContextChannels: Boolean($('#ctx-channels')?.checked),
+          injectContextChat: Boolean($('#ctx-chat')?.checked),
+          autoSearchChat: Boolean($('#ctx-search-chat')?.checked)
+        }
+      });
+      notice('Runtime context & grounding settings saved');
       await loaders.settings();
       return;
     }
