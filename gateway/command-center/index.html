@@ -2323,6 +2323,7 @@
               ${p.custom ? badge('Custom') : ''}
             </div>
             <div class="summary-right">
+              ${p.ipBoundFree ? badge('IP-bound · 1 ID (cloud)', 'warn', true) : ''}
               ${groupCooldownPill(allProvKeys)}
               ${(p.missingConfig || []).length ? badge(`Needs ${p.missingConfig.join(', ')}`, 'warn', true) : ''}
               ${badge(hasKeys ? (totalKeys ? `${totalKeys} key(s)` : 'Keyless') : 'No keys', hasKeys ? 'ok' : 'warn')}
@@ -2330,6 +2331,7 @@
             </div>
           </summary>
           <div class="card-body">
+            ${p.ipBoundFree ? `<div class="provider-note">${esc(p.ipBoundNotice || 'IP-bound free tier on cloud/Workers: only 1 key/ID is used per request. Stacking keys only helps when self-hosted locally (Docker/Node/Termux) or on a paid plan.')}</div>` : ''}
             ${p.statusNote ? `<div class="provider-note">${esc(p.statusNote)}</div>` : ''}
             ${(p.extraEnvs || []).length ? `
               <div class="extra-env-box ${(p.missingConfig || []).length ? 'missing' : ''}">
@@ -2651,12 +2653,14 @@
               <span class="sub mono">${esc(g.env || 'keyless')}</span>
             </div>
             <div class="summary-right">
+              ${g.ipBoundFree && g.allowedTiers === 'free' ? badge('IP-bound · 1 ID (cloud)', 'warn', true) : ''}
               ${groupCooldownPill(g.keys || [])}
               ${(g.missingConfig || []).length ? badge(`Needs ${g.missingConfig.join(', ')}`, 'warn', true) : ''}
               ${g.keyless ? badge('Keyless', 'ok', true) : badge(count ? `${count} key(s) · ${g.keySource || 'env'}` : 'Not configured', count ? 'ok' : 'warn', true)}
             </div>
           </summary>
           <div class="card-body">
+            ${g.ipBoundFree && g.allowedTiers === 'free' ? `<div class="provider-note">${esc(g.ipBoundNotice || 'IP-bound free tier on cloud/Workers: only 1 key/ID is used per request. Stacking keys only helps when self-hosted locally (Docker/Node/Termux) or on a paid plan.')}</div>` : ''}
             ${g.statusNote ? `<div class="provider-note">${esc(g.statusNote)}</div>` : ''}
             ${(g.extraEnvs || []).length ? `
               <div class="extra-env-box ${(g.missingConfig || []).length ? 'missing' : ''}">

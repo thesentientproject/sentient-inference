@@ -468,7 +468,9 @@ export const PROVIDERS_SEED = [
         }
       ]
     },
-    "statusNote": "Free-tier models are IP rate-limited and restricted to the OpenCode client; external API calls often require a paid balance or OpenCode Go plan (may return 403/429)."
+    "statusNote": "Free-tier models are IP rate-limited and restricted to the OpenCode client; external API calls often require a paid balance or OpenCode Go plan (may return 403/429).",
+    "ipBoundFree": true,
+    "ipBoundNotice": "IP-bound on cloud/Workers shared egress: only 1 key/ID is used per request. Stacking multiple free keys will not raise limits unless Sentient Inference is self-hosted locally (Docker/Node/Termux) or you use a paid key."
   },
   {
     "id": "kilo",
@@ -521,7 +523,9 @@ export const PROVIDERS_SEED = [
         }
       ]
     },
-    "statusNote": "Replaced dead 404 models (meta/muse-ember-1.1:free, google/gemma-4-31b-it:free) with live-verified free models."
+    "statusNote": "Replaced dead 404 models (meta/muse-ember-1.1:free, google/gemma-4-31b-it:free) with live-verified free models.",
+    "ipBoundFree": true,
+    "ipBoundNotice": "IP-bound on cloud/Workers shared egress: only 1 key/ID is used per request. Stacking multiple free keys will not raise limits unless Sentient Inference is self-hosted locally (Docker/Node/Termux) or you use a paid key."
   },
   {
     "id": "anyapi",
@@ -576,7 +580,9 @@ export const PROVIDERS_SEED = [
         }
       ]
     },
-    "statusNote": "Works keyless directly; Cloudflare Workers shared egress IPs may hit slow responses/rate limits and trigger auto-fallback."
+    "statusNote": "Works keyless directly; Cloudflare Workers shared egress IPs may hit slow responses/rate limits and trigger auto-fallback.",
+    "ipBoundFree": true,
+    "ipBoundNotice": "IP-bound on cloud/Workers shared egress: only 1 key/ID is used per request. Stacking multiple free keys will not raise limits unless Sentient Inference is self-hosted locally (Docker/Node/Termux) or you use a paid key."
   },
   {
     "id": "sealion",
@@ -833,7 +839,9 @@ export const PROVIDERS_SEED = [
           "enabled": true
         }
       ]
-    }
+    },
+    "ipBoundFree": true,
+    "ipBoundNotice": "IP-bound on cloud/Workers shared egress: only 1 key/ID is used per request. Stacking multiple free keys will not raise limits unless Sentient Inference is self-hosted locally (Docker/Node/Termux) or you use a paid key."
   },
   {
     "id": "siliconflow",
@@ -1118,7 +1126,9 @@ export const PROVIDERS_SEED = [
           "enabled": true
         }
       ]
-    }
+    },
+    "ipBoundFree": true,
+    "ipBoundNotice": "IP-bound on cloud/Workers shared egress: only 1 key/ID is used per request. Stacking multiple free keys will not raise limits unless Sentient Inference is self-hosted locally (Docker/Node/Termux) or you use a paid key."
   },
   {
     "id": "llmkiwi",

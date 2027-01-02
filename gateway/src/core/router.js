@@ -560,6 +560,12 @@ async function attemptCandidate(candidate, { env, store, body, clientFormat, fet
       });
       if (res.status === 429) {
         markKeyCooldown(store, key, parseRetryAfter(res.headers, now), 'rate_limit', now);
+        const isLocal = String(env?.LOCAL_MODE || '').trim() === '1';
+        if (provider.ipBoundFree && group.allowedTiers === 'free' && !isLocal) {
+          // On cloud/Workers shared egress, IP-bound free tiers reject every stacked key
+          // from the same IP; stop after 1 ID instead of burning the whole pool into cooldown.
+          break;
+        }
         continue;
       }
       if (res.status === 401 || res.status === 402 || res.status === 403) {

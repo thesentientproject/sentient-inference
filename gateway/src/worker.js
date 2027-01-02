@@ -177,6 +177,8 @@ function providerView(provider, env, store, now) {
     extraEnvs: provider.extraEnvs || [],
     missingConfig: provider.missingConfig || [],
     statusNote: provider.statusNote || null,
+    ipBoundFree: Boolean(provider.ipBoundFree),
+    ipBoundNotice: provider.ipBoundNotice || null,
     timeoutMs: provider.timeoutMs,
     enabled: provider.enabled,
     custom: provider.custom,
@@ -319,6 +321,8 @@ async function keyGroupsView(env, store, config) {
         extraEnvs: provider.extraEnvs || [],
         missingConfig: provider.missingConfig || [],
         statusNote: provider.statusNote || null,
+        ipBoundFree: Boolean(provider.ipBoundFree),
+        ipBoundNotice: provider.ipBoundNotice || null,
         supportsFetch,
         keys
       });

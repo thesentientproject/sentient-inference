@@ -147,6 +147,8 @@ function normalizeProvider(seedProvider, env, store, { custom = false } = {}) {
     extraEnvs,
     missingConfig,
     statusNote: seedProvider.statusNote || null,
+    ipBoundFree: Boolean(override.ipBoundFree ?? seedProvider.ipBoundFree),
+    ipBoundNotice: seedProvider.ipBoundNotice || null,
     timeoutMs: Number(override.timeoutMs || seedProvider.timeoutMs || 60000),
     enabled: override.enabled === undefined ? seedProvider.enabled !== false : Boolean(override.enabled),
     custom,

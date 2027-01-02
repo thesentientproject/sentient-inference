@@ -299,4 +299,36 @@ await test('qualifyModelIds prefixes /v1/models with provider/ while keeping aut
   assert.ok(forcedBare.data.some(m => m.id === 'qwen/qwen3.8-27b'));
 });
 
+await test('ipBoundFree stops after 1 key on 429 in cloud mode, still stacks in LOCAL_MODE=1', async () => {
+  const mkStore = () => ({ state: emptyState(), keyOverrides: {} });
+  const envCloud = { OPENCODE_KEYS: 'oc1,oc2,oc3,oc4', ENABLE_PAID: '0' };
+  let cloudCalls = 0;
+  const rCloud = await routeChat({
+    env: envCloud,
+    store: mkStore(),
+    body: { model: 'opencode/big-pickle', messages: [{ role: 'user', content: 'hi' }] },
+    allowFallback: false,
+    fetchImpl: async () => {
+      cloudCalls++;
+      return new Response('rate limited', { status: 429 });
+    }
+  });
+  assert.equal(rCloud.status, 503);
+  assert.equal(cloudCalls, 1, `Expected cloud mode to stop after 1 IP-bound key, got ${cloudCalls}`);
+
+  let localCalls = 0;
+  const rLocal = await routeChat({
+    env: { ...envCloud, LOCAL_MODE: '1' },
+    store: mkStore(),
+    body: { model: 'opencode/big-pickle', messages: [{ role: 'user', content: 'hi' }] },
+    allowFallback: false,
+    fetchImpl: async () => {
+      localCalls++;
+      return new Response('rate limited', { status: 429 });
+    }
+  });
+  assert.equal(rLocal.status, 503);
+  assert.equal(localCalls, 4, `Expected LOCAL_MODE=1 to try all 4 stacked keys, got ${localCalls}`);
+});
+
 console.log(`\n${passed}/${passed} provider config tests passed`);
