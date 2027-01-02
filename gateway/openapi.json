@@ -2250,18 +2250,108 @@
         }
       }
     },
+    "/v1/persona": {
+      "get": {
+        "summary": "Read active companion persona and prebuilt templates",
+        "description": "Viewer-authenticated endpoint returning the active companion persona (SOUL.md) config and prebuilt template list.",
+        "responses": {
+          "200": {
+            "description": "Active persona and templates"
+          }
+        }
+      }
+    },
+    "/v1/admin/persona": {
+      "get": {
+        "summary": "Get companion persona / SOUL.md configuration",
+        "responses": {
+          "200": {
+            "description": "Active persona config and prebuilt templates"
+          }
+        }
+      },
+      "put": {
+        "summary": "Update companion persona / SOUL.md configuration",
+        "description": "Persists enabled, templateId (neutral, companion, direct, coding, mentor, strict, custom), name, customPrompt (<= 4000 chars, control/invisible chars stripped), applyToAssistant, and applyToChannels.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "templateId": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "customPrompt": {
+                    "type": "string"
+                  },
+                  "applyToAssistant": {
+                    "type": "boolean"
+                  },
+                  "applyToChannels": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved persona config"
+          },
+          "400": {
+            "description": "Invalid templateId or JSON"
+          }
+        }
+      }
+    },
     "/v1/embeddings": {
       "post": {
         "summary": "OpenAI-compatible embeddings proxy",
         "description": "Forwards /v1/embeddings to an explicit provider/model or the first configured embeddings-capable provider (cloudflare, openrouter, nvidia, mistral, together, siliconflow, huggingface). Returns 501 when no embeddings provider is configured.",
         "requestBody": {
           "required": true,
-          "content": { "application/json": { "schema": { "type": "object", "required": ["input"], "properties": { "model": { "type": "string" }, "input": {}, "encoding_format": { "type": "string" }, "dimensions": { "type": "integer" } } } } }
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "input"
+                ],
+                "properties": {
+                  "model": {
+                    "type": "string"
+                  },
+                  "input": {},
+                  "encoding_format": {
+                    "type": "string"
+                  },
+                  "dimensions": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
         },
         "responses": {
-          "200": { "description": "OpenAI embeddings response" },
-          "400": { "description": "Missing input" },
-          "501": { "description": "No embeddings-capable provider configured" }
+          "200": {
+            "description": "OpenAI embeddings response"
+          },
+          "400": {
+            "description": "Missing input"
+          },
+          "501": {
+            "description": "No embeddings-capable provider configured"
+          }
         }
       }
     },
@@ -2270,29 +2360,109 @@
         "summary": "WeChat Work (WeCom) callback URL verification",
         "description": "Verifies SHA-1 msg_signature over sorted [WECHAT_TOKEN, timestamp, nonce, echostr], decrypts echostr via AES-256-CBC (32-byte PKCS#7) using WECHAT_ENCODING_AES_KEY, validates WECHAT_CORP_ID when set, and echoes decrypted plaintext.",
         "parameters": [
-          { "name": "msg_signature", "in": "query", "schema": { "type": "string" } },
-          { "name": "timestamp", "in": "query", "schema": { "type": "string" } },
-          { "name": "nonce", "in": "query", "schema": { "type": "string" } },
-          { "name": "echostr", "in": "query", "schema": { "type": "string" } }
+          {
+            "name": "msg_signature",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "timestamp",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "nonce",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "echostr",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
         "responses": {
-          "200": { "description": "Decrypted echostr plaintext" },
-          "401": { "description": "Invalid signature or decrypt failure" }
+          "200": {
+            "description": "Decrypted echostr plaintext"
+          },
+          "401": {
+            "description": "Invalid signature or decrypt failure"
+          }
         }
       }
     },
     "/v1/channels/whatsapp": {
       "get": {
-        "summary": "WhatsApp Cloud API webhook verification handshake",
-        "description": "Responds to Meta's GET verification request when hub.mode=subscribe and hub.verify_token matches WHATSAPP_VERIFY_TOKEN, echoing raw hub.challenge.",
+        "tags": [
+          "Channels"
+        ],
+        "summary": "Meta WhatsApp Cloud API webhook verification challenge",
         "parameters": [
-          { "name": "hub.mode", "in": "query", "schema": { "type": "string" } },
-          { "name": "hub.verify_token", "in": "query", "schema": { "type": "string" } },
-          { "name": "hub.challenge", "in": "query", "schema": { "type": "string" } }
+          {
+            "name": "hub.mode",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hub.verify_token",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hub.challenge",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
         "responses": {
-          "200": { "description": "Plain-text hub.challenge echo" },
-          "401": { "description": "Invalid verify token" }
+          "200": {
+            "description": "Echoed challenge string"
+          },
+          "401": {
+            "description": "Invalid verify token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Channels"
+        ],
+        "summary": "Inbound WhatsApp Cloud API webhook (HMAC-SHA256 verified, read-only)",
+        "responses": {
+          "200": {
+            "description": "Webhook processed"
+          },
+          "401": {
+            "description": "Invalid signature",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -2333,11 +2503,15 @@
             "application/x-www-form-urlencoded": {
               "schema": {
                 "type": "object",
-                "additionalProperties": { "type": "string" }
+                "additionalProperties": {
+                  "type": "string"
+                }
               }
             },
             "application/xml": {
-              "schema": { "type": "string" }
+              "schema": {
+                "type": "string"
+              }
             }
           }
         },
@@ -4145,104 +4319,6 @@
               "application/manifest+json": {
                 "schema": {
                   "type": "object"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/embeddings": {
-      "post": {
-        "summary": "OpenAI-compatible embeddings proxy",
-        "description": "Forwards /v1/embeddings to an explicit provider/model or the first configured embeddings-capable provider (cloudflare, openrouter, nvidia, mistral, together, siliconflow, huggingface). Returns 501 when no embeddings provider is configured.",
-        "requestBody": {
-          "required": true,
-          "content": { "application/json": { "schema": { "type": "object", "required": ["input"], "properties": { "model": { "type": "string" }, "input": {}, "encoding_format": { "type": "string" }, "dimensions": { "type": "integer" } } } } }
-        },
-        "responses": {
-          "200": { "description": "OpenAI embeddings response" },
-          "400": { "description": "Missing input" },
-          "501": { "description": "No embeddings-capable provider configured" }
-        }
-      }
-    },
-    "/v1/channels/wechat": {
-      "get": {
-        "summary": "WeChat Work (WeCom) callback URL verification",
-        "description": "Verifies SHA-1 msg_signature over sorted [WECHAT_TOKEN, timestamp, nonce, echostr], decrypts echostr via AES-256-CBC (32-byte PKCS#7) using WECHAT_ENCODING_AES_KEY, validates WECHAT_CORP_ID when set, and echoes decrypted plaintext.",
-        "parameters": [
-          { "name": "msg_signature", "in": "query", "schema": { "type": "string" } },
-          { "name": "timestamp", "in": "query", "schema": { "type": "string" } },
-          { "name": "nonce", "in": "query", "schema": { "type": "string" } },
-          { "name": "echostr", "in": "query", "schema": { "type": "string" } }
-        ],
-        "responses": {
-          "200": { "description": "Decrypted echostr plaintext" },
-          "401": { "description": "Invalid signature or decrypt failure" }
-        }
-      }
-    },
-    "/v1/channels/whatsapp": {
-      "get": {
-        "tags": [
-          "Channels"
-        ],
-        "summary": "Meta WhatsApp Cloud API webhook verification challenge",
-        "parameters": [
-          {
-            "name": "hub.mode",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "hub.verify_token",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "hub.challenge",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Echoed challenge string"
-          },
-          "401": {
-            "description": "Invalid verify token",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "Channels"
-        ],
-        "summary": "Inbound WhatsApp Cloud API webhook (HMAC-SHA256 verified, read-only)",
-        "responses": {
-          "200": {
-            "description": "Webhook processed"
-          },
-          "401": {
-            "description": "Invalid signature",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
                 }
               }
             }

@@ -331,4 +331,56 @@ await test('ipBoundFree stops after 1 key on 429 in cloud mode, still stacks in 
   assert.equal(localCalls, 4, `Expected LOCAL_MODE=1 to try all 4 stacked keys, got ${localCalls}`);
 });
 
+await test('Companion persona defaults off, persists/sanitizes via /v1/admin/persona, and injects into channels', async () => {
+  const { handleChannelMessage } = await import('../src/core/channels.js');
+  const { createLocalToolRuntime } = await import('../src/core/agent-local-runtime.js');
+  const fs = await import('node:fs/promises');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { default: workerMod } = await import('../src/worker.js');
+
+  const env = { GATEWAY_TOKEN: 'gw_persona_tok', TELEGRAM_WEBHOOK_SECRET: 'tg_sec', AGENT_DEFAULT_MODEL: 'pollinations_text/openai-fast', AGENT_STEP_DELAY_MS: '0' };
+  const auth = { Authorization: 'Bearer gw_persona_tok', 'Content-Type': 'application/json' };
+
+  const get0 = await workerMod.fetch(new Request('https://gw.test/v1/admin/persona', { headers: auth }), env);
+  assert.equal(get0.status, 200);
+  const j0 = await get0.json();
+  assert.equal(j0.persona.enabled, false);
+  assert.ok(j0.templates.length >= 6);
+
+  const badTpl = await workerMod.fetch(new Request('https://gw.test/v1/admin/persona', {
+    method: 'PUT', headers: auth, body: JSON.stringify({ templateId: 'nonexistent' })
+  }), env);
+  assert.equal(badTpl.status, 400);
+
+  const putOk = await workerMod.fetch(new Request('https://gw.test/v1/admin/persona', {
+    method: 'PUT', headers: auth,
+    body: JSON.stringify({ enabled: true, name: 'Nova\u200B', templateId: 'custom', customPrompt: 'Be kind.\u0000' + 'x'.repeat(4500), applyToChannels: true })
+  }), env);
+  assert.equal(putOk.status, 200);
+  const jp = await putOk.json();
+  assert.equal(jp.persona.name, 'Nova');
+  assert.equal(jp.persona.customPrompt.length, 4000);
+  assert.ok(!jp.persona.customPrompt.includes('\u0000'));
+
+  const ws = await fs.mkdtemp(path.join(os.tmpdir(), 'sg-persona-'));
+  const kv = new Map(); kv.put = (k, v) => kv.set(k, v); kv.delete = (k) => kv.delete(k);
+  const store = { state: emptyState(), keyOverrides: {}, memoryKv: kv };
+  store.state.overrides.persona = { enabled: true, name: 'Nova', templateId: 'companion', applyToChannels: true };
+  let sawPersona = false;
+  const res = await handleChannelMessage({
+    channel: 'telegram',
+    payload: { message: { message_id: 1, date: 1, chat: { id: 9, type: 'private' }, from: { id: 1 }, text: 'hi' } },
+    headers: new Headers({ 'x-telegram-bot-api-secret-token': 'tg_sec' }),
+    env: { ...env, __AGENT_RUNTIME: createLocalToolRuntime({ workspaceDir: ws, fetchImpl: async () => { throw new Error('no'); }, execEnabled: false }) },
+    store,
+    fetchImpl: async (url, init) => {
+      if (init?.body && String(init.body).includes('Companion Persona (Nova)')) sawPersona = true;
+      return new Response(JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: 'HELLO_NOVA' }, finish_reason: 'stop' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+  });
+  assert.equal(res.status, 200);
+  assert.ok(sawPersona, 'Expected persona system prompt to be injected into channel agent request');
+});
+
 console.log(`\n${passed}/${passed} provider config tests passed`);

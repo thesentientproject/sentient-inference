@@ -26,7 +26,8 @@ export function emptyState() {
       catalog: {},
       egress: {},
       search: {},
-      channels: {}
+      channels: {},
+      persona: {}
     },
     customProviders: {},
     catalog: {},
@@ -54,7 +55,8 @@ export function normalizeState(raw) {
       catalog: { ...(raw.overrides?.catalog || {}) },
       egress: { ...(raw.overrides?.egress || {}) },
       search: { ...(raw.overrides?.search || {}) },
-      channels: { ...(raw.overrides?.channels || {}) }
+      channels: { ...(raw.overrides?.channels || {}) },
+      persona: { ...(raw.overrides?.persona || {}) }
     },
     customProviders: { ...(raw.customProviders || {}) },
     catalog: { ...(raw.catalog || {}) },

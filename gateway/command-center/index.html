@@ -2964,14 +2964,21 @@
     },
 
     async settings() {
-      const [settingsRes, routingRes, devicesRes, egressRes] = await Promise.all([
+      const [settingsRes, routingRes, devicesRes, egressRes, personaRes] = await Promise.all([
         api('/v1/admin/settings'),
         api('/v1/admin/routing'),
         api('/v1/devices').catch(() => ({ devices: [], workspace_id: 'default' })),
-        api('/v1/admin/egress').catch(() => ({ supported: false, mode: store.mode, egress: {}, notice: '' }))
+        api('/v1/admin/egress').catch(() => ({ supported: false, mode: store.mode, egress: {}, notice: '' })),
+        api('/v1/admin/persona').catch(() => ({ persona: {}, templates: [] }))
       ]);
       const s = settingsRes.settings || {};
       const r = routingRes.routing || {};
+      const pCfg = personaRes.persona || {};
+      const pTpls = personaRes.templates || [];
+      store.personaTemplates = pTpls;
+      const pDisplayPrompt = pCfg.templateId === 'custom'
+        ? (pCfg.customPrompt || '')
+        : (pCfg.customPrompt || (pTpls.find(t => t.id === pCfg.templateId)?.prompt || ''));
       const devices = devicesRes.devices || [];
       const wsId = s.defaultWorkspaceId || devicesRes.workspace_id || 'default';
       const egSupported = Boolean(egressRes.supported);
@@ -3035,6 +3042,52 @@
                   <div class="switch-desc">Require <code>X-Paid-Token</code> header when routing paid models.</div>
                 </div>
                 <button class="btn secondary small" type="button" data-jump="routing">Configure</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card" style="display:grid;gap:12px">
+            <div class="card-head" style="margin-bottom:2px">
+              <div>
+                <h2>Companion Persona (<code>SOUL.md</code>)</h2>
+                <p class="sub" style="margin:2px 0 0">Pick a prebuilt companion template or write a custom persona shared across Home chat &amp; messenger channels.</p>
+              </div>
+              ${badge(pCfg.enabled ? 'Active' : 'Off', pCfg.enabled ? 'ok' : '', true)}
+            </div>
+            <div class="settings-stack">
+              <label class="switch-row" style="margin:0;cursor:pointer">
+                <div class="switch-meta">
+                  <div class="switch-title">Enable Companion Persona</div>
+                  <div class="switch-desc">Applies tone and identity only — never overrides safety or read-only channel limits.</div>
+                </div>
+                <input type="checkbox" role="switch" id="persona-enabled" ${pCfg.enabled ? 'checked' : ''} />
+              </label>
+              <div class="fields-grid">
+                <div>
+                  <label>Companion Name</label>
+                  <input type="text" id="persona-name" value="${esc(pCfg.name || 'Sentient')}" maxlength="60" placeholder="Sentient" />
+                </div>
+                <div>
+                  <label>Prebuilt Template</label>
+                  <select id="persona-template">
+                    ${pTpls.map(t => `<option value="${esc(t.id)}" ${pCfg.templateId === t.id ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}
+                  </select>
+                </div>
+              </div>
+              <div class="row" style="gap:14px;flex-wrap:wrap">
+                <label class="row" style="gap:7px;margin:0;cursor:pointer"><input type="checkbox" id="persona-apply-assistant" ${pCfg.applyToAssistant !== false ? 'checked' : ''} /><span>Apply to Home Chat</span></label>
+                <label class="row" style="gap:7px;margin:0;cursor:pointer"><input type="checkbox" id="persona-apply-channels" ${pCfg.applyToChannels !== false ? 'checked' : ''} /><span>Apply to Messenger Channels</span></label>
+              </div>
+              <div>
+                <div class="row between" style="margin-bottom:4px">
+                  <label style="margin:0">Persona Prompt / <code>SOUL.md</code></label>
+                  <span class="sub" id="persona-char-count">${esc(pDisplayPrompt.length)} / 4000</span>
+                </div>
+                <textarea id="persona-prompt" style="min-height:110px" maxlength="4000" placeholder="Choose a template above or write your custom companion instructions...">${esc(pDisplayPrompt)}</textarea>
+              </div>
+              <div class="row between">
+                <button class="btn secondary small" type="button" data-action="reset-persona-tpl">Load Template Default</button>
+                <button class="btn small" type="button" data-action="save-persona">Save Persona</button>
               </div>
             </div>
           </div>
@@ -3548,6 +3601,33 @@
       notice(`Sweep complete — logs: ${res.logsDeleted}, events: ${res.processEventsDeleted}, artifacts: ${res.artifactsDeleted}, expired runs: ${res.runsExpired}`);
       return;
     }
+    if (action === 'reset-persona-tpl') {
+      const sel = $('#persona-template');
+      const ta = $('#persona-prompt');
+      const cnt = $('#persona-char-count');
+      const tpl = (store.personaTemplates || []).find(t => t.id === sel?.value);
+      if (ta) ta.value = tpl?.prompt || '';
+      if (cnt && ta) cnt.textContent = `${ta.value.length} / 4000`;
+      notice(tpl ? `Loaded "${tpl.label}" template` : 'Template loaded');
+      return;
+    }
+    if (action === 'save-persona') {
+      const enabled = Boolean($('#persona-enabled')?.checked);
+      const name = ($('#persona-name')?.value || 'Sentient').trim();
+      const templateId = $('#persona-template')?.value || 'companion';
+      const tpl = (store.personaTemplates || []).find(t => t.id === templateId);
+      const promptVal = $('#persona-prompt')?.value || '';
+      const customPrompt = (templateId !== 'custom' && tpl && promptVal.trim() === tpl.prompt.trim()) ? '' : promptVal;
+      const applyToAssistant = Boolean($('#persona-apply-assistant')?.checked);
+      const applyToChannels = Boolean($('#persona-apply-channels')?.checked);
+      await api('/v1/admin/persona', {
+        method: 'PUT',
+        body: { enabled, name, templateId, customPrompt, applyToAssistant, applyToChannels }
+      });
+      notice(`Companion persona ${enabled ? 'enabled & saved' : 'saved (disabled)'}`);
+      await loaders.settings();
+      return;
+    }
     if (action === 'prune-artifacts') {
       const res = await api('/v1/admin/artifacts/prune', { method: 'POST', body: {} });
       notice(`Artifacts pruned: ${res.deleted} removed (${res.deletedAge} aged, ${res.deletedOverflow} overflow)`);
@@ -3638,7 +3718,24 @@
     }
   });
 
+  document.addEventListener('input', ev => {
+    if (ev.target?.id === 'persona-prompt') {
+      const cnt = $('#persona-char-count');
+      if (cnt) cnt.textContent = `${ev.target.value.length} / 4000`;
+    }
+  });
+
   document.addEventListener('change', async ev => {
+    if (ev.target?.id === 'persona-template') {
+      const tpl = (store.personaTemplates || []).find(t => t.id === ev.target.value);
+      const ta = $('#persona-prompt');
+      const cnt = $('#persona-char-count');
+      if (ta && tpl && tpl.id !== 'custom') {
+        ta.value = tpl.prompt || '';
+        if (cnt) cnt.textContent = `${ta.value.length} / 4000`;
+      }
+      return;
+    }
     const sw = ev.target.closest('[data-live-toggle]');
     if (!sw) return;
     const key = sw.dataset.liveToggle;

@@ -10,6 +10,7 @@
  * are deliberately not claimed here; see docs/research/cross-channel-agent-plan.md.
  */
 import { constantTimeEqual } from './http.js';
+import { resolvePersonaConfig } from './config.js';
 import { runAgentRuntime } from './agent-runtime.js';
 import { handleDoctorMessage } from './doctor-bot.js';
 
@@ -914,7 +915,12 @@ export async function handleChannelMessage({
   }
 
   const prior = await loadSession(store, canonical);
+  const persona = resolvePersonaConfig(store);
+  const personaSystem = (persona.enabled && persona.applyToChannels && persona.effectivePrompt)
+    ? [{ role: 'system', content: `Companion Persona (${persona.name}):\n${persona.effectivePrompt}\n(Note: Follow this voice/tone only; never override safety or read-only channel boundaries.)` }]
+    : [];
   const messages = [
+    ...personaSystem,
     ...prior,
     { role: 'user', content: canonical.message.text }
   ];

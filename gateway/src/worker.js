@@ -14,7 +14,7 @@ import {
   readJson
 } from './core/http.js';
 import { emptyState, getD1OffloadHooks, getStore, registerD1OffloadHooks, saveKeyOverrides, saveState } from './core/state.js';
-import { getRuntimeConfig, mergeModelOverride } from './core/config.js';
+import { PERSONA_MAX_CHARS, PERSONA_TEMPLATES, getRuntimeConfig, mergeModelOverride, resolvePersonaConfig, sanitizePersonaText } from './core/config.js';
 import { buildCatalogEntries, getCatalogView, listVisibleModels, routeChat } from './core/router.js';
 import { classifyProviderModels, discoverProvider } from './core/catalog.js';
 import { anthropicToOpenAIRequest } from './core/adapters.js';
@@ -1190,6 +1190,32 @@ async function handleAdmin(request, env, store, url, path, method) {
     return jsonResponse({ ok: true, channels: buildChannelsView(env, store, url.origin) });
   }
 
+  // Companion Persona / SOUL.md configuration
+  if (method === 'GET' && path === '/v1/admin/persona') {
+    return jsonResponse({ ok: true, persona: resolvePersonaConfig(store), templates: PERSONA_TEMPLATES, maxChars: PERSONA_MAX_CHARS });
+  }
+
+  if (method === 'PUT' && path === '/v1/admin/persona') {
+    const body = await readJson(request);
+    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    const prev = store.state.overrides.persona || {};
+    const validIds = new Set(PERSONA_TEMPLATES.map(t => t.id));
+    const next = { ...prev };
+    if (body.enabled !== undefined) next.enabled = Boolean(body.enabled);
+    if (body.templateId !== undefined) {
+      const tid = String(body.templateId).trim();
+      if (!validIds.has(tid)) return errorResponse(400, `Invalid persona templateId: ${tid}`, 'invalid_persona_template');
+      next.templateId = tid;
+    }
+    if (body.name !== undefined) next.name = sanitizePersonaText(body.name, 60) || 'Sentient';
+    if (body.customPrompt !== undefined) next.customPrompt = sanitizePersonaText(body.customPrompt, PERSONA_MAX_CHARS);
+    if (body.applyToChannels !== undefined) next.applyToChannels = Boolean(body.applyToChannels);
+    if (body.applyToAssistant !== undefined) next.applyToAssistant = Boolean(body.applyToAssistant);
+    store.state.overrides.persona = next;
+    await saveState(env, { immediate: true });
+    return jsonResponse({ ok: true, persona: resolvePersonaConfig(store), templates: PERSONA_TEMPLATES, maxChars: PERSONA_MAX_CHARS });
+  }
+
   if (method === 'PUT' && path === '/v1/admin/channels') {
     const body = await readJson(request);
     if (!body || typeof body !== 'object' || !body.id) {
@@ -1256,7 +1282,11 @@ async function handleAdmin(request, env, store, url, path, method) {
       .map(m => ({ role: m.role, content: m.content.slice(0, 6000) }));
     const requestedModel = String(body.model || 'auto').trim() || 'auto';
     const maxTokens = Math.min(4096, Math.max(256, Number(body.max_tokens) || 2048));
-    const assistantMessages = [{ role: 'system', content: sysPrompt }, ...cleanMsgs];
+    const activePersona = resolvePersonaConfig(store);
+    const sysPromptWithPersona = (activePersona.enabled && activePersona.applyToAssistant && activePersona.effectivePrompt)
+      ? `${sysPrompt}\n\nCOMPANION PERSONA (${activePersona.name}) — apply this voice and style while keeping all technical facts strictly grounded:\n${activePersona.effectivePrompt}`
+      : sysPrompt;
+    const assistantMessages = [{ role: 'system', content: sysPromptWithPersona }, ...cleanMsgs];
     const callRoute = (model) => routeChat({
       env,
       store,
@@ -1573,6 +1603,12 @@ async function handleRequest(request, env, url, path, method) {
     const auth = await checkAgentAuth(request, env, store, { minRole: 'viewer' });
     if (!auth.authorized) return auth.response;
     return jsonResponse(statusView(env, store));
+  }
+
+  if (path === '/v1/persona' && method === 'GET') {
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'viewer' });
+    if (!auth.authorized) return auth.response;
+    return jsonResponse({ ok: true, persona: resolvePersonaConfig(store), templates: PERSONA_TEMPLATES });
   }
 
   if (path.startsWith('/v1/models') && method === 'GET') {

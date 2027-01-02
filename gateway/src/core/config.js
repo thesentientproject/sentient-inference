@@ -280,3 +280,82 @@ export function mergeModelOverride(store, providerId, modelId, patch) {
   store.state.catalog[providerId][modelId] = { ...current, ...patch, id: modelId };
   return store.state.catalog[providerId][modelId];
 }
+
+export const PERSONA_MAX_CHARS = 4000;
+
+export const PERSONA_TEMPLATES = [
+  {
+    id: 'neutral',
+    label: 'Neutral (Default)',
+    description: 'No extra personality prompt; standard model tone.',
+    prompt: ''
+  },
+  {
+    id: 'companion',
+    label: 'Sentient Companion',
+    description: 'Warm, calm, honest everyday companion without fluff.',
+    prompt: 'You are a calm, attentive, trustworthy AI companion. Speak naturally and clearly in plain language. Be warm without sycophancy or excessive filler, state uncertainty honestly, and prioritize being genuinely helpful over sounding impressive.'
+  },
+  {
+    id: 'direct',
+    label: 'Direct Operator',
+    description: 'Fewest words possible. No preamble, recap, or sign-off.',
+    prompt: 'Voice: answer in the fewest words that still completely answer the question. No preamble, no recap, no sign-off. Lead with the answer or action.'
+  },
+  {
+    id: 'coding',
+    label: 'Coding Partner',
+    description: 'Senior pragmatic engineer: exact paths, minimal diffs, edge cases.',
+    prompt: 'You are a pragmatic senior software engineer pairing with the user. Cite exact file paths, flags, and commands. Prefer minimal drop-in fixes, call out edge cases and risks concisely, and avoid hand-waving.'
+  },
+  {
+    id: 'mentor',
+    label: 'Research & Study Mentor',
+    description: 'Step-by-step plain-language reasoning for deep learning.',
+    prompt: 'Voice: explain the reasoning one step at a time in clear plain language, then summarize the answer. Assume a smart non-expert. Highlight assumptions, tradeoffs, and what to verify next.'
+  },
+  {
+    id: 'strict',
+    label: 'Critical Reviewer',
+    description: 'Blunt, thorough reviewer focused on flaws, gaps, and risks.',
+    prompt: 'You are a blunt, rigorous reviewer. Surface concrete bugs, security flaws, weak assumptions, and missing evidence first. Do not sugarcoat issues; give concise actionable fixes for every flaw.'
+  },
+  {
+    id: 'custom',
+    label: 'Custom SOUL.md',
+    description: 'Write your own persona, tone, and boundaries.',
+    prompt: ''
+  }
+];
+
+export function sanitizePersonaText(raw, maxChars = PERSONA_MAX_CHARS) {
+  return String(raw ?? '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, '')
+    .trim()
+    .slice(0, maxChars);
+}
+
+export function resolvePersonaConfig(store) {
+  const ov = store?.state?.overrides?.persona || {};
+  const enabled = Boolean(ov.enabled);
+  const validIds = new Set(PERSONA_TEMPLATES.map(t => t.id));
+  const templateId = validIds.has(ov.templateId) ? ov.templateId : 'companion';
+  const tpl = PERSONA_TEMPLATES.find(t => t.id === templateId) || PERSONA_TEMPLATES[0];
+  const name = sanitizePersonaText(ov.name || 'Sentient', 60) || 'Sentient';
+  const customPrompt = sanitizePersonaText(ov.customPrompt || '', PERSONA_MAX_CHARS);
+  const applyToChannels = ov.applyToChannels === undefined ? true : Boolean(ov.applyToChannels);
+  const applyToAssistant = ov.applyToAssistant === undefined ? true : Boolean(ov.applyToAssistant);
+  const effectivePrompt = (!enabled || templateId === 'neutral')
+    ? ''
+    : (templateId === 'custom' ? customPrompt : (customPrompt || tpl.prompt));
+  return {
+    enabled,
+    templateId,
+    name,
+    customPrompt,
+    applyToChannels,
+    applyToAssistant,
+    effectivePrompt
+  };
+}
