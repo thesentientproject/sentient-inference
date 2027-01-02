@@ -210,6 +210,36 @@ function pickBestModel(entries, tier) {
   return rankModelEntries(entries, tier)[0] || null;
 }
 
+const SHORT_PROVIDER_TAGS = {
+  groq: 'Groq',
+  gemini: 'Gemini',
+  openrouter: 'OpenRouter',
+  nvidia: 'Nvidia',
+  mistral: 'Mistral',
+  cloudflare: 'CF',
+  kilo: 'Kilo',
+  opencode: 'OpenCode',
+  cohere: 'Cohere',
+  pollinations_text: 'Pollinations',
+  sambanova: 'SambaNova',
+  together: 'Together',
+  hyperbolic: 'Hyperbolic',
+  huggingface: 'HF',
+  cerebras: 'Cerebras',
+  siliconflow: 'SiliconFlow',
+  anthropic: 'Anthropic',
+  ollama: 'Ollama',
+  github: 'GitHub',
+  freemodel: 'FreeModel',
+  xkiro: 'Xkiro'
+};
+
+function shortProviderTag(providerId, providerLabel) {
+  if (SHORT_PROVIDER_TAGS[providerId]) return SHORT_PROVIDER_TAGS[providerId];
+  const cleaned = String(providerLabel || providerId || '').replace(/\s*\([^)]*\)\s*/g, '').trim();
+  return cleaned || String(providerId || '');
+}
+
 export function listVisibleModels(env, store, { tier = null, qualify = null } = {}) {
   const { entries, config } = buildCatalogEntries(env, store);
   const shouldQualify = qualify !== null ? Boolean(qualify) : Boolean(config.routing?.qualifyModelIds);
@@ -218,13 +248,16 @@ export function listVisibleModels(env, store, { tier = null, qualify = null } = 
     if (!entry.visible) continue;
     if (tier && entry.tier !== tier) continue;
     const outId = shouldQualify ? `${entry.providerId}/${entry.model.id}` : entry.model.id;
-    const displayLabel = entry.providerLabel || entry.providerId;
+    const tag = shortProviderTag(entry.providerId, entry.providerLabel);
+    const shortModel = entry.model.id.startsWith(`${entry.providerId}/`)
+      ? entry.model.id.slice(entry.providerId.length + 1)
+      : entry.model.id;
     const existing = byId.get(outId);
     const winner = !existing || (existing.tier === 'paid' && entry.tier === 'free');
     if (winner) {
       byId.set(outId, {
         id: outId,
-        name: `[${displayLabel}] ${entry.model.id}`,
+        name: `[${tag}] ${shortModel}`,
         object: 'model',
         created: 0,
         owned_by: entry.providerId,
