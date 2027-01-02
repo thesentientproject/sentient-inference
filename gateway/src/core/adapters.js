@@ -743,7 +743,7 @@ function sanitizeOpenAIRequestPayload(body, modelId, stream) {
   // Reasoning-heavy models (e.g. Nemotron 3.5, DeepSeek R1, QwQ) spend 100+ tokens on
   // hidden reasoning before emitting content; enforce a 512-token floor when a caller
   // sends a tight cap so they don't return empty content:null with finish_reason:"length".
-  const isReasoningModel = /(?:nemotron-3\.5|qwen3\.8|deepseek-r1|\bqwq\b|\bo[134](?:-|\b)|reasoning|thinking)/i.test(String(modelId || ''));
+  const isReasoningModel = /(?:nemotron-3\.5|qwen3\.8|flint-v1\.1|deepseek-r1|\bqwq\b|\bo[134](?:-|\b)|reasoning|thinking)/i.test(String(modelId || ''));
   if (isReasoningModel) {
     if (typeof payload.max_tokens === 'number' && payload.max_tokens > 0 && payload.max_tokens < 512) {
       payload.max_tokens = 512;
