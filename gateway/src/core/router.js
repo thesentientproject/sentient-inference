@@ -78,8 +78,12 @@ export function buildCatalogEntries(env, store, { now = Date.now(), config = nul
 // Deprioritize reasoning-only models, unpredictable free meta-routers, and non-chat endpoints
 // when selecting the default `auto` model so low max_tokens calls return real text instead of empty reasoning.
 const SPECIALIZED_OR_REASONING_RE = /nemotron|deepseek-r1|\br1\b|thinking|reasoning|gpt-oss|openrouter\/free|kilo-auto\/free|embed|tts|whisper|guard|moderation|audio|image|flux|sdxl|transcribe|rerank/i;
-// Small-context / non-tool models (e.g. 4K allam-2-7b) break coding agents like OpenCode when tools or long prompts are sent.
-const LIMITED_FOR_TOOLS_RE = /\ballam-2-7b\b/i;
+// Small-context / Arabic-first / non-tool models (e.g. 4K allam-2-7b) are deprioritized in `auto`
+// so plain chats get English replies and coding agents get large tool-capable models.
+const LIMITED_FOR_AUTO_RE = /\ballam-2-7b\b/i;
+// Providers whose free tier is strictly IP rate-limited and client-restricted should not be
+// auto-selected ahead of direct API providers just because they have more stacked keys.
+const AUTO_DEPRIORITIZED_PROVIDERS = new Set(['opencode']);
 
 function estimateRequestTokens(body = {}) {
   let chars = 0;
@@ -95,14 +99,18 @@ function estimateRequestTokens(body = {}) {
   return Math.ceil(chars / 4);
 }
 
-function rankModelEntries(entries, tier, { hasTools = false, estimatedTokens = 0 } = {}) {
+function rankModelEntries(entries, tier, { hasTools = false, estimatedTokens = 0, explicitProviderOrder = [] } = {}) {
   const visible = entries.filter(e => e.visible && (!tier || e.tier === tier));
+  const explicitSet = new Set((explicitProviderOrder || []).map(p => String(p).trim().toLowerCase()));
   return [...visible].sort((a, b) => {
+    const aDepriorProv = AUTO_DEPRIORITIZED_PROVIDERS.has(a.providerId) && !explicitSet.has(a.providerId) ? 1 : 0;
+    const bDepriorProv = AUTO_DEPRIORITIZED_PROVIDERS.has(b.providerId) && !explicitSet.has(b.providerId) ? 1 : 0;
+    if (aDepriorProv !== bDepriorProv) return aDepriorProv - bDepriorProv;
     const aTooSmall = Number(a.model.context || 0) > 0 && estimatedTokens > Number(a.model.context) * 0.9 ? 1 : 0;
     const bTooSmall = Number(b.model.context || 0) > 0 && estimatedTokens > Number(b.model.context) * 0.9 ? 1 : 0;
     if (aTooSmall !== bTooSmall) return aTooSmall - bTooSmall;
-    const aLimited = (hasTools || estimatedTokens > 3000) && LIMITED_FOR_TOOLS_RE.test(a.model.id) ? 1 : 0;
-    const bLimited = (hasTools || estimatedTokens > 3000) && LIMITED_FOR_TOOLS_RE.test(b.model.id) ? 1 : 0;
+    const aLimited = LIMITED_FOR_AUTO_RE.test(a.model.id) ? 1 : 0;
+    const bLimited = LIMITED_FOR_AUTO_RE.test(b.model.id) ? 1 : 0;
     if (aLimited !== bLimited) return aLimited - bLimited;
     const aSpec = SPECIALIZED_OR_REASONING_RE.test(a.model.id) ? 1 : 0;
     const bSpec = SPECIALIZED_OR_REASONING_RE.test(b.model.id) ? 1 : 0;
@@ -543,7 +551,8 @@ export async function routeChat({
   const tierPin = body?.tier === 'free' || body?.tier === 'paid' ? body.tier : null;
   const reqHints = {
     hasTools: Array.isArray(body?.tools) && body.tools.length > 0,
-    estimatedTokens: estimateRequestTokens(body)
+    estimatedTokens: estimateRequestTokens(body),
+    explicitProviderOrder: config.routing?.providerOrder || []
   };
   const resolved = resolveRequestedModel(requestedModel, config, entries, tierPin, reqHints);
   if (resolved.error) return resolved.error;

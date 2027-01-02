@@ -241,4 +241,42 @@ await test('auto mode deprioritizes 4K allam-2-7b for tools and fails over on em
   assert.equal(sCalled.length, 2);
 });
 
+await test('auto mode never jumps to opencode ahead of direct providers despite more stacked keys', async () => {
+  const mkStore = () => ({ state: emptyState(), keyOverrides: {} });
+  const env = {
+    OPENCODE_KEYS: 'oc1,oc2,oc3,oc4,oc5,oc6,oc7,oc8',
+    GROQ_KEYS: 'gsk_1',
+    ENABLE_PAID: '0'
+  };
+  const seenUrls = [];
+  const res = await routeChat({
+    env,
+    store: mkStore(),
+    body: { model: 'auto', messages: [{ role: 'user', content: 'hi' }] },
+    fetchImpl: async (url, init) => {
+      const u = String(url);
+      const p = JSON.parse(init.body);
+      seenUrls.push({ url: u, model: p.model });
+      return new Response(JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: 'HI_EN' }, finish_reason: 'stop' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+  });
+  assert.equal(res.status, 200);
+  assert.ok(seenUrls[0].url.includes('api.groq.com'), `Expected groq before opencode, got ${seenUrls[0].url}`);
+  assert.notEqual(seenUrls[0].model, 'allam-2-7b', `Expected non-allam model on plain auto chat, got ${seenUrls[0].model}`);
+
+  // Explicit opencode selection still works directly
+  const seenExp = [];
+  const resExp = await routeChat({
+    env,
+    store: mkStore(),
+    body: { model: 'opencode/big-pickle', messages: [{ role: 'user', content: 'hi' }] },
+    fetchImpl: async (url) => {
+      seenExp.push(String(url));
+      return new Response(JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: 'OC_OK' }, finish_reason: 'stop' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+  });
+  assert.equal(resExp.status, 200);
+  assert.ok(seenExp[0].includes('opencode.ai'));
+});
+
 console.log(`\n${passed}/${passed} provider config tests passed`);
