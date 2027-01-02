@@ -5,6 +5,7 @@
  */
 import {
   applyHeaders,
+  collectRuntimeSecrets,
   constantTimeEqual,
   corsHeaders,
   errorResponse,
@@ -21,6 +22,18 @@ import { anthropicToOpenAIRequest } from './core/adapters.js';
 import { AGENT_TOOL_NAMES } from './core/agent-tools.js';
 import { agentSse, runAgentLoop } from './core/agent.js';
 import { approveAgentRun, cancelAgentRun, getAgentRunEvents, getAgentRunStatus, runAgentRuntime } from './core/agent-runtime.js';
+import {
+  deleteCronJob,
+  deleteMemory,
+  listCronJobs,
+  listMemories,
+  resolveAgentLimits,
+  runCronJobById,
+  runDueCronJobs,
+  saveMemory,
+  searchMemories,
+  upsertCronJob
+} from './core/agent-harness.js';
 import {
   claimDevicePairing,
   initDevicePairing,
@@ -1221,6 +1234,98 @@ async function handleAdmin(request, env, store, url, path, method) {
     return jsonResponse({ ok: true, context: resolveContextConfig(store) });
   }
 
+  // Persistent agent memories (workspace-scoped, secret-redacted)
+  if (method === 'GET' && path === '/v1/admin/memories') {
+    const ws = url.searchParams.get('workspace') || 'default';
+    const q = (url.searchParams.get('q') || '').trim();
+    const limit = Number(url.searchParams.get('limit')) || 50;
+    const memories = q
+      ? await searchMemories(env, store, ws, q, { limit })
+      : await listMemories(env, store, ws, { limit });
+    return jsonResponse({ ok: true, workspace: ws, count: memories.length, memories });
+  }
+
+  if (method === 'POST' && path === '/v1/admin/memories') {
+    const body = await readJson(request);
+    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    const ws = String(body.workspace || body.workspaceId || 'default');
+    try {
+      const saved = await saveMemory(env, store, ws, {
+        text: body.text,
+        tags: body.tags,
+        source: 'admin'
+      }, collectRuntimeSecrets(env, store));
+      return jsonResponse({ ok: true, ...saved }, saved.deduplicated ? 200 : 201);
+    } catch (err) {
+      return errorResponse(400, err?.message || 'Failed to save memory', 'invalid_memory');
+    }
+  }
+
+  const memDeleteMatch = /^\/v1\/admin\/memories\/([^/]+)$/.exec(path);
+  if (method === 'DELETE' && memDeleteMatch) {
+    const ws = url.searchParams.get('workspace') || 'default';
+    const id = decodeURIComponent(memDeleteMatch[1]);
+    const deleted = await deleteMemory(env, store, ws, id);
+    if (!deleted) return errorResponse(404, `Memory not found: ${id}`, 'memory_not_found');
+    return jsonResponse({ ok: true, deleted: true, id, workspace: ws });
+  }
+
+  // Agent harness limits inspection (cloud vs LOCAL_MODE=1)
+  if (method === 'GET' && path === '/v1/admin/agent/limits') {
+    return jsonResponse({ ok: true, limits: resolveAgentLimits(env, {}) });
+  }
+
+  // Cron / scheduled agent jobs
+  if (method === 'GET' && path === '/v1/admin/cron') {
+    const jobs = await listCronJobs(env, store);
+    return jsonResponse({ ok: true, count: jobs.length, jobs });
+  }
+
+  if (method === 'POST' && path === '/v1/admin/cron') {
+    const body = await readJson(request);
+    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    try {
+      const job = await upsertCronJob(env, store, body, Date.now());
+      return jsonResponse({ ok: true, job }, 201);
+    } catch (err) {
+      return errorResponse(400, err?.message || 'Invalid cron job', 'invalid_cron_job');
+    }
+  }
+
+  const cronDeleteMatch = /^\/v1\/admin\/cron\/([^/]+)$/.exec(path);
+  if (method === 'DELETE' && cronDeleteMatch) {
+    const id = decodeURIComponent(cronDeleteMatch[1]);
+    const deleted = await deleteCronJob(env, store, id);
+    if (!deleted) return errorResponse(404, `Cron job not found: ${id}`, 'cron_not_found');
+    return jsonResponse({ ok: true, deleted: true, id });
+  }
+
+  const cronRunMatch = /^\/v1\/admin\/cron\/([^/]+)\/run$/.exec(path);
+  if (method === 'POST' && cronRunMatch) {
+    const id = decodeURIComponent(cronRunMatch[1]);
+    const res = await runCronJobById(env, store, id, {
+      nowMs: Date.now(),
+      runtimeSecrets: collectRuntimeSecrets(env, store),
+      runner: async (job) => {
+        const out = await runAgentRuntime({
+          env,
+          store,
+          body: { model: job.model || 'auto', messages: [{ role: 'user', content: job.prompt }] },
+          clientFormat: 'openai',
+          fetchImpl: fetch,
+          readOnly: job.readOnly !== false,
+          workspaceId: job.workspaceId || 'default',
+          isAdminCaller: false
+        });
+        if (!out.ok) return { ok: false, error: `HTTP ${out.status}` };
+        const data = await out.json().catch(() => null);
+        return { ok: true, summary: String(data?.choices?.[0]?.message?.content || '').slice(0, 600) };
+      }
+    });
+    if (res.notFound) return errorResponse(404, res.error, 'cron_not_found');
+    return jsonResponse(res, res.ok ? 200 : 502);
+  }
+
   if (method === 'PUT' && path === '/v1/admin/context') {
     const body = await readJson(request);
     if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
@@ -2179,6 +2284,37 @@ async function handleRequest(request, env, url, path, method) {
     }, 200, { 'X-Sentient-Agent': 'true' });
   }
 
+  // Bounded read-only subagent endpoint (depth 1)
+  if (method === 'POST' && path === '/v1/agent/subagent') {
+    const auth = await checkAgentAuth(request, env, store, { minRole: 'agent_restricted' });
+    if (!auth.authorized) return auth.response;
+    const body = await readJson(request);
+    if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
+    const task = String(body.task || '').trim();
+    const messages = Array.isArray(body.messages) && body.messages.length
+      ? body.messages
+      : (task ? [{ role: 'user', content: task }] : []);
+    if (!messages.length) return errorResponse(400, 'task or messages is required', 'missing_task');
+    return runAgentRuntime({
+      env,
+      store,
+      body: {
+        model: body.model || 'auto',
+        messages,
+        max_steps: body.max_steps,
+        memory: body.memory === true
+      },
+      clientFormat: 'openai',
+      fetchImpl: fetch,
+      now: Date.now(),
+      workspaceId: auth.workspaceId,
+      readOnly: true,
+      isAdminCaller: false,
+      signal: request.signal,
+      depth: 1
+    });
+  }
+
   if (method === 'GET' && path === '/v1/update/check') {
     const query = new URL(request.url).searchParams;
     const repo = String(env.UPDATE_REPO || '');
@@ -2238,13 +2374,39 @@ export default {
     }
   },
   async scheduled(_event, env, ctx) {
-    const task = runRetentionSweep(env, {
-      retentionDays: Number(env?.RETENTION_DAYS) || 30,
-      artifactRetentionDays: Number(env?.ARTIFACT_RETENTION_DAYS) || 7,
-      maxArtifactsPerWorkspace: Number(env?.MAX_ARTIFACTS_PER_WORKSPACE) || 500
-    }).catch(err => {
-      console.error('[worker] scheduled retention sweep failed:', err?.message || String(err));
-    });
+    const task = (async () => {
+      await runRetentionSweep(env, {
+        retentionDays: Number(env?.RETENTION_DAYS) || 30,
+        artifactRetentionDays: Number(env?.ARTIFACT_RETENTION_DAYS) || 7,
+        maxArtifactsPerWorkspace: Number(env?.MAX_ARTIFACTS_PER_WORKSPACE) || 500
+      }).catch(err => {
+        console.error('[worker] scheduled retention sweep failed:', err?.message || String(err));
+      });
+      try {
+        const store = await getStore(env);
+        await runDueCronJobs(env, store, {
+          nowMs: Date.now(),
+          runtimeSecrets: collectRuntimeSecrets(env, store),
+          runner: async (job) => {
+            const out = await runAgentRuntime({
+              env,
+              store,
+              body: { model: job.model || 'auto', messages: [{ role: 'user', content: job.prompt }] },
+              clientFormat: 'openai',
+              fetchImpl: fetch,
+              readOnly: job.readOnly !== false,
+              workspaceId: job.workspaceId || 'default',
+              isAdminCaller: false
+            });
+            if (!out.ok) return { ok: false, error: `HTTP ${out.status}` };
+            const data = await out.json().catch(() => null);
+            return { ok: true, summary: String(data?.choices?.[0]?.message?.content || '').slice(0, 600) };
+          }
+        });
+      } catch (err) {
+        console.error('[worker] scheduled cron tick failed:', err?.message || String(err));
+      }
+    })();
     if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(task);
     else await task;
   }

@@ -124,6 +124,7 @@ async function main() {
     'core/agent-tools.js',
     'core/websearch.js',
     'core/agent.js',
+    'core/agent-harness.js',
     'core/agent-runtime.js',
     'skills.js',
     'core/channels.js',

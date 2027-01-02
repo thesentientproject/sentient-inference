@@ -37,6 +37,7 @@ const MODULES = [
   'core/websearch.js',
   'skills.js',
   'core/agent.js',
+  'core/agent-harness.js',
   'core/agent-runtime.js',
   'core/channels.js',
   'core/update-check.js',

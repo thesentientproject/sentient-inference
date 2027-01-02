@@ -209,6 +209,74 @@ export const AGENT_TOOL_DEFINITIONS = [
         required: ['command']
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'memory_search',
+      description: 'Search persistent workspace memories saved across previous sessions.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          query: { type: 'string', description: 'Keywords or phrase to recall' },
+          limit: { type: 'integer', description: 'Max memories to return (1-20), default 5', minimum: 1, maximum: 20 }
+        },
+        required: ['query']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'memory_save',
+      description: 'Save a durable fact or user preference to persistent workspace memory (secrets are automatically redacted).',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          text: { type: 'string', description: 'Concise factual memory (max 1500 chars)' },
+          tags: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Optional short tags for recall'
+          }
+        },
+        required: ['text']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'memory_delete',
+      description: 'Delete a persistent workspace memory entry by id.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          id: { type: 'string', description: 'Memory id returned by memory_search or memory_save' }
+        },
+        required: ['id']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'spawn_subagent',
+      description: 'Delegate a focused, read-only subtask to a bounded child agent (max depth 1) and receive its concise answer.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          task: { type: 'string', description: 'Clear scoped task description for the subagent' },
+          model: { type: 'string', description: 'Optional model override (defaults to parent model or auto)' },
+          max_steps: { type: 'integer', description: 'Max steps for subagent (capped at 3 on cloud, 8 on local)', minimum: 1, maximum: 8 }
+        },
+        required: ['task']
+      }
+    }
   }
 ];
 
@@ -221,7 +289,9 @@ export const READ_ONLY_AGENT_TOOL_NAMES = new Set([
   'web_fetch',
   'file_read',
   'file_list',
-  'store_get'
+  'store_get',
+  'memory_search',
+  'spawn_subagent'
 ]);
 
 export const MUTATING_AGENT_TOOL_NAMES = new Set([
@@ -231,7 +301,9 @@ export const MUTATING_AGENT_TOOL_NAMES = new Set([
   'file_delete',
   'store_put',
   'store_delete',
-  'exec'
+  'exec',
+  'memory_save',
+  'memory_delete'
 ]);
 
 export const TOOL_RISK_LEVELS = {
@@ -240,13 +312,17 @@ export const TOOL_RISK_LEVELS = {
   file_read: 'read',
   file_list: 'read',
   store_get: 'read',
+  memory_search: 'read',
+  spawn_subagent: 'read',
   file_write: 'reversible',
   file_edit: 'reversible',
   file_move: 'reversible',
   store_put: 'reversible',
+  memory_save: 'reversible',
   file_delete: 'consequential',
   store_delete: 'consequential',
-  exec: 'consequential'
+  exec: 'consequential',
+  memory_delete: 'consequential'
 };
 
 export function filterReadOnlyAgentTools(definitions = AGENT_TOOL_DEFINITIONS) {
@@ -989,6 +1065,11 @@ export async function runToolCall(runtime, name, args, options = {}) {
         if (!result.ok) return { ok: false, error: result.error || String(result.output || 'command failed') };
         return { ok: true, output: truncateText(result.output || '', maxOutput) };
       }
+      case 'memory_search':
+      case 'memory_save':
+      case 'memory_delete':
+      case 'spawn_subagent':
+        return { ok: false, error: `Tool "${name}" requires the unified agent runtime (/v1/agent)` };
       default:
         return { ok: false, error: `Unknown tool: ${name}` };
     }
