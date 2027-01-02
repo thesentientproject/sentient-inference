@@ -1025,16 +1025,113 @@
   .msg-bubble li { margin: 3px 0; }
   .msg-bubble .md-table-wrap {
     margin: 10px 0;
-    overflow-x: auto;
-    max-width: 100%;
-    border-radius: 10px;
+    overflow: auto;
+    max-inline-size: 100%;
+    border-radius: 12px;
     border: 1px solid var(--border);
-    background: rgba(5, 9, 18, 0.55);
+    background: rgba(10, 15, 28, 0.72);
+    container-type: inline-size;
   }
-  .msg-bubble table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-  .msg-bubble th, .msg-bubble td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
-  .msg-bubble th { background: rgba(255, 255, 255, 0.04); color: var(--text-soft); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap; }
-  .msg-bubble tr:last-child td { border-bottom: 0; }
+  .msg-bubble table { inline-size: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
+  .msg-bubble thead { position: sticky; inset-block-start: 0; z-index: 1; }
+  .msg-bubble th, .msg-bubble td { padding: 9px 11px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+  .msg-bubble th { background: rgba(15, 23, 42, 0.94); color: var(--muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
+  .msg-bubble tbody tr:last-child td { border-bottom: 0; }
+  .msg-bubble tbody tr:hover td { background: rgba(255, 255, 255, 0.025); }
+  @container (width < 520px) {
+    .msg-bubble .md-table-wrap { border: 0; background: transparent; overflow: visible; }
+    .msg-bubble .md-table-wrap table,
+    .msg-bubble .md-table-wrap thead,
+    .msg-bubble .md-table-wrap tbody,
+    .msg-bubble .md-table-wrap tr,
+    .msg-bubble .md-table-wrap th,
+    .msg-bubble .md-table-wrap td { display: block; }
+    .msg-bubble .md-table-wrap thead { display: none; }
+    .msg-bubble .md-table-wrap tbody { display: grid; gap: 8px; }
+    .msg-bubble .md-table-wrap tbody tr {
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      background: rgba(13, 19, 34, 0.82);
+      padding: 10px 12px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+      gap: 8px 12px;
+    }
+    .msg-bubble .md-table-wrap tbody td {
+      padding: 0;
+      border-bottom: 0;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .msg-bubble .md-table-wrap tbody td:first-child {
+      grid-column: 1 / -1;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+      font-weight: 650;
+      color: var(--text);
+    }
+    .msg-bubble .md-table-wrap tbody td::before {
+      content: attr(data-label);
+      display: block;
+      font-size: 10.5px;
+      font-weight: 500;
+      color: var(--muted);
+      margin-bottom: 2px;
+      letter-spacing: 0.02em;
+    }
+    .msg-bubble .md-table-wrap tbody td:first-child::before {
+      display: inline;
+      margin-right: 6px;
+      margin-bottom: 0;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+  }
+  .msg-bubble .md-source-card {
+    margin: 10px 0;
+    padding: 11px 13px;
+    border-radius: 12px;
+    border: 1px solid var(--border-strong);
+    background: rgba(13, 19, 34, 0.78);
+    box-shadow: var(--specular);
+    container-type: inline-size;
+  }
+  .msg-bubble .md-source-card-head {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    margin-bottom: 8px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .msg-bubble .md-source-card-head strong {
+    color: var(--text);
+    font-weight: 650;
+    font-size: 13px;
+    letter-spacing: -0.01em;
+  }
+  .msg-bubble .md-source-card > .md-table-wrap { margin: 0; border: 0; background: transparent; }
+  .msg-bubble .md-source-card > ul { margin: 2px 0 0; padding-left: 16px; }
+  .msg-bubble .md-source-card > p { margin: 3px 0; font-size: 13px; }
+  .msg-bubble .md-summary-head {
+    margin: 14px 0 6px;
+    font-size: 13.5px;
+    font-weight: 680;
+    color: var(--text);
+    letter-spacing: -0.01em;
+  }
+  .msg-bubble .md-sources-foot {
+    margin: 12px 0 2px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .msg-bubble .md-sources-foot strong { color: var(--text-soft); font-weight: 600; }
   .msg-bubble a { color: #7dd3fc; text-decoration: underline; text-decoration-color: rgba(125, 211, 252, 0.35); text-underline-offset: 2px; }
   .msg-bubble a:hover { color: #bae6fd; text-decoration-color: #bae6fd; }
   .code-block {
@@ -1741,13 +1838,75 @@
       // Headings (# .. ######)
       const hMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed);
       if (hMatch) {
+        const headingText = hMatch[2].trim();
+        const srcCardMatch = /^Source[:\s]+(.+)$/i.exec(headingText);
+        if (srcCardMatch) {
+          const cardBody = [];
+          i += 1;
+          while (i < lines.length && !lines[i].trim()) i += 1;
+          // Attach immediately following GFM table or list or single key-value paragraph block
+          if (i < lines.length && lines[i].includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+            const headCells = parseTableRow(lines[i]);
+            i += 2;
+            const bodyRows = [];
+            while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+              bodyRows.push(parseTableRow(lines[i]));
+              i += 1;
+            }
+            const thead = `<thead><tr>${headCells.map(c => `<th scope="col">${renderInlineMd(c)}</th>`).join('')}</tr></thead>`;
+            const tbody = `<tbody>${bodyRows.map(row => `<tr>${headCells.map((hc, idx) => `<td data-label="${hc.replace(/\*\*/g, '')}">${renderInlineMd(row[idx] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody>`;
+            cardBody.push(`<div class="md-table-wrap" tabindex="0" role="region" aria-label="Source ${srcCardMatch[1].replace(/\*\*/g, '')}"><table>${thead}${tbody}</table></div>`);
+          } else if (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+            const items = [];
+            while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+              items.push(`<li>${renderInlineMd(lines[i].replace(/^\s*[-*•]\s+/, ''))}</li>`);
+              i += 1;
+            }
+            cardBody.push(`<ul>${items.join('')}</ul>`);
+          } else {
+            const kvLines = [];
+            while (
+              i < lines.length &&
+              lines[i].trim() &&
+              !/^(#{1,6})\s+/.test(lines[i].trim()) &&
+              !/^(?:---+|\*\*\*+|___+)$/.test(lines[i].trim()) &&
+              !/^\x00BLK\d+\x00$/.test(lines[i].trim())
+            ) {
+              kvLines.push(renderInlineMd(lines[i].trim()));
+              i += 1;
+            }
+            if (kvLines.length) cardBody.push(`<p>${kvLines.join('<br>')}</p>`);
+          }
+          if (cardBody.length) {
+            out.push(`<article class="md-source-card"><header class="md-source-card-head"><span>Source</span><strong>${renderInlineMd(srcCardMatch[1])}</strong></header>${cardBody.join('')}</article>`);
+            continue;
+          }
+        }
+        if (/^summary:?$/i.test(headingText.replace(/\*\*/g, ''))) {
+          out.push(`<h3 class="md-summary-head">Summary</h3>`);
+          i += 1;
+          continue;
+        }
         const level = Math.min(4, Math.max(2, hMatch[1].length + 1));
-        out.push(`<h${level}>${renderInlineMd(hMatch[2])}</h${level}>`);
+        out.push(`<h${level}>${renderInlineMd(headingText)}</h${level}>`);
         i += 1;
         continue;
       }
 
-      // GFM Table
+      // Standalone Summary: / Sources: labels matching OpenCode / Hermes format
+      if (/^\*{0,2}summary:?\*{0,2}$/i.test(trimmed)) {
+        out.push('<h3 class="md-summary-head">Summary</h3>');
+        i += 1;
+        continue;
+      }
+      const sourcesFootMatch = /^\*{0,2}sources:\*{0,2}\s+(.+)$/i.exec(trimmed);
+      if (sourcesFootMatch) {
+        out.push(`<footer class="md-sources-foot"><strong>Sources:</strong> ${renderInlineMd(sourcesFootMatch[1])}</footer>`);
+        i += 1;
+        continue;
+      }
+
+      // GFM Table (container-query responsive stacked cards on mobile)
       if (line.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
         const headCells = parseTableRow(line);
         i += 2;
@@ -1756,9 +1915,9 @@
           bodyRows.push(parseTableRow(lines[i]));
           i += 1;
         }
-        const thead = `<thead><tr>${headCells.map(c => `<th>${renderInlineMd(c)}</th>`).join('')}</tr></thead>`;
-        const tbody = `<tbody>${bodyRows.map(row => `<tr>${headCells.map((_, idx) => `<td>${renderInlineMd(row[idx] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody>`;
-        out.push(`<div class="md-table-wrap"><table>${thead}${tbody}</table></div>`);
+        const thead = `<thead><tr>${headCells.map(c => `<th scope="col">${renderInlineMd(c)}</th>`).join('')}</tr></thead>`;
+        const tbody = `<tbody>${bodyRows.map(row => `<tr>${headCells.map((hc, idx) => `<td data-label="${hc.replace(/\*\*/g, '')}">${renderInlineMd(row[idx] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody>`;
+        out.push(`<div class="md-table-wrap" tabindex="0" role="region" aria-label="Comparison table"><table>${thead}${tbody}</table></div>`);
         continue;
       }
 
@@ -3118,6 +3277,10 @@
                 <input type="checkbox" role="switch" id="ctx-strict" ${cCfg.strictGrounding !== false ? 'checked' : ''} />
               </label>
               <label class="switch-row" style="margin:0;cursor:pointer">
+                <div class="switch-meta"><div class="switch-title">Structured Agent Reply Format</div><div class="switch-desc">Use OpenClaw / OpenCode style: direct answer, tables/source cards, compact Summary bullets, and Sources footer.</div></div>
+                <input type="checkbox" role="switch" id="ctx-structured" ${cCfg.structuredReply !== false ? 'checked' : ''} />
+              </label>
+              <label class="switch-row" style="margin:0;cursor:pointer">
                 <div class="switch-meta"><div class="switch-title">Date/Time/Language in Home Chat</div><div class="switch-desc">Include live timestamp and language in Command Center assistant.</div></div>
                 <input type="checkbox" role="switch" id="ctx-assistant" ${cCfg.injectContextAssistant !== false ? 'checked' : ''} />
               </label>
@@ -3686,6 +3849,7 @@
           defaultTimezone: ($('#ctx-timezone')?.value || 'UTC').trim(),
           defaultLanguage: ($('#ctx-language')?.value || '').trim(),
           strictGrounding: Boolean($('#ctx-strict')?.checked),
+          structuredReply: Boolean($('#ctx-structured')?.checked),
           injectContextAssistant: Boolean($('#ctx-assistant')?.checked),
           autoSearchAssistant: Boolean($('#ctx-search-assistant')?.checked),
           injectContextChannels: Boolean($('#ctx-channels')?.checked),

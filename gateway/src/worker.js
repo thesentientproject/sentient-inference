@@ -1226,7 +1226,7 @@ async function handleAdmin(request, env, store, url, path, method) {
     if (!body || typeof body !== 'object') return errorResponse(400, 'Invalid JSON body', 'bad_request');
     const prev = store.state.overrides.context || {};
     const next = { ...prev };
-    for (const k of ['injectContextChat', 'injectContextChannels', 'injectContextAssistant', 'autoSearchChat', 'autoSearchAssistant', 'strictGrounding']) {
+    for (const k of ['injectContextChat', 'injectContextChannels', 'injectContextAssistant', 'autoSearchChat', 'autoSearchAssistant', 'strictGrounding', 'structuredReply']) {
       if (body[k] !== undefined) next[k] = Boolean(body[k]);
     }
     if (body.defaultTimezone !== undefined) {
@@ -1274,7 +1274,7 @@ async function handleAdmin(request, env, store, url, path, method) {
       '- NEVER invent UI buttons, keyboard shortcuts (no Cmd+L), drag-and-drop weights, "Failover Mode" dropdowns, unimplemented tabs, or wrong HTTP methods (there is NO POST /v1/admin/search).',
       '- NEVER use emojis or unrequested Kubernetes/Helm boilerplate. Use standard ASCII hyphens (-).',
       '- NEVER ask for, print, or invent raw API keys or secrets. Include Authorization: Bearer <GATEWAY_TOKEN> on every /v1/admin/* curl example.',
-      '- Keep answers concise, well-structured (short headings, crisp tables, numbered steps, copy-paste shell blocks), and complete.',
+      '- Keep answers direct and zero-fluff (OpenClaw/OpenCode agent style): lead with the answer, use crisp Markdown tables or short `### Source <domain>` sections for multi-source comparisons, numbered steps and copy-paste shell blocks for setup, and finish factual/multi-step replies with a compact `Summary:` (2-4 bullets) and a verified `Sources:` line when sources apply.',
       'EXACT UI TABS & REAL CONTROLS:',
       '1. Home: This ChatGPT-style assistant and quick-jump hub.',
       '2. Overview: Live provider, group, model, and key health metrics.',

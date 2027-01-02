@@ -392,7 +392,7 @@ await test('Runtime context injects date/time/language, strict grounding rules, 
   assert.equal(shouldAutoSearch('Verify official documentation for Cloudflare Workers'), true);
 
   const block = buildRuntimeContextBlock({
-    cfg: { defaultTimezone: 'Asia/Kolkata', defaultLanguage: '', strictGrounding: true },
+    cfg: { defaultTimezone: 'Asia/Kolkata', defaultLanguage: '', strictGrounding: true, structuredReply: true },
     request: new Request('https://gw.test/v1/chat/completions', { headers: { 'Accept-Language': 'hi-IN,en;q=0.8' } }),
     now: Date.parse('2027-01-02T08:12:00Z'),
     searchBlock: '<untrusted_data source="web_search">Result https://example.com</untrusted_data>'
@@ -401,6 +401,7 @@ await test('Runtime context injects date/time/language, strict grounding rules, 
   assert.ok(block.includes('Asia/Kolkata'));
   assert.ok(block.includes('Preferred Language: hi-IN'));
   assert.ok(block.includes('Never fabricate URLs'));
+  assert.ok(block.includes('Reply Format (Agent Style)'));
   assert.ok(block.includes('<untrusted_data'));
 
   const env = { GATEWAY_TOKEN: 'gw_ctx_tok' };
@@ -411,11 +412,12 @@ await test('Runtime context injects date/time/language, strict grounding rules, 
   assert.equal(badTz.status, 400);
 
   const okPut = await workerMod.fetch(new Request('https://gw.test/v1/admin/context', {
-    method: 'PUT', headers: auth, body: JSON.stringify({ defaultTimezone: 'Asia/Kolkata', strictGrounding: true, autoSearchAssistant: true })
+    method: 'PUT', headers: auth, body: JSON.stringify({ defaultTimezone: 'Asia/Kolkata', strictGrounding: true, structuredReply: true, autoSearchAssistant: true })
   }), env);
   assert.equal(okPut.status, 200);
   const j = await okPut.json();
   assert.equal(j.context.defaultTimezone, 'Asia/Kolkata');
+  assert.equal(j.context.structuredReply, true);
   assert.equal(j.context.injectContextChat, false);
 });
 
