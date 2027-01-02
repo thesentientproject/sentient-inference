@@ -59,7 +59,8 @@ export const PROVIDERS_SEED = [
           "enabled": true
         }
       ]
-    }
+    },
+    "statusNote": "allam-2-7b (4K, Arabic-first) does not support tool calling and is deprioritized in auto; use qwen/qwen3.8-27b, gpt-oss-120b, or gpt-oss-20b for agents."
   },
   {
     "id": "gemini",
@@ -111,7 +112,8 @@ export const PROVIDERS_SEED = [
           "enabled": true
         }
       ]
-    }
+    },
+    "statusNote": "gemini-3.6-flash timed out (>30s) with tool definitions during live audit; prefer gemini-3.5-flash-lite or gemini-3.8-flash for tool-using agents."
   },
   {
     "id": "openrouter",
@@ -491,25 +493,25 @@ export const PROVIDERS_SEED = [
     "catalog": {
       "models": [
         {
-          "id": "meta/muse-ember-1.1:free",
-          "tier": "free",
-          "classification": {
-            "source": "tag",
-            "evidence": "seed"
-          },
-          "enabled": true
-        },
-        {
-          "id": "google/gemma-4-31b-it:free",
-          "tier": "free",
-          "classification": {
-            "source": "tag",
-            "evidence": "seed"
-          },
-          "enabled": true
-        },
-        {
           "id": "kilo-auto/free",
+          "tier": "free",
+          "classification": {
+            "source": "tag",
+            "evidence": "seed"
+          },
+          "enabled": true
+        },
+        {
+          "id": "upstage/solar-mini-4-5-free",
+          "tier": "free",
+          "classification": {
+            "source": "tag",
+            "evidence": "seed"
+          },
+          "enabled": true
+        },
+        {
+          "id": "recursive/flint-v1.1:free",
           "tier": "free",
           "classification": {
             "source": "tag",
@@ -518,7 +520,8 @@ export const PROVIDERS_SEED = [
           "enabled": true
         }
       ]
-    }
+    },
+    "statusNote": "Replaced dead 404 models (meta/muse-ember-1.1:free, google/gemma-4-31b-it:free) with live-verified free models."
   },
   {
     "id": "anyapi",
@@ -572,7 +575,8 @@ export const PROVIDERS_SEED = [
           "enabled": true
         }
       ]
-    }
+    },
+    "statusNote": "Works keyless directly; Cloudflare Workers shared egress IPs may hit slow responses/rate limits and trigger auto-fallback."
   },
   {
     "id": "sealion",
