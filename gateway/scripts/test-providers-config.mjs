@@ -419,4 +419,28 @@ await test('Runtime context injects date/time/language, strict grounding rules, 
   assert.equal(j.context.injectContextChat, false);
 });
 
+await test('auto mode routes >6K-token tool requests past Groq and gemini-3.6-flash to gemini-3.5-flash-lite', async () => {
+  const store = { state: emptyState(), keyOverrides: {} };
+  const env = { GROQ_KEYS: 'g1,g2,g3,g4,g5', GEMINI_KEYS: 'gm1', MISTRAL_KEYS: 'ms1', ENABLE_PAID: '0' };
+  const bigPrompt = 'market data line. '.repeat(2000); // ~9K tokens
+  const seen = [];
+  const res = await routeChat({
+    env,
+    store,
+    body: {
+      model: 'auto',
+      messages: [{ role: 'user', content: bigPrompt }],
+      tools: [{ type: 'function', function: { name: 'web_search', parameters: { type: 'object', properties: { q: { type: 'string' } } } } }]
+    },
+    fetchImpl: async (url) => {
+      seen.push(String(url));
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: 'LARGE_OK' }] }, finishReason: 'STOP' }]
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+  });
+  assert.equal(res.status, 200);
+  assert.ok(seen[0].includes('gemini-3.5-flash-lite'), `Expected gemini-3.5-flash-lite for >6K tool prompt, got ${seen[0]}`);
+});
+
 console.log(`\n${passed}/${passed} provider config tests passed`);

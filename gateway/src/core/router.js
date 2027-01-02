@@ -84,6 +84,10 @@ const LIMITED_FOR_AUTO_RE = /\ballam-2-7b\b/i;
 // Providers whose free tier is strictly IP rate-limited and client-restricted should not be
 // auto-selected ahead of direct API providers just because they have more stacked keys.
 const AUTO_DEPRIORITIZED_PROVIDERS = new Set(['opencode']);
+// Groq's free on_demand tier enforces a ~7,000 ITPM cap (returns HTTP 413 on 16K+ OpenCode prompts).
+const SMALL_TPM_PROVIDERS = new Set(['groq']);
+// Models observed timing out (>30s) when called with tool definitions.
+const SLOW_WITH_TOOLS_RE = /^gemini-3\.6-flash$/i;
 
 function estimateRequestTokens(body = {}) {
   let chars = 0;
@@ -106,6 +110,12 @@ function rankModelEntries(entries, tier, { hasTools = false, estimatedTokens = 0
     const aDepriorProv = AUTO_DEPRIORITIZED_PROVIDERS.has(a.providerId) && !explicitSet.has(a.providerId) ? 1 : 0;
     const bDepriorProv = AUTO_DEPRIORITIZED_PROVIDERS.has(b.providerId) && !explicitSet.has(b.providerId) ? 1 : 0;
     if (aDepriorProv !== bDepriorProv) return aDepriorProv - bDepriorProv;
+    const aTooBigForTpm = estimatedTokens > 6000 && SMALL_TPM_PROVIDERS.has(a.providerId) ? 1 : 0;
+    const bTooBigForTpm = estimatedTokens > 6000 && SMALL_TPM_PROVIDERS.has(b.providerId) ? 1 : 0;
+    if (aTooBigForTpm !== bTooBigForTpm) return aTooBigForTpm - bTooBigForTpm;
+    const aSlowTool = hasTools && SLOW_WITH_TOOLS_RE.test(a.model.id) ? 1 : 0;
+    const bSlowTool = hasTools && SLOW_WITH_TOOLS_RE.test(b.model.id) ? 1 : 0;
+    if (aSlowTool !== bSlowTool) return aSlowTool - bSlowTool;
     const aTooSmall = Number(a.model.context || 0) > 0 && estimatedTokens > Number(a.model.context) * 0.9 ? 1 : 0;
     const bTooSmall = Number(b.model.context || 0) > 0 && estimatedTokens > Number(b.model.context) * 0.9 ? 1 : 0;
     if (aTooSmall !== bTooSmall) return aTooSmall - bTooSmall;
@@ -149,7 +159,7 @@ function sseChunkHasVisibleOutput(text) {
   return false;
 }
 
-async function peekOpenAIStreamForOutput(response, maxBufferBytes = 65536) {
+async function peekOpenAIStreamForOutput(response, maxBufferBytes = 16384, maxPeekMs = 4000) {
   if (!response?.body?.getReader) return { ok: true, response };
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -158,9 +168,25 @@ async function peekOpenAIStreamForOutput(response, maxBufferBytes = 65536) {
   let textBuf = '';
   let foundOutput = false;
   let hitDone = false;
+  const deadline = Date.now() + maxPeekMs;
 
+  let pendingRead = null;
   while (bytes < maxBufferBytes) {
-    const { done, value } = await reader.read();
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    pendingRead = pendingRead || reader.read();
+    let timer = null;
+    const timed = await Promise.race([
+      pendingRead.then(res => ({ kind: 'read', res })),
+      new Promise(resolve => { timer = setTimeout(() => resolve({ kind: 'timeout' }), remaining); })
+    ]);
+    if (timer) clearTimeout(timer);
+    if (timed.kind === 'timeout') {
+      // Flush immediately so mobile sockets never sit idle and trigger ECONNRESET.
+      break;
+    }
+    pendingRead = null;
+    const { done, value } = timed.res;
     if (done) { hitDone = true; break; }
     if (value && value.byteLength) {
       chunks.push(value);
@@ -189,14 +215,17 @@ async function peekOpenAIStreamForOutput(response, maxBufferBytes = 65536) {
     async pull(controller) {
       if (hitDone) return;
       try {
-        const { done, value } = await reader.read();
-        if (done) { controller.close(); return; }
-        if (value) controller.enqueue(value);
+        const next = pendingRead ? await pendingRead : await reader.read();
+        pendingRead = null;
+        if (next.done) { controller.close(); return; }
+        if (next.value) controller.enqueue(next.value);
       } catch (err) {
+        pendingRead = null;
         controller.error(err);
       }
     },
     cancel(reason) {
+      pendingRead = null;
       return reader.cancel(reason);
     }
   });
@@ -445,12 +474,15 @@ async function attemptCandidate(candidate, { env, store, body, clientFormat, fet
         : fetchImpl;
       let res;
       const startedAt = Date.now();
+      const attemptTimeoutMs = isAuto
+        ? Math.min(Number(provider.timeoutMs) || 60000, 15000)
+        : (Number(provider.timeoutMs) || 60000);
       try {
         res = await fetchWithTimeout(effectiveFetch, built.url, {
           method: 'POST',
           headers: built.headers,
           body: JSON.stringify(built.payload)
-        }, Number(provider.timeoutMs) || 60000);
+        }, attemptTimeoutMs);
       } catch (err) {
         attempts.push({
           provider: provider.id,
